@@ -132,7 +132,7 @@ impl Runner {
         if let Some(dir) = std::env::var_os("DIAG727_SAMPLE_DIR") {
             let id = test.id.replace('/', "_");
             std::thread::spawn(move || {
-                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done.recv_timeout(std::time::Duration::from_secs_f64(std::env::var("DIAG727_SAMPLE_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(40.0))) {
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done.recv_timeout(Duration::from_secs_f64(std::env::var("DIAG727_SAMPLE_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(40.0))) {
                     let pid = std::process::id();
                     let file = std::path::Path::new(&dir).join(format!("sample-{pid}-{id}.txt"));
                     let status = std::process::Command::new("/usr/bin/sample").arg(pid.to_string()).arg("5").arg("-file").arg(&file).status();
