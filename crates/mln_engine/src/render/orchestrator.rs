@@ -401,6 +401,14 @@ impl RenderOrchestrator {
         // isn't complete: the map answers the new ground with an update, and
         // a still image draws only the frame of an update that stands on it.
         frame.loaded = update_parameters.style_loaded && !answered && grounded && self.is_loaded();
+        if !clock.continuous {
+            let images = self.tile_store.images().is_loaded();
+            let unloaded: Vec<&str> = self.render_sources.iter().filter(|(_, source)| !source.is_loaded(&self.tile_store)).map(|(id, _)| id.as_str()).collect();
+            crate::diag727::note(|| format!(
+                "renderer update update_id={} still={} loaded={} style_loaded={} answered={answered} grounded={grounded} images={images} unloaded_sources={unloaded:?}",
+                update_parameters.update_id, update_parameters.still_image_request_id, frame.loaded, update_parameters.style_loaded
+            ));
+        }
         if !clock.continuous && !frame.loaded {
             return None;
         }

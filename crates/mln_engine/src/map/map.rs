@@ -199,6 +199,7 @@ impl Map {
         registry: Arc<Registry>,
         pool: &Pool,
     ) -> Result<Map, Error> {
+        crate::diag727::clear();
         let events = EventQueue::new();
         let renderer_events = RendererEvents::new();
         let pixel_ratio = map_options.pixel_ratio;
@@ -493,6 +494,15 @@ impl Map {
 
     fn handle_renderer_event(&mut self, event: RendererEvent) {
         let continuous = self.mode == MapMode::Continuous;
+        crate::diag727::note(|| match &event {
+            RendererEvent::RenderFrameFinished { mode, needs_repaint, still_image_request_id, update_id, error, .. } => format!(
+                "map event RenderFrameFinished mode={mode:?} needs_repaint={needs_repaint} still={still_image_request_id} update_id={update_id} error={} map.still={:?} map.still_id={} map.update_id={}",
+                error.is_some(), self.still_image, self.still_image_request_id, self.update_id
+            ),
+            RendererEvent::TerrainElevation(e) => format!("map event TerrainElevation some={}", e.is_some()),
+            RendererEvent::ResourceError(e) => format!("map event ResourceError {e}"),
+            other => format!("map event {}", format!("{other:?}").chars().take(60).collect::<String>()),
+        });
         match event {
             RendererEvent::Invalidate => self.on_update(),
             RendererEvent::ResourceError(error) => self.on_resource_error(error),
@@ -650,6 +660,12 @@ impl Map {
             && self.still_image == StillImage::Pending
         {
             self.still_image = StillImage::Ended(Ok(()));
+            crate::diag727::note(|| format!("map still ended ok id={}", self.still_image_request_id));
+        } else {
+            crate::diag727::note(|| format!(
+                "map frame finished, still not ended: fully_loaded={} event_still={still_image_request_id} map_still_id={} still={:?}",
+                self.renderer_fully_loaded, self.still_image_request_id, self.still_image
+            ));
         }
     }
 
@@ -673,6 +689,7 @@ impl Map {
 
         // Don't load/render anything in still mode until explicitly requested.
         if self.mode != MapMode::Continuous && self.still_image != StillImage::Pending {
+            crate::diag727::note(|| format!("map on_update skipped: still={:?}", self.still_image));
             // The camera stands on the ground all the same.
             self.follow_terrain();
             return;
@@ -697,6 +714,10 @@ impl Map {
         self.follow_terrain();
 
         self.update_id += 1;
+        crate::diag727::note(|| format!(
+            "map on_update update_id={} still={:?} still_id={} style_loaded={}",
+            self.update_id, self.still_image, self.still_image_request_id, self.style_loaded()
+        ));
         let params = UpdateParameters {
             style_loaded: self.style_loaded(),
             mode: self.mode,
@@ -806,6 +827,7 @@ impl Map {
         self.still_image = StillImage::Pending;
         self.still_image_request_id += 1;
         self.ground_moves = 0;
+        crate::diag727::note(|| format!("map render_still id={}", self.still_image_request_id));
         self.on_update();
         Ok(())
     }
@@ -1738,6 +1760,11 @@ impl Map {
     /// C API's hosts and tests read as records, so each line carries its
     /// values in its message rather than in fields.
     pub fn dump_debug_logs(&self) {
+        tracing::warn!(
+            "diag727 map state: mode={:?} still={:?} still_id={} renderer_fully_loaded={} update_id={} ground_moves={} elevation={} style_loaded={} loading={}",
+            self.mode, self.still_image, self.still_image_request_id, self.renderer_fully_loaded, self.update_id,
+            self.ground_moves, self.elevation.is_some(), self.style_loaded(), self.loading
+        );
         let rule = "-".repeat(80);
         tracing::info!(target: log_target::GENERAL, "{rule}");
         tracing::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());

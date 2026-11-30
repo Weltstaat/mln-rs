@@ -7,6 +7,7 @@
 #[doc(hidden)]
 pub mod bench;
 pub mod camera;
+pub mod diag727;
 pub mod draw;
 pub mod exec;
 pub mod geo;

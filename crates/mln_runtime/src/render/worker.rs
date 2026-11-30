@@ -683,6 +683,7 @@ impl Worker {
     /// The map published an update.
     fn on_update(&mut self, outbox: &mut Outbox) {
         self.update_scheduled.store(false, Ordering::SeqCst);
+        mln_engine::diag727::note(|| format!("worker on_update latest={:?} rendered_update={} pending_still={}", self.latest().map(|u| (u.generation, u.parameters.still_image_request, u.parameters.still_image_request_id)), self.rendered_update, self.pending_still_image()));
         if self.gfx.is_some() && self.latest().is_some_and(|update| update.generation != self.rendered_update) {
             self.wake_for_redraw(outbox);
         }
@@ -713,6 +714,7 @@ impl Worker {
             renderer.receive_tiles();
         }
         let events = self.renderer_events.take();
+        mln_engine::diag727::note(|| format!("worker forward_events {:?}", events.iter().map(|e| format!("{e:?}").chars().take(24).collect::<String>()).collect::<Vec<_>>()));
         self.forward(events);
     }
 
@@ -933,6 +935,7 @@ impl Worker {
     /// lands, and the next session once it attaches.
     fn serve_still(&mut self, outbox: &mut Outbox) {
         let pending = self.pending_still_image();
+        mln_engine::diag727::note(|| format!("worker serve_still pending={pending} still={:?} still_rendered={} failing={}", self.still.as_ref().map(|s| (s.request, s.tried)), self.still_rendered, self.still_failing.get()));
         // The image completed or failed meanwhile, and the next one, if one
         // waits, gets a demand of its own.
         if self.still.as_ref().is_some_and(|still| still.request != pending) {
@@ -945,6 +948,7 @@ impl Worker {
         }
         if self.still.is_none() {
             if pending <= self.still_rendered || !self.can_render() {
+                mln_engine::diag727::note(|| format!("worker serve_still: no demand (still_rendered={} can_render={})", self.still_rendered, self.can_render()));
                 return;
             }
             self.still = Some(StillDemand { request: pending, tried: None });
@@ -953,15 +957,20 @@ impl Worker {
         if pending == self.still_failing.get() {
             return;
         }
-        let Some(update) = self.latest() else { return };
+        let Some(update) = self.latest() else {
+            mln_engine::diag727::note(|| "worker serve_still: no update".to_owned());
+            return;
+        };
         // The update that asks for the image comes before the map says that
         // the image waits.
         let asks = update.parameters.still_image_request && update.parameters.still_image_request_id == pending;
         let tried = self.still.as_ref().and_then(|still| still.tried);
         if !asks || tried == Some(update.generation) || self.retargeting() {
+            mln_engine::diag727::note(|| format!("worker serve_still: waits (asks={asks} tried={tried:?} generation={} retargeting={})", update.generation, self.retargeting()));
             return;
         }
         if !self.gfx.as_mut().is_some_and(|gfx| gfx.target.ready_for_frame()) {
+            mln_engine::diag727::note(|| "worker serve_still: target not ready".to_owned());
             // An offscreen target that can't begin a frame won't by waiting:
             // the map fails the image on the error, with the demand's result
             // queued first.
@@ -980,7 +989,10 @@ impl Worker {
             return;
         }
         let slot = match self.pick_slot() {
-            RingPick::Full => return,
+            RingPick::Full => {
+                mln_engine::diag727::note(|| "worker serve_still: ring full".to_owned());
+                return;
+            }
             RingPick::Quarantined => {
                 self.still = None;
                 let result = FrameResult::unrendered(None, FrameDisposition::TargetNotReady, update.generation);
@@ -1008,6 +1020,7 @@ impl Worker {
             self.publish_frame(frame.slot.map(|(slot, _)| (slot, None)), &result, outbox);
             return self.forward(frame.events);
         }
+        mln_engine::diag727::note(|| format!("worker serve_still rendered generation={} disposition={:?} events={}", update.generation, frame.result.disposition, frame.events.len()));
         match frame.result.disposition {
             FrameDisposition::Rendered => {
                 self.still = None;
@@ -1596,6 +1609,15 @@ impl Worker {
     }
 
     pub(crate) fn dump_debug_logs(&mut self) -> Result<(), Error> {
+        tracing::warn!(
+            "diag727 worker state: still={:?} still_rendered={} failing={} rendered_update={} latest={:?} latest_generation={} pending_still={} can_render={} retargeting={} gfx={} queue={} waiting={} parked={} rendering={:?} has_frame={} torn_down={} unbound={} update_scheduled={}",
+            self.still.as_ref().map(|s| (s.request, s.tried)), self.still_rendered, self.still_failing.get(), self.rendered_update,
+            self.latest().map(|u| (u.generation, u.parameters.still_image_request, u.parameters.still_image_request_id, u.parameters.update_id)),
+            self.latest_generation(), self.pending_still_image(), self.can_render(), self.retargeting(), self.gfx.is_some(),
+            self.queue.len(), self.waiting.len(), self.parked.len(), self.rendering, self.has_frame, self.torn_down, self.unbound,
+            self.update_scheduled.load(Ordering::SeqCst)
+        );
+        mln_engine::diag727::dump();
         self.renderer()?.dump_debug_logs();
         Ok(())
     }
