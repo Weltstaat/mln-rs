@@ -181,6 +181,14 @@ impl Runner {
             Ok(outcome) => outcome,
             Err(panic) => {
                 if panic.downcast_ref::<TestTimedOut>().is_some() {
+                    // Throwaway (#727): every thread's stack while the test
+                    // is stuck, before the dump waits on the session.
+                    if let Some(dir) = std::env::var_os("DIAG727_SAMPLE_DIR") {
+                        let pid = std::process::id();
+                        let file = std::path::Path::new(&dir).join(format!("sample-{pid}-{}.txt", test.id.replace('/', "_")));
+                        let status = std::process::Command::new("/usr/bin/sample").arg(pid.to_string()).arg("3").arg("-file").arg(&file).status();
+                        tracing::warn!("diag727 sampled {} into {}: {status:?}", test.id, file.display());
+                    }
                     // The map that a panic left must not end the run.
                     let _ = catch_unwind(AssertUnwindSafe(|| map.dump_debug_logs()));
                 }

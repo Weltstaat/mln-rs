@@ -41,6 +41,7 @@ jobs:
         run: |
           source tools/dev-shell.sh
           mkdir -p "$RUNNER_TEMP/diag"
+          export DIAG727_SAMPLE_DIR="$RUNNER_TEMP/diag"
           begin=$(date +%s)
           for round in $(seq 1 30); do
             log="$RUNNER_TEMP/diag/round-$round.txt"
