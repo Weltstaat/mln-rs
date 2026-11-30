@@ -126,6 +126,20 @@ impl Runner {
     }
 
     fn try_run(&self, test: &TestCase) -> Result<TestResult, String> {
+        // Throwaway (#727): every thread's stack once a test runs 40 s,
+        // from a thread of its own, while the test is stuck.
+        let (_done, done) = std::sync::mpsc::channel::<()>();
+        if let Some(dir) = std::env::var_os("DIAG727_SAMPLE_DIR") {
+            let id = test.id.replace('/', "_");
+            std::thread::spawn(move || {
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done.recv_timeout(std::time::Duration::from_secs_f64(std::env::var("DIAG727_SAMPLE_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(40.0))) {
+                    let pid = std::process::id();
+                    let file = std::path::Path::new(&dir).join(format!("sample-{pid}-{id}.txt"));
+                    let status = std::process::Command::new("/usr/bin/sample").arg(pid.to_string()).arg("5").arg("-file").arg(&file).status();
+                    eprintln!("diag727 sampled {id} into {}: {status:?}", file.display());
+                }
+            });
+        }
         let file = test.dir.join("style.json");
         let text = std::fs::read_to_string(&file).map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
         let mut style: serde_json::Value =
@@ -181,14 +195,6 @@ impl Runner {
             Ok(outcome) => outcome,
             Err(panic) => {
                 if panic.downcast_ref::<TestTimedOut>().is_some() {
-                    // Throwaway (#727): every thread's stack while the test
-                    // is stuck, before the dump waits on the session.
-                    if let Some(dir) = std::env::var_os("DIAG727_SAMPLE_DIR") {
-                        let pid = std::process::id();
-                        let file = std::path::Path::new(&dir).join(format!("sample-{pid}-{}.txt", test.id.replace('/', "_")));
-                        let status = std::process::Command::new("/usr/bin/sample").arg(pid.to_string()).arg("3").arg("-file").arg(&file).status();
-                        tracing::warn!("diag727 sampled {} into {}: {status:?}", test.id, file.display());
-                    }
                     // The map that a panic left must not end the run.
                     let _ = catch_unwind(AssertUnwindSafe(|| map.dump_debug_logs()));
                 }
