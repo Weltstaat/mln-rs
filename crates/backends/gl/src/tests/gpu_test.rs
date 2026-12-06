@@ -301,6 +301,72 @@ fn draws_read_the_element_at_their_global_index() {
     }
 }
 
+/// A color texture of `size` that passes draw into and readbacks read.
+fn color_target(gpu: &mut GlGpu, size: Size) -> TextureId {
+    gpu.create_texture(&TextureDesc {
+        label: "color",
+        size,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage { render_target: true, copy_src: true, ..TextureUsage::default() },
+        mipmapped: false,
+    })
+    .unwrap()
+}
+
+/// A pass into `color` that clears it to opaque black.
+fn cleared(color: TextureId) -> PassDesc<'static> {
+    PassDesc {
+        label: "frame",
+        color: Some(ColorAttachment { texture: color, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 1.0)) }),
+        depth_stencil: None,
+    }
+}
+
+/// A write of a uniform or vertex buffer between a pass's draws leaves the
+/// draw's vertex array bound, which only an index buffer's write changes,
+/// and the draws after either draw what they bind.
+#[test]
+fn only_index_buffer_writes_leave_a_draws_vertex_array() {
+    let Some(mut gpu) = gpu() else {
+        return;
+    };
+    let size = Size { width: 4, height: 4 };
+    let color = color_target(&mut gpu, size);
+    let red = BackgroundPropsUBO { color: [1.0, 0.0, 0.0, 1.0], opacity: 1.0, ..BackgroundPropsUBO::default() };
+    let green = BackgroundPropsUBO { color: [0.0, 1.0, 0.0, 1.0], ..red };
+    let background = background(&mut gpu, &red, &[SHOWN]);
+    let targets = TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None };
+    let layouts = layouts();
+    let desc = PipelineDesc { shader: background.shader, vertex_buffers: &layouts, state: background_state(), targets };
+    let pipeline = gpu.create_pipeline(&desc).unwrap();
+    let vertex_array = |gpu: &GlGpu| {
+        // SAFETY: the open pass has the context current, and the query
+        // writes one integer.
+        unsafe { gpu.context().gl().get_parameter_i32(glow::VERTEX_ARRAY_BINDING) }
+    };
+    let other = buffer(&mut gpu, BufferUsage::Vertex, &[0; 16]);
+    let indices = buffer(&mut gpu, BufferUsage::Index, &[0; 12]);
+    let draw = background.draw(pipeline, size);
+    gpu.begin_pass(&cleared(color)).unwrap();
+    gpu.draw(&draw).unwrap();
+    let drawn = vertex_array(&gpu);
+    gpu.write_buffer(background.props_buffer, 0, bytemuck::bytes_of(&green)).unwrap();
+    gpu.write_buffer(other, 0, &[1; 16]).unwrap();
+    assert_eq!(vertex_array(&gpu), drawn, "the vertex array after uniform and vertex writes");
+    gpu.draw(&draw).unwrap();
+    gpu.write_buffer(indices, 0, &[1; 12]).unwrap();
+    assert_ne!(vertex_array(&gpu), drawn, "the vertex array after an index write");
+    gpu.end_pass().unwrap();
+    assert_eq!(read_texels(&mut gpu, color, TextureRegion::whole(size)).unwrap()[..4], [0, 255, 0, 255]);
+    gpu.write_buffer(background.props_buffer, 0, bytemuck::bytes_of(&red)).unwrap();
+    gpu.begin_pass(&cleared(color)).unwrap();
+    gpu.draw(&draw).unwrap();
+    gpu.write_buffer(indices, 0, &[2; 12]).unwrap();
+    gpu.draw(&draw).unwrap();
+    gpu.end_pass().unwrap();
+    assert_eq!(read_texels(&mut gpu, color, TextureRegion::whole(size)).unwrap()[..4], [255, 0, 0, 255]);
+}
+
 #[test]
 fn custom_layers_get_the_backends_encoder_and_pass() {
     let Some(mut gpu) = gpu() else {

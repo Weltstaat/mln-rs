@@ -721,14 +721,38 @@ impl GlGpu {
         if let Some(pass) = &mut gpu.pass {
             pass.state.forget();
         }
-        if gpu.vertex_array.is_none() {
+        gpu.bind_outside_vertex_array();
+        f(gpu)
+    }
+
+    /// Runs `f`, which binds a buffer of `usage` to its target and binds
+    /// nothing else, with the context current. Only the index buffer's
+    /// target is a vertex array's: for an index buffer, the vertex array of
+    /// calls outside draws is bound, and the open pass's next draw binds its
+    /// own again. Another buffer leaves the vertex array, and what the open
+    /// pass's draws bound, as they are.
+    fn current_for_buffer<T>(&mut self, usage: BufferUsage, f: impl FnOnce(&mut GlGpu) -> T) -> T {
+        let mut current = self.enter();
+        let gpu = &mut *current;
+        if usage == BufferUsage::Index {
+            if let Some(pass) = &mut gpu.pass {
+                pass.state.geometry = None;
+            }
+            gpu.bind_outside_vertex_array();
+        }
+        f(gpu)
+    }
+
+    /// Binds the vertex array of calls outside draws, made at the first.
+    /// The context is current.
+    fn bind_outside_vertex_array(&mut self) {
+        if self.vertex_array.is_none() {
             // SAFETY: the context is current. A failure leaves no vertex
             // array bound, which GL reports at the draws.
-            gpu.vertex_array = unsafe { gpu.context.gl().create_vertex_array() }.ok();
+            self.vertex_array = unsafe { self.context.gl().create_vertex_array() }.ok();
         }
-        let (gl, state) = gpu.context.parts();
-        state.bind_vertex_array(gl, gpu.vertex_array);
-        f(gpu)
+        let (gl, state) = self.context.parts();
+        state.bind_vertex_array(gl, self.vertex_array);
     }
 
     /// Runs `delete`, which deletes GL objects, with the context current.
@@ -1405,7 +1429,7 @@ impl Gpu for GlGpu {
             return Ok(self.buffers.insert(buffer));
         }
         let gl_size = i32::try_from(size).map_err(|_| unsupported())?;
-        let object = self.current(|gpu| {
+        let object = self.current_for_buffer(desc.usage, |gpu| {
             let target = buffer_target(desc.usage);
             // SAFETY: the buffer is new; the vertex array of calls outside
             // draws takes an index buffer bound here. Its storage starts
@@ -1441,7 +1465,7 @@ impl Gpu for GlGpu {
         if usage == BufferUsage::Uniform && !entry.write_uniform(offset as usize, data) {
             return Ok(());
         }
-        self.current(|gpu| {
+        self.current_for_buffer(usage, |gpu| {
             let target = buffer_target(usage);
             // SAFETY: the buffer is alive and holds the bytes written; the
             // vertex array of calls outside draws takes an index buffer.
@@ -1478,7 +1502,7 @@ impl Gpu for GlGpu {
             bytes.resize(bytes.len().next_multiple_of(4), 0);
             return self.write_buffer(buffer, offset, &bytes);
         };
-        self.current(|gpu| {
+        self.current_for_buffer(usage, |gpu| {
             let target = buffer_target(usage);
             let gl = gpu.context.gl();
             // SAFETY: the buffer is alive and holds the bytes written.
