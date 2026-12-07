@@ -139,8 +139,6 @@ ci:
               - tools/render-test/allowed-opengl.json
               - tools/render-test/ignores/all.json
               - tools/render-test/ignores/metal.json
-              - tools/render-test/ignores/opengl.json
-              - tools/render-test/ignores/vulkan.json
               - tools/render-test/testdata/**
               - tools/render-test/expectations/**
           then: apply
@@ -202,11 +200,8 @@ ci:
               - tools/render-test/allowed-opengl.json
               - tools/render-test/allowed-swiftshader.json
               - tools/render-test/ignores/all.json
-              - tools/render-test/ignores/non-apple.json
               - tools/render-test/ignores/android-*.json
               - tools/render-test/ignores/mali.json
-              - tools/render-test/ignores/opengl.json
-              - tools/render-test/ignores/vulkan.json
               - tools/render-test/testdata/**
               - tools/render-test/expectations/**
           then: apply
@@ -303,10 +298,7 @@ ci:
               - tools/render-test/allowed.json
               - tools/render-test/allowed-opengl.json
               - tools/render-test/ignores/all.json
-              - tools/render-test/ignores/non-apple.json
               - tools/render-test/ignores/d3d12.json
-              - tools/render-test/ignores/opengl.json
-              - tools/render-test/ignores/vulkan.json
               - tools/render-test/testdata/**
               - tools/render-test/expectations/**
           then: apply
@@ -357,9 +349,6 @@ ci:
               - tools/render-test/allowed.json
               - tools/render-test/allowed-opengl.json
               - tools/render-test/ignores/all.json
-              - tools/render-test/ignores/non-apple.json
-              - tools/render-test/ignores/opengl.json
-              - tools/render-test/ignores/vulkan.json
           then: apply
     ohos:
       covers: >-
@@ -377,9 +366,7 @@ ci:
               - tools/render-test/allowed-opengl.json
               - tools/render-test/allowed-ohos-*.json
               - tools/render-test/ignores/all.json
-              - tools/render-test/ignores/non-apple.json
               - tools/render-test/ignores/ohos-*.json
-              - tools/render-test/ignores/opengl.json
               - tools/render-test/testdata/**
               - tools/render-test/expectations/**
           then: apply
