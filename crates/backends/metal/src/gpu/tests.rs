@@ -28,6 +28,21 @@ fn the_reflected_pipelines_buffers_have_strides_of_a_multiple_of_4_bytes() {
 }
 
 #[test]
+fn argument_fallback_triggers_only_when_every_binding_is_unused() {
+    let buffer = |index, used| Reflected {
+        vertex: true,
+        used,
+        argument: true,
+        index,
+        kind: ReflectedKind::Buffer,
+        buffer_size: 208,
+    };
+    assert!(!needs_argument_fallback(&[]));
+    assert!(needs_argument_fallback(&[buffer(4, false), buffer(5, false)]));
+    assert!(!needs_argument_fallback(&[buffer(4, false), buffer(5, true)]));
+}
+
+#[test]
 fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("Metal device");
     foreign_ids(&mut MetalGpu::new(&device), &mut MetalGpu::new(&device)).expect("the valid calls");

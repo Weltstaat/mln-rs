@@ -1055,6 +1055,11 @@ enum ReflectedKind {
 /// What the functions of the pipeline of `reflection` take. Metal reflects
 /// them as `MTLBinding`s from macOS 13 and iOS 16, and before that as the
 /// `MTLArgument`s those replace.
+///
+/// On iOS 16 (outside Xcode's Queue Debugging), `MTLBinding.isUsed` returns
+/// `false` for every binding of every pipeline while `MTLArgument.isActive`
+/// reports the actual usage. When `MTLBinding`s report nothing used, fall
+/// back to `MTLArgument`s rather than binding nothing and faulting the GPU.
 fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
     if !reflection.respondsToSelector(sel!(vertexBindings)) {
         return reflected_arguments(reflection);
@@ -1086,11 +1091,20 @@ fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
             });
         }
     }
+    if needs_argument_fallback(&reflected) && reflection.respondsToSelector(sel!(vertexArguments)) {
+        return reflected_arguments(reflection);
+    }
     reflected
 }
 
+/// Whether `reflected` hits the iOS 16 `MTLBinding.isUsed` bug, which marks
+/// every binding unused.
+fn needs_argument_fallback(reflected: &[Reflected]) -> bool {
+    !reflected.is_empty() && reflected.iter().all(|binding| !binding.used)
+}
+
 /// [`reflected`] from the `MTLArgument`s of `reflection`.
-#[expect(deprecated, reason = "MTLBinding, which replaces MTLArgument, needs iOS 16")]
+#[expect(deprecated, reason = "MTLBinding needs iOS 16 and its isUsed is broken on iOS 16")]
 fn reflected_arguments(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
     use objc2_metal::MTLArgumentType;
 
