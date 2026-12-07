@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{GpuError, ShaderKey};
-use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
+use mln_gfx::shaders::bindings::{GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, BufferKind, ProgramBuffer, ProgramTexture, Stages, VertexWord};
@@ -22,8 +22,8 @@ const TEXTURE_GROUP: u32 = 1;
 
 /// The slot of the texture whose texture, or whose sampler, binds at
 /// `binding` of the texture group.
-pub(crate) fn texture_slot(binding: u32) -> usize {
-    binding as usize / 2
+pub(crate) fn texture_slot(binding: u32) -> Option<TextureSlot> {
+    TextureSlot::try_from(binding / 2).ok()
 }
 
 /// The struct of the draw's index, `globalIndex`, a `u32` padded to the
@@ -61,10 +61,8 @@ impl Declaration {
         let program = key.program();
         let buffers: Vec<ProgramBuffer> =
             program.all_buffers().filter(|buffer| key.includes(buffer.variants)).collect();
-        let textures: Vec<(usize, &ProgramTexture)> = program
-            .textures
-            .iter()
-            .enumerate()
+        let textures: Vec<(TextureSlot, &ProgramTexture)> = TextureSlot::all()
+            .zip(program.textures)
             .filter(|(_, texture)| !texture.is_unused() && key.includes(texture.variants))
             .collect();
 
@@ -108,7 +106,7 @@ impl Declaration {
         }
         for &(slot, texture) in &textures {
             let visibility = visibility(texture.stages);
-            let binding = 2 * slot as u32;
+            let binding = 2 * slot.index() as u32;
             if texture.sampled() {
                 _ = writeln!(
                     declarations,
