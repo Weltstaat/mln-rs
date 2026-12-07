@@ -2936,6 +2936,7 @@ dependencies = [
  "mln-rs-camera-scale",
  "mln-rs-debug-overlays",
  "mln-rs-engine",
+ "mln-rs-gltf",
  "mln-rs-image-process",
  "mln-rs-location-puck",
  "mln-rs-opening-hours",
