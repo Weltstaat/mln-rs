@@ -623,6 +623,7 @@ unsafe extern "C" fn projection_entry(
         meters_per_unit: 1.0,
         wraps: false,
         distance_metric: DistanceMetricJson::Planar,
+        geographic: true,
     };
     let desc_bytes = serde_json::to_vec(&desc).expect("serialize projection desc");
     let state = Box::into_raw(Box::new(ProjectionState {
@@ -1745,6 +1746,7 @@ unsafe extern "C" fn rollback_entry(
         meters_per_unit: 1.0,
         wraps: false,
         distance_metric: DistanceMetricJson::Planar,
+        geographic: true,
     };
     let cbs = make_cbs();
     host_call(

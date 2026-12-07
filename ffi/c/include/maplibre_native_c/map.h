@@ -316,7 +316,11 @@ typedef struct mln_camera_options {
   mln_screen_point anchor
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ANCHOR");
   double zoom MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ZOOM");
-  /** The rotation from north, in degrees. */
+  /**
+   * Rotation clockwise in degrees from the map's up axis: true North on
+   * Mercator and the globe, or the projection grid's `+Y` axis in a registered
+   * projection.
+   */
   double bearing MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_BEARING");
   /** The tilt toward the horizon, in degrees. 0 looks straight down. */
   double pitch MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_PITCH");
@@ -334,7 +338,11 @@ typedef struct mln_camera {
   /** Insets from the map's edges. The camera centers within the rest. */
   mln_edge_insets padding;
   double zoom;
-  /** The rotation from north, in degrees. */
+  /**
+   * Rotation clockwise in degrees in (-180, 180] from the map's up axis: true
+   * North on Mercator and the globe, or the projection grid's `+Y` axis in a
+   * registered projection.
+   */
   double bearing;
   /** The tilt toward the horizon, in degrees. 0 looks straight down. */
   double pitch;
@@ -1289,6 +1297,48 @@ typedef struct mln_map_tile_settings {
   mln_tile_lod_mode lod_mode;
 } mln_map_tile_settings;
 
+/** A geographic pole. */
+typedef enum mln_pole : uint32_t {
+  MLN_POLE_NORTH = 0,
+  MLN_POLE_SOUTH = 1,
+} mln_pole;
+
+/** Which value an mln_north_direction holds. */
+typedef enum mln_north_direction_kind : uint32_t {
+  /**
+   * The active projection has no geographic North (for example, a
+   * non-geographic floor plan), or the queried point is out of domain or
+   * occluded on the far side of the globe.
+   */
+  MLN_NORTH_DIRECTION_UNAVAILABLE = 0,
+  /** True geographic North points along `data.angle_degrees`. */
+  MLN_NORTH_DIRECTION_ANGLE = 1,
+  /**
+   * The queried point lies at a geographic pole (`data.pole`), where meridians
+   * converge and North has no unique direction.
+   */
+  MLN_NORTH_DIRECTION_AT_POLE = 2,
+} mln_north_direction_kind;
+
+/** Payload for mln_north_direction, tagged by `kind`. */
+typedef union mln_north_direction_data {
+  /**
+   * Clockwise angle in degrees from screen-up to true geographic North, in
+   * (-180, 180].
+   */
+  double angle_degrees MLN_BINDING("variant=MLN_NORTH_DIRECTION_ANGLE");
+  mln_pole pole MLN_BINDING("variant=MLN_NORTH_DIRECTION_AT_POLE");
+} mln_north_direction_data;
+
+/**
+ * Where true geographic North points on screen, ignoring pitch perspective.
+ */
+typedef struct mln_north_direction {
+  mln_north_direction_kind kind;
+  mln_north_direction_data data
+    MLN_BINDING("tag=kind;empty_variant=MLN_NORTH_DIRECTION_UNAVAILABLE");
+} mln_north_direction;
+
 /** A map's state, as mln_map_get_snapshot() reads it. */
 typedef struct mln_map_snapshot {
   uint32_t size;
@@ -1311,6 +1361,11 @@ typedef struct mln_map_snapshot {
   mln_map_view view;
   /** Whether the map draws as a globe, alone or blending into Mercator. */
   bool globe_rendering;
+  /**
+   * Where true geographic North points on screen at the camera's center,
+   * ignoring pitch perspective.
+   */
+  mln_north_direction north_direction;
 } mln_map_snapshot;
 
 /** A map's camera, with the snapshot generation that it matches. */

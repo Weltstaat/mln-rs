@@ -365,6 +365,7 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
         },
         view: projection::from_map_view(&snapshot.view),
         globe_rendering: snapshot.globe_rendering,
+        north_direction: projection::from_north_direction(snapshot.north_direction),
     }
 }
 

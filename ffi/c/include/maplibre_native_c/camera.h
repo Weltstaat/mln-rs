@@ -172,9 +172,10 @@ MLN_API mln_status mln_map_camera_for_geometry(
  *
  * Jump a map in MLN_MAP_MODE_TILE to the camera to render `tile`, where
  * `logical_size` is the map's size. The camera centers the tile, zooms until
- * the tile fills the map, and looks straight down with north up and no
- * padding. The map keeps its camera within its zoom limits, so for a deep
- * tile, raise the maximum zoom past the camera's with mln_map_set_bounds().
+ * the Web Mercator tile fills the map, and looks straight down with north up
+ * and no padding. The map keeps its camera within its zoom limits, so for a
+ * deep tile, raise the maximum zoom past the camera's with
+ * mln_map_set_bounds().
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `logical_size` isn't square, or is wider

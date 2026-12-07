@@ -420,6 +420,7 @@ const bridge = new MapBridge(
     projection: null,
     camera: initialCamera,
     cameraFull: latestCameraFull,
+    northDirection: { kind: "angle", degrees: -initialCamera[3] },
     mapSize: size,
     ratio,
     lab: null,
@@ -718,7 +719,11 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       latestCamera = data.camera;
       latestCameraFull = data.full;
       comparison?.cameraChanged(data.camera);
-      bridge.update({ camera: data.camera, cameraFull: data.full });
+      bridge.update({
+        camera: data.camera,
+        cameraFull: data.full,
+        northDirection: data.north,
+      });
       hashTimer ??= setTimeout(() => {
         hashTimer = null;
         writtenHash = hashFromCamera(latestCamera);

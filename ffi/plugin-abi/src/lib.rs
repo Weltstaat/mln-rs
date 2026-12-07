@@ -158,6 +158,7 @@ mod tests {
             HostOp::ViewMapAlignedScaleAt,
             HostOp::ViewGlobeExtrudeScale,
             HostOp::ViewTileUnitTranslation,
+            HostOp::ViewLocalGeographicFrame,
             HostOp::FrameInfo,
             HostOp::FrameTileProjection,
             HostOp::FrameCameraRelativeProjection,

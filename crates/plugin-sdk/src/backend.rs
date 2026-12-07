@@ -165,6 +165,7 @@ pub trait ViewBackend {
     fn world_from_lat_lng(&self, lat_lng: LatLng) -> Result<(f64, f64)>;
     fn lat_lng_near_center(&self, lat_lng: LatLng) -> Result<LatLng>;
     fn ground_meters_per_world_unit_at(&self, lat_lng: LatLng) -> f64;
+    fn local_geographic_frame(&self, lat_lng: LatLng) -> Option<crate::types::LocalGeographicFrame>;
     fn world_copies(&self) -> Result<Vec<i16>>;
     fn project_tile_point(&self, tile_id: TileId, x: f64, y: f64, elevation_m: f64) -> Result<ProjectedPoint>;
     fn map_aligned_scale_at(&self, tile_id: TileId, x: f64, y: f64) -> f64;

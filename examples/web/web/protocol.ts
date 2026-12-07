@@ -186,6 +186,12 @@ export type Camera = [
   pitch: number,
 ];
 
+/** Where true geographic North points on screen at the camera's center. */
+export type NorthDirection =
+  | { kind: "angle"; degrees: number }
+  | { kind: "atPole"; pole: "north" | "south" }
+  | { kind: "unavailable" };
+
 /**
  * A call of one of WebMap's input methods, by the event's time as
  * performance.timeOrigin + timeStamp, which the map's Web Worker turns into
@@ -370,7 +376,12 @@ export type FromMap =
   | { type: "notch" }
   // A primary single-tap occurred on the map (never on drags or right-clicks).
   | { type: "mapTap" }
-  | { type: "camera"; camera: Camera; full: CameraFull }
+  | {
+      type: "camera";
+      camera: Camera;
+      full: CameraFull;
+      north: NorthDirection;
+    }
   | { type: "attribution"; attribution: string[] }
   | { type: "styleName"; name: string }
   // While the page shows its debug overlay.

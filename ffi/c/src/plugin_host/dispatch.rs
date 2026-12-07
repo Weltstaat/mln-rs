@@ -54,6 +54,7 @@ pub(crate) fn handle_host_call(
         HostOp::ViewMapAlignedScaleAt => context::view_map_aligned_scale_at(handle, req),
         HostOp::ViewGlobeExtrudeScale => context::view_globe_extrude_scale(handle, req),
         HostOp::ViewTileUnitTranslation => context::view_tile_unit_translation(handle, req),
+        HostOp::ViewLocalGeographicFrame => context::view_local_geographic_frame(handle, req),
         HostOp::FrameInfo => context::frame_info(handle),
         HostOp::FrameTileProjection => context::frame_tile_projection(handle, req),
         HostOp::FrameCameraRelativeProjection => context::frame_camera_relative_projection(handle, req),

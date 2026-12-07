@@ -148,6 +148,7 @@ pub(crate) fn register_projection(owner: HandleOwner, req: &[u8], payload: &[u8]
         meters_per_unit: desc.meters_per_unit,
         wraps: desc.wraps,
         distance_metric,
+        geographic: desc.geographic,
     };
     crs.validate().map_err(map_register_error)?;
 

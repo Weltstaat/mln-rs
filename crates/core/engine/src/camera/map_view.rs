@@ -28,7 +28,9 @@ pub struct Camera {
     /// Insets from the map's edges. The camera centers within the rest.
     pub padding: EdgeInsets,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /// Rotation clockwise in degrees in `(-180, 180]` from the map's up axis:
+    /// true North on Mercator and the globe, or the projection grid's `+Y`
+    /// axis in a registered projection.
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,

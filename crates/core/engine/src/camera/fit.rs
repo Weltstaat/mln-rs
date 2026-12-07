@@ -19,7 +19,7 @@ pub(crate) fn lat_lng_bounds_for_transform(transform: &Transform, unwrapped: boo
         return globe_bounds(transform);
     }
     if !transform.view().world().is_mercator() {
-        return registered_bounds(transform);
+        return registered_bounds(transform, unwrapped);
     }
     let (width, height) = (f64::from(size.width), f64::from(size.height));
     let at = |x, y| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Wrapped);
@@ -320,11 +320,13 @@ fn camera_for_lat_lngs_on_globe(
 /// up, the view's north-west corner needn't be the area's, and a parallel
 /// can curve past an edge's ends. A pole inside the view where the
 /// projection's meridians meet widens them to the pole and every longitude.
-/// Fails as `Map::lat_lng_bounds_for_camera` does.
-fn registered_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
+/// In a world that wraps, the locations are wrapped into `[-180, 180]` unless
+/// `unwrapped` is true. Fails as `Map::lat_lng_bounds_for_camera` does.
+fn registered_bounds(transform: &Transform, unwrapped: bool) -> Result<LatLngBounds, Error> {
     let view = transform.state().view();
     let (width, height) = (f64::from(view.size().width), f64::from(view.size().height));
-    let at = |x: f64, y: f64| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped);
+    let wrap_mode = if view.world().wraps() && !unwrapped { WrapMode::Wrapped } else { WrapMode::Unwrapped };
+    let at = |x: f64, y: f64| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), wrap_mode);
     let mut bounds = LatLngBounds::hull(at(0.0, 0.0)?, at(width, height)?);
     for (x, y) in [
         (width, 0.0),

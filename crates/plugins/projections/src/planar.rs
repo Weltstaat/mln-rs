@@ -82,6 +82,7 @@ impl ProjectionPlugin for PlanarPlugin {
         .valid_bounds(self.bounds)
         .meters_per_unit(self.meters_per_unit)
         .distance_metric(DistanceMetric::Planar)
+        .geographic(false)
     }
 
     fn forward(&self, coord: LatLng) -> Option<CrsPoint> {

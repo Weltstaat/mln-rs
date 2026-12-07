@@ -196,7 +196,7 @@ impl LayerInstance for LocationPuckInstance {
             ) else {
                 continue;
             };
-            let at = Ground::new(evaluated, view, &anchor);
+            let at = Ground::new(evaluated, view, position, &anchor);
             for (order, part) in part_list.iter().enumerate() {
                 let draw_ubo = at.draw(part, frame_info.pixel_ratio);
                 let opts = DrawOptions { order: order as i64, ..DrawOptions::default() };
@@ -216,7 +216,7 @@ impl LayerInstance for LocationPuckInstance {
         };
         let part_list = parts(evaluated);
         let hit = anchors(view, position, height).iter().any(|anchor| {
-            let ground = Ground::new(evaluated, view, anchor);
+            let ground = Ground::new(evaluated, view, position, anchor);
             let shows = || {
                 !has_ground || cx.ground_visibility(anchor.tile, anchor.point[0], anchor.point[1], anchor.height) >= 0.5
             };

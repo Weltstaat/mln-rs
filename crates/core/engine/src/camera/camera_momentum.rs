@@ -162,7 +162,8 @@ impl MomentumSnap {
     /// The nearest whole level, over 300 ms.
     pub const ZOOM: MomentumSnap =
         MomentumSnap { spacing: 1.0, offset: 0.0, tolerance: 0.5, duration: Duration::from_millis(300) };
-    /// North, within 7°, over 300 ms.
+    /// Zero bearing (true North on Mercator and the globe; grid-up in a
+    /// registered projection), within 7°, over 300 ms.
     pub const BEARING: MomentumSnap =
         MomentumSnap { spacing: 360.0, offset: 0.0, tolerance: 7.0, duration: Duration::from_millis(300) };
     /// Flat, within 7°, over 300 ms.

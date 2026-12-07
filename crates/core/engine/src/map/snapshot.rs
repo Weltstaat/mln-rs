@@ -2,6 +2,7 @@
 //! takes.
 
 use glam::{DQuat, DVec3};
+use mln_style::crs::NorthDirection;
 use mln_style::geo::LatLngBounds;
 
 use crate::camera::{BoundOptions, FreeCameraOptions, MapView};
@@ -28,6 +29,9 @@ pub struct MapSnapshot {
     pub view: MapView,
     /// Whether the map draws as a globe, alone or blending into Mercator.
     pub globe_rendering: bool,
+    /// Where true geographic North points on screen at the camera's center,
+    /// ignoring pitch perspective.
+    pub north_direction: NorthDirection,
 }
 
 /// How a map picks the tiles to load.

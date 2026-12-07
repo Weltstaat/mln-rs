@@ -65,7 +65,7 @@ fn camera(axis: Axis, value: f64) -> CameraOptions {
     camera
 }
 
-const NORTH: [Notch; 1] = [Notch::NORTH];
+const NORTH: [Notch; 1] = [Notch::ZERO];
 
 #[test]
 fn starting_at_a_notch_is_silent_and_jitter_requires_leaving_before_reentry() {

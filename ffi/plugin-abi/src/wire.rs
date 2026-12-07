@@ -32,6 +32,12 @@ pub struct WireLatLng {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+pub struct WireLocalGeographicFrame {
+    pub east: [f64; 2],
+    pub north: [f64; 2],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
 pub struct WireScreenPoint {
     pub x: f64,
     pub y: f64,

@@ -1188,7 +1188,9 @@ pub struct mln_camera_options {
  place. A `center` overrides it.*/
     pub anchor: mln_screen_point,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /** Rotation clockwise in degrees from the map's up axis: true North on
+ Mercator and the globe, or the projection grid's `+Y` axis in a registered
+ projection.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,
@@ -1207,7 +1209,9 @@ pub struct mln_camera {
     /// Insets from the map's edges. The camera centers within the rest.
     pub padding: mln_edge_insets,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /** Rotation clockwise in degrees in (-180, 180] from the map's up axis: true
+ North on Mercator and the globe, or the projection grid's `+Y` axis in a
+ registered projection.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,
@@ -1824,9 +1828,40 @@ pub struct mln_map_tile_settings {
     pub lod_zoom_shift: f64,
     pub lod_mode: mln_tile_lod_mode,
 }
+pub const MLN_POLE_NORTH: mln_pole = 0;
+pub const MLN_POLE_SOUTH: mln_pole = 1;
+/// A geographic pole.
+pub type mln_pole = u32;
+/** The active projection has no geographic North (for example, a
+ non-geographic floor plan), or the queried point is out of domain or
+ occluded on the far side of the globe.*/
+pub const MLN_NORTH_DIRECTION_UNAVAILABLE: mln_north_direction_kind = 0;
+/// True geographic North points along `data.angle_degrees`.
+pub const MLN_NORTH_DIRECTION_ANGLE: mln_north_direction_kind = 1;
+/** The queried point lies at a geographic pole (`data.pole`), where meridians
+ converge and North has no unique direction.*/
+pub const MLN_NORTH_DIRECTION_AT_POLE: mln_north_direction_kind = 2;
+/// Which value an mln_north_direction holds.
+pub type mln_north_direction_kind = u32;
+/// Payload for mln_north_direction, tagged by `kind`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_north_direction_data {
+    /** Clockwise angle in degrees from screen-up to true geographic North, in
+ (-180, 180].*/
+    pub angle_degrees: f64,
+    pub pole: mln_pole,
+}
+/// Where true geographic North points on screen, ignoring pitch perspective.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_north_direction {
+    pub kind: mln_north_direction_kind,
+    pub data: mln_north_direction_data,
+}
 /// A map's state, as mln_map_get_snapshot() reads it.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_map_snapshot {
     pub size: u32,
     /// Grows with each change to the map's state.
@@ -1846,6 +1881,9 @@ pub struct mln_map_snapshot {
     pub view: mln_map_view,
     /// Whether the map draws as a globe, alone or blending into Mercator.
     pub globe_rendering: bool,
+    /** Where true geographic North points on screen at the camera's center,
+ ignoring pitch perspective.*/
+    pub north_direction: mln_north_direction,
 }
 /// A map's camera, with the snapshot generation that it matches.
 #[repr(C)]
@@ -2605,7 +2643,8 @@ pub struct mln_gesture_metrics {
  - Zoom stops at 0.01 levels per second and glides at most 2.5 levels. Its
    snap, when on, settles on the nearest whole level within half a level.
  - Bearing stops at 1 degree per second and needs a release of at least 60.
-   It snaps to north within 7 degrees, and has a notch of kind 0 at north.
+   It snaps to 0 degrees (true North on Mercator and the globe; grid-up in a
+   registered projection) within 7 degrees, and has a notch of kind 0 there.
  - Pitch stops at 1 degree per second and needs a release of at least 5. Its
    snap, when on, settles flat within 7 degrees.
 
@@ -4125,6 +4164,26 @@ pub struct mln_map_projection_terrain_elevation_result {
     /** Meters above sea level, with the terrain's exaggeration. 0 without
  `has_elevation`.*/
     pub elevation_meters: f64,
+}
+/** A North direction result, as mln_map_projection_get_north_direction() and
+ mln_map_projection_north_direction_at*() report it.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_map_projection_north_direction_result {
+    pub size: u32,
+    pub direction: mln_north_direction,
+}
+/// A bearing result, as mln_map_projection_bearing_for_heading_at() reports it.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_map_projection_bearing_result {
+    pub size: u32,
+    /// Whether a bearing is defined at the queried coordinate.
+    pub has_bearing: bool,
+    /** Camera bearing in degrees clockwise in (-180, 180] that aligns the
+ requested geographic heading with the map's up axis. 0 without
+ `has_bearing`.*/
+    pub bearing: f64,
 }
 /** Opaque host dispatch table passed to a plugin's entry point.
 

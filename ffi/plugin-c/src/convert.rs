@@ -1071,6 +1071,7 @@ pub(crate) fn projection_desc_to_json(desc: &ProjectionDesc<'_>) -> ProjectionDe
         meters_per_unit: desc.meters_per_unit,
         wraps: desc.wraps,
         distance_metric,
+        geographic: desc.geographic,
     }
 }
 

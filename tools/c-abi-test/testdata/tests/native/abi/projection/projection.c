@@ -641,9 +641,10 @@ static double projection_meters_per_pixel(
   mln_map_projection projection, double latitude
 ) {
   double meters = 0.0;
-  MLN_TEST_OK(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, latitude, &meters, NULL
-  ));
+  const mln_lat_lng coord = {.latitude = latitude, .longitude = 0.0};
+  MLN_TEST_OK(
+    mln_map_projection_meters_per_pixel_at(projection, coord, &meters, NULL)
+  );
   return meters;
 }
 
@@ -697,16 +698,18 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
   );
 
   double untouched = -1.0;
-  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, 90.5, &untouched, NULL
+  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at(
+    projection, (mln_lat_lng){.latitude = 90.5, .longitude = 0.0}, &untouched,
+    NULL
   ));
-  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, NAN, &untouched, NULL
+  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at(
+    projection, (mln_lat_lng){.latitude = NAN, .longitude = 0.0}, &untouched,
+    NULL
   ));
   TEST_ASSERT_EQUAL_DOUBLE(-1.0, untouched);
-  MLN_TEST_INVALID(
-    mln_map_projection_meters_per_pixel_at_latitude(projection, 0.0, NULL, NULL)
-  );
+  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at(
+    projection, (mln_lat_lng){0}, NULL, NULL
+  ));
 
   mln_map_projection_release(projection);
   mln_test_destroy_map(map);
@@ -939,6 +942,80 @@ static void conversions_reject_invalid_inputs_without_writing_outputs(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void north_direction_and_bearing_for_heading_follow_camera(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_camera_update update = {
+    .size = sizeof(mln_camera_update),
+    .camera = {.size = sizeof(mln_camera_options)},
+  };
+  update.camera.fields = MLN_CAMERA_OPTION_BEARING;
+  update.camera.bearing = 35.0;
+  MLN_TEST_AWAIT_OK(
+    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  );
+
+  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
+  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NORTH_DIRECTION_ANGLE, snapshot.north_direction.kind
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-6, -35.0, snapshot.north_direction.data.angle_degrees
+  );
+
+  mln_map_projection projection = mln_test_map_create_projection(map);
+  bool is_geographic = false;
+  MLN_TEST_OK(
+    mln_map_projection_is_geographic(projection, &is_geographic, NULL)
+  );
+  TEST_ASSERT_TRUE(is_geographic);
+
+  mln_map_projection_north_direction_result north = {.size = sizeof(north)};
+  MLN_TEST_OK(mln_map_projection_get_north_direction(projection, &north, NULL));
+  TEST_ASSERT_EQUAL_UINT32(MLN_NORTH_DIRECTION_ANGLE, north.direction.kind);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, -35.0, north.direction.data.angle_degrees);
+
+  mln_map_projection_north_direction_result at_pole = {.size = sizeof(at_pole)};
+  MLN_TEST_OK(mln_map_projection_north_direction_at(
+    projection, (mln_lat_lng){.latitude = 90.0, .longitude = 0.0}, &at_pole,
+    NULL
+  ));
+  TEST_ASSERT_EQUAL_UINT32(MLN_NORTH_DIRECTION_AT_POLE, at_pole.direction.kind);
+  TEST_ASSERT_EQUAL_UINT32(MLN_POLE_NORTH, at_pole.direction.data.pole);
+
+  mln_map_projection_north_direction_result at_pixel = {
+    .size = sizeof(at_pixel)
+  };
+  MLN_TEST_OK(mln_map_projection_north_direction_at_pixel(
+    projection, (mln_screen_point){.x = 128.0, .y = 128.0}, &at_pixel, NULL
+  ));
+  TEST_ASSERT_EQUAL_UINT32(MLN_NORTH_DIRECTION_ANGLE, at_pixel.direction.kind);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, -35.0, at_pixel.direction.data.angle_degrees);
+
+  mln_map_projection_bearing_result heading = {.size = sizeof(heading)};
+  MLN_TEST_OK(mln_map_projection_bearing_for_heading_at(
+    projection, (mln_lat_lng){.latitude = 40.0, .longitude = -74.0}, 90.0,
+    &heading, NULL
+  ));
+  TEST_ASSERT_TRUE(heading.has_bearing);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 90.0, heading.bearing);
+
+  MLN_TEST_OK(mln_map_projection_bearing_for_heading_at(
+    projection, (mln_lat_lng){.latitude = 90.0, .longitude = 0.0}, 0.0,
+    &heading, NULL
+  ));
+  TEST_ASSERT_FALSE(heading.has_bearing);
+
+  MLN_TEST_INVALID(mln_map_projection_bearing_for_heading_at(
+    projection, (mln_lat_lng){0}, NAN, &heading, NULL
+  ));
+
+  mln_map_projection_release(projection);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(conversions_reject_invalid_inputs_without_writing_outputs);
   RUN_TEST(projection_outlives_its_source_map_and_runtime);
@@ -952,6 +1029,7 @@ MLN_TEST_GROUP {
   RUN_TEST(projection_setters_reject_invalid_values);
   RUN_TEST(unwrapped_conversion_preserves_world_copies);
   RUN_TEST(meters_per_pixel_follows_the_projection_camera);
+  RUN_TEST(north_direction_and_bearing_for_heading_follow_camera);
   RUN_TEST(projection_handles_are_callable_from_foreign_threads);
   RUN_TEST(projected_meters_round_trip);
   RUN_TEST(projected_meters_reject_invalid_arguments);

@@ -420,7 +420,6 @@ fn meters_per_pixel_are_the_projections() {
     let mercator = MapProjection::new(&mercator);
     for latitude in [0.0, 40.0, -70.0] {
         let scale = Projection::meters_per_pixel_at_latitude(latitude, 3.5);
-        assert_eq!(scale, mercator.meters_per_pixel_at_latitude(latitude));
         assert_eq!(scale, mercator.meters_per_pixel_at(&ll(latitude, 20.0)));
     }
 
@@ -448,8 +447,6 @@ fn meters_per_pixel_are_the_projections() {
     let (center, zoom, location, meters) = cameras[0];
     map.jump_to(&camera(center, zoom, 0.0, 45.0));
     assert_meters(meters, MapProjection::new(&map).meters_per_pixel_at(&location));
-    // At the latitude, on the center's meridian.
-    assert_meters(meters, MapProjection::new(&map).meters_per_pixel_at_latitude(location.latitude()));
 }
 
 /// In the identity projection, a degree of longitude spans less ground than
@@ -538,4 +535,98 @@ fn ground_hits_are_located_through_the_registered_projection() {
         assert_abs_diff_eq!(x, back.x, epsilon = 1e-4);
         assert_abs_diff_eq!(y, back.y, epsilon = 1e-4);
     }
+}
+
+/// North direction and heading-to-bearing conversion across Mercator, the
+/// globe, a polar stereographic projection, and a non-geographic plane.
+#[test]
+fn north_direction_and_heading_follow_the_projection() {
+    use crate::camera::{NorthDirection, NorthOrientation, Pole};
+
+    let run_loop = Queue::<()>::new();
+
+    // 1. Mercator: bearing, roll, and north_orientation all combine cleanly.
+    let mut mercator_map = map(512, Vec::new(), &run_loop);
+    mercator_map.load_style_json(&style("mercator", [10.0, 40.0], 4.0));
+    mercator_map.jump_to(&CameraOptions { bearing: Some(30.0), roll: Some(15.0), ..Default::default() });
+    assert_eq!(mercator_map.snapshot().north_direction, NorthDirection::Angle(-45.0));
+    let proj = MapProjection::new(&mercator_map);
+    assert!(proj.is_geographic());
+    assert_eq!(proj.north_direction(), NorthDirection::Angle(-45.0));
+    assert_eq!(proj.north_direction_at_pixel(&ScreenCoordinate::new(100.0, 100.0)), NorthDirection::Angle(-45.0));
+    assert_eq!(proj.bearing_for_heading_at(&ll(40.0, 10.0), 0.0), Some(0.0));
+    assert_eq!(proj.bearing_for_heading_at(&ll(40.0, 10.0), 120.0), Some(120.0));
+    let mut viewport = mercator_map.snapshot().view.viewport;
+    viewport.north_orientation = NorthOrientation::Rightwards;
+    mercator_map.set_viewport(&viewport);
+    assert_eq!(mercator_map.snapshot().north_direction, NorthDirection::Angle(45.0));
+
+    // 2. Globe: center north, off-center meridian toward pole, pole singularity, and far-side occlusion.
+    let mut globe_map = map(512, Vec::new(), &run_loop);
+    globe_map.load_style_json(&style("vertical-perspective", [0.0, 90.0], 1.5));
+    assert_eq!(globe_map.snapshot().north_direction, NorthDirection::AtPole(Pole::North));
+    let globe_proj = MapProjection::new(&globe_map);
+    assert!(globe_proj.is_geographic());
+    // At 60°N, 90°W (left of the North Pole on screen), North points right (+90°).
+    let NorthDirection::Angle(west_north) = globe_proj.north_direction_at(&ll(60.0, -90.0)) else {
+        panic!("expected angle at 60°N, 90°W on globe");
+    };
+    assert_abs_diff_eq!(90.0, west_north, epsilon = 1e-3);
+    // Far side of the globe (South Pole while centered on North Pole) is occluded.
+    assert_eq!(globe_proj.north_direction_at(&ll(-90.0, 0.0)), NorthDirection::Unavailable);
+    assert_eq!(globe_proj.north_direction_at(&ll(-60.0, 0.0)), NorthDirection::Unavailable);
+
+    // 3. Polar stereographic (`central_meridian = -45°`): compass points toward pole & reset aligns North up.
+    let mut polar_map = map(512, vec![crs::polar_stereographic("test:polar")], &run_loop);
+    polar_map.load_style_json(&style("test:polar", [-135.0, 70.0], 4.0));
+    let NorthDirection::Angle(alaska_north) = polar_map.snapshot().north_direction else {
+        panic!("expected angle in Alaska on polar stereographic");
+    };
+    assert_abs_diff_eq!(90.0, alaska_north, epsilon = 1e-3);
+    let polar_proj = MapProjection::new(&polar_map);
+    let reset_bearing = polar_proj.bearing_for_heading_at(&ll(70.0, -135.0), 0.0).expect("reset bearing");
+    assert_abs_diff_eq!(90.0, reset_bearing, epsilon = 1e-3);
+    polar_map.jump_to(&CameraOptions { bearing: Some(reset_bearing), ..Default::default() });
+    let NorthDirection::Angle(after_reset) = polar_map.snapshot().north_direction else {
+        panic!("expected angle after reset");
+    };
+    assert_abs_diff_eq!(0.0, after_reset, epsilon = 1e-3);
+    // Centered on North Pole -> AtPole(North), bearing_for_heading_at -> None.
+    polar_map.jump_to(&CameraOptions { center: Some(ll(90.0, 0.0)), bearing: Some(0.0), ..Default::default() });
+    assert_eq!(polar_map.snapshot().north_direction, NorthDirection::AtPole(Pole::North));
+    assert_eq!(MapProjection::new(&polar_map).bearing_for_heading_at(&ll(90.0, 0.0), 0.0), None);
+    // South Pole is out of domain on northern polar stereographic -> Unavailable.
+    assert_eq!(MapProjection::new(&polar_map).north_direction_at(&ll(-90.0, 0.0)), NorthDirection::Unavailable);
+
+    // 4. Non-geographic CRS -> Unavailable everywhere.
+    let non_geo =
+        mln_style::crs::Crs { name: "test:floor".to_owned(), geographic: false, ..mln_style::crs::Crs::identity() };
+    let mut floor_map = map(512, vec![non_geo], &run_loop);
+    floor_map.load_style_json(&style("test:floor", [0.0, 0.0], 2.0));
+    assert_eq!(floor_map.snapshot().north_direction, NorthDirection::Unavailable);
+    let floor_proj = MapProjection::new(&floor_map);
+    assert!(!floor_proj.is_geographic());
+    assert_eq!(floor_proj.bearing_for_heading_at(&ll(0.0, 0.0), 0.0), None);
+}
+
+/// In a registered projection whose world wraps, the bounds a camera shows
+/// are wrapped into `[-180, 180]`, and unwrapped toward the center they cross
+/// the antimeridian; a cylindrical projection's 90°N edge, where the
+/// meridians don't meet, doesn't widen them to every longitude.
+#[test]
+fn the_bounds_a_camera_shows_in_a_wrapping_projection_wrap_unless_unwrapped() {
+    let run_loop = Queue::<()>::new();
+    let mut eq = crs::crs("test:eq", |p| p, |p| p, [-180.0, 90.0], 360.0);
+    eq.valid_bounds = mln_style::crs::CrsBounds::new(
+        mln_style::crs::CrsPoint::new(-180.0, -90.0),
+        mln_style::crs::CrsPoint::new(180.0, 90.0),
+    );
+    eq.wraps = true;
+    let mut eq_map = map(512, vec![eq], &run_loop);
+    eq_map.load_style_json(&style("test:eq", [175.0, 80.0], 3.0));
+    let wrapped = eq_map.lat_lng_bounds_for_camera(&CameraOptions::default()).unwrap();
+    let unwrapped = eq_map.lat_lng_bounds_for_camera_unwrapped(&CameraOptions::default()).unwrap();
+    assert!(wrapped.west() >= -180.0 && wrapped.east() <= 180.0);
+    assert!(unwrapped.east() > 180.0, "unwrapped bounds should cross the antimeridian: {unwrapped:?}");
+    assert!(unwrapped.east() - unwrapped.west() < 90.0, "cylindrical 90°N edge must not widen to 360°: {unwrapped:?}");
 }

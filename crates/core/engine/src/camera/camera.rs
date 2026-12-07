@@ -32,7 +32,9 @@ pub struct CameraOptions {
     /// Zero-based zoom level. Constrained to the minimum and maximum zoom
     /// levels.
     pub zoom: Option<f64>,
-    /// Bearing, measured in degrees from true north. Wrapped to [0, 360).
+    /// Rotation clockwise in degrees from the map's up axis: true North on
+    /// Mercator and the globe, or the projection grid's `+Y` axis in a
+    /// registered projection.
     pub bearing: Option<f64>,
     /// Pitch toward the horizon measured in degrees, with 0 deg resulting in
     /// a two-dimensional map.
@@ -51,7 +53,9 @@ pub struct CameraFitOptions {
     /// The fitted camera's padding. `None` keeps the padding that the map's
     /// running camera changes head for, or else the map's padding.
     pub padding: Option<EdgeInsets>,
-    /// The rotation from north, in degrees. `None` keeps the map's.
+    /// Rotation clockwise in degrees from the map's up axis (true North on
+    /// Mercator and the globe; projection grid `+Y` in a registered
+    /// projection). `None` keeps the map's.
     pub bearing: Option<f64>,
     /// The tilt toward the horizon, in degrees. `None` keeps the map's.
     pub pitch: Option<f64>,

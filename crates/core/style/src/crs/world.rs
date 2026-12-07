@@ -8,7 +8,9 @@ use std::sync::Arc;
 use mln_wire::Wire;
 
 use super::mapping::{BoxSamples, CrsMapping, WorldBox};
-use super::{Crs, CrsLatLng, DistanceMetric, TileMatrixSet};
+use super::{
+    Crs, CrsLatLng, DistanceMetric, LocalGeographicFrame, MEAN_EARTH_RADIUS_M, POLE_EPSILON_DEG, TileMatrixSet,
+};
 use crate::constants::{DEGREES_MAX, EARTH_RADIUS_M, LATITUDE_MAX, TILE_SIZE_D};
 use crate::error::Error;
 use crate::geo::{LatLng, LatLngBounds, WrapMode};
@@ -155,6 +157,124 @@ impl WorldMapping {
             Plane::Mercator => DistanceMetric::EARTH,
             Plane::Crs(mapping) => mapping.crs().distance_metric,
         }
+    }
+
+    /// Whether this projection represents geographic coordinates with a
+    /// meaningful North direction (`true` for Mercator and geographic CRSs,
+    /// `false` for non-geographic planes such as indoor floor plans).
+    #[must_use]
+    pub fn is_geographic(&self) -> bool {
+        match &self.0 {
+            Plane::Mercator => true,
+            Plane::Crs(mapping) => mapping.crs().geographic,
+        }
+    }
+
+    /// Local geographic East and North tangent vectors in the world square at
+    /// `lat_lng`, in world units per ground meter.
+    ///
+    /// Returns `None` for non-geographic projections, at the poles
+    /// (`|lat| >= 90° - POLE_EPSILON_DEG`), or where `lat_lng` lies outside the
+    /// projection's finite domain.
+    #[must_use]
+    pub fn local_geographic_frame(&self, lat_lng: &LatLng) -> Option<LocalGeographicFrame> {
+        if !self.is_geographic() {
+            return None;
+        }
+        let lat = lat_lng.latitude();
+        let lon = lat_lng.longitude();
+        if !lat.is_finite() || !lon.is_finite() || lat.abs() >= 90.0 - POLE_EPSILON_DEG {
+            return None;
+        }
+        match &self.0 {
+            Plane::Mercator => {
+                let meters_per_world = mercator_meters_per_world_unit(lat);
+                if !meters_per_world.is_finite() || meters_per_world <= 0.0 {
+                    return None;
+                }
+                let inv = 1.0 / meters_per_world;
+                Some(LocalGeographicFrame { east: [inv, 0.0], north: [0.0, -inv] })
+            }
+            Plane::Crs(mapping) => {
+                let d_lat = 1e-4_f64.min((90.0 - lat.abs()) * 0.5);
+                let cos_lat = deg2rad(lat).cos();
+                if cos_lat <= 0.0 {
+                    return None;
+                }
+                let d_lon = (d_lat / cos_lat).min(1e-2);
+                let radius_m = match mapping.crs().distance_metric {
+                    DistanceMetric::Spherical { radius_m } => radius_m,
+                    DistanceMetric::Planar => MEAN_EARTH_RADIUS_M,
+                };
+                let meters_n = deg2rad(d_lat) * radius_m;
+                let meters_e = deg2rad(d_lon) * radius_m * cos_lat;
+
+                let samples = [
+                    CrsLatLng::new(lat, lon),
+                    CrsLatLng::new(lat + d_lat, lon),
+                    CrsLatLng::new(lat - d_lat, lon),
+                    CrsLatLng::new(lat, lon + d_lon),
+                    CrsLatLng::new(lat, lon - d_lon),
+                ];
+                let mut world = [NO_WORLD; 5];
+                mapping.world_from_lat_lngs(&samples, &mut world);
+
+                let wraps = mapping.crs().wraps;
+                let finite = |p: [f64; 2]| p[0].is_finite() && p[1].is_finite();
+                let diff = |a: [f64; 2], b: [f64; 2]| {
+                    let mut dx = a[0] - b[0];
+                    if wraps {
+                        dx -= dx.round();
+                    }
+                    [dx, a[1] - b[1]]
+                };
+
+                let [c, n, s, e, w] = world;
+                if !finite(c) {
+                    return None;
+                }
+
+                let north = if finite(n) && finite(s) {
+                    let d = diff(n, s);
+                    [d[0] / (2.0 * meters_n), d[1] / (2.0 * meters_n)]
+                } else if finite(n) {
+                    let d = diff(n, c);
+                    [d[0] / meters_n, d[1] / meters_n]
+                } else if finite(s) {
+                    let d = diff(c, s);
+                    [d[0] / meters_n, d[1] / meters_n]
+                } else {
+                    return None;
+                };
+
+                let east = if finite(e) && finite(w) {
+                    let d = diff(e, w);
+                    [d[0] / (2.0 * meters_e), d[1] / (2.0 * meters_e)]
+                } else if finite(e) {
+                    let d = diff(e, c);
+                    [d[0] / meters_e, d[1] / meters_e]
+                } else if finite(w) {
+                    let d = diff(c, w);
+                    [d[0] / meters_e, d[1] / meters_e]
+                } else {
+                    return None;
+                };
+
+                let north_len = north[0].hypot(north[1]);
+                let east_len = east[0].hypot(east[1]);
+                if !north_len.is_finite() || north_len < 1e-18 || !east_len.is_finite() || east_len < 1e-18 {
+                    return None;
+                }
+                Some(LocalGeographicFrame { east, north })
+            }
+        }
+    }
+
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// true geographic North at `lat_lng`, or `None` where undefined.
+    #[must_use]
+    pub fn north_azimuth_at(&self, lat_lng: &LatLng) -> Option<f64> {
+        self.local_geographic_frame(lat_lng).map(|frame| frame.north_azimuth_deg())
     }
 
     /// Each geographic coordinate in `coords` to its place in the world

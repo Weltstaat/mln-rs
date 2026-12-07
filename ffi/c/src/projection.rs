@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use ::mln_engine::camera::MapProjection;
 use mln_engine::camera::{
-    AxonometricMode, Camera, ConstrainMode, LogicalExtent, MapView, ProjectionMode, ViewProjection, Viewport,
+    AxonometricMode, Camera, ConstrainMode, LogicalExtent, MapView, NorthDirection, Pole, ProjectionMode,
+    ViewProjection, Viewport,
 };
 use mln_engine::geo::NorthOrientation;
 use mln_engine::geo::projection::{ProjectedMeters, Projection};
@@ -17,12 +18,15 @@ use parking_lot::Mutex;
 use crate::error::Error;
 use crate::generated::types::{
     MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN,
-    MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
-    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_PROJECTION_TYPE_GLOBE, MLN_PROJECTION_TYPE_MERCATOR,
-    MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE, mln_camera, mln_camera_options, mln_diagnostic, mln_lat_lng,
-    mln_logical_extent, mln_map, mln_map_projection, mln_map_projection_camera_result,
-    mln_map_projection_terrain_elevation_result, mln_map_view, mln_map_viewport, mln_projected_meters,
-    mln_projection_definition, mln_projection_mode, mln_screen_point, mln_status,
+    MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_NORTH_DIRECTION_ANGLE, MLN_NORTH_DIRECTION_AT_POLE,
+    MLN_NORTH_DIRECTION_UNAVAILABLE, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
+    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_POLE_NORTH, MLN_POLE_SOUTH, MLN_PROJECTION_TYPE_GLOBE,
+    MLN_PROJECTION_TYPE_MERCATOR, MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE, mln_camera, mln_camera_options,
+    mln_diagnostic, mln_lat_lng, mln_logical_extent, mln_map, mln_map_projection, mln_map_projection_bearing_result,
+    mln_map_projection_camera_result, mln_map_projection_north_direction_result,
+    mln_map_projection_terrain_elevation_result, mln_map_view, mln_map_viewport, mln_north_direction,
+    mln_north_direction_data, mln_projected_meters, mln_projection_definition, mln_projection_mode, mln_screen_point,
+    mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, camera, geo};
@@ -495,26 +499,154 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels_unwrapped
     })
 }
 
-/// `mln_map_projection_meters_per_pixel_at_latitude()`.
+pub(crate) fn from_north_direction(direction: NorthDirection) -> mln_north_direction {
+    match direction {
+        NorthDirection::Unavailable => mln_north_direction {
+            kind: MLN_NORTH_DIRECTION_UNAVAILABLE,
+            data: mln_north_direction_data { angle_degrees: 0.0 },
+        },
+        NorthDirection::Angle(angle_degrees) => {
+            mln_north_direction { kind: MLN_NORTH_DIRECTION_ANGLE, data: mln_north_direction_data { angle_degrees } }
+        }
+        NorthDirection::AtPole(pole) => {
+            let mut data = mln_north_direction_data { angle_degrees: 0.0 };
+            data.pole = match pole {
+                Pole::North => MLN_POLE_NORTH,
+                Pole::South => MLN_POLE_SOUTH,
+            };
+            mln_north_direction { kind: MLN_NORTH_DIRECTION_AT_POLE, data }
+        }
+    }
+}
+
+/// `mln_map_projection_meters_per_pixel_at()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_projection_meters_per_pixel_at_latitude(
+pub(crate) unsafe extern "C" fn mln_map_projection_meters_per_pixel_at(
     projection: mln_map_projection,
-    latitude: f64,
+    coordinate: mln_lat_lng,
     out_meters_per_pixel: *mut f64,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_meters_per_pixel), {
-        if !(-90.0..=90.0).contains(&latitude) {
-            return Err(Error::invalid_argument("latitude must be finite and within [-90, 90]"));
-        }
-        let meters = with_projection(projection, |projection| projection.meters_per_pixel_at_latitude(latitude))?;
+        let coordinate = geo::lat_lng(coordinate)?;
+        let meters = with_projection(projection, |projection| projection.meters_per_pixel_at(&coordinate))?;
         // SAFETY: non-null, and the caller's contract.
         unsafe { out_meters_per_pixel.write(meters) };
         Ok(())
+    })
+}
+
+/// `mln_map_projection_is_geographic()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_projection_is_geographic(
+    projection: mln_map_projection,
+    out_is_geographic: *mut bool,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_is_geographic), {
+        let is_geographic = with_projection(projection, |projection| projection.is_geographic())?;
+        // SAFETY: non-null, and the caller's contract.
+        unsafe { out_is_geographic.write(is_geographic) };
+        Ok(())
+    })
+}
+
+/// `mln_map_projection_get_north_direction()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_projection_get_north_direction(
+    projection: mln_map_projection,
+    out_result: *mut mln_map_projection_north_direction_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_result), {
+        let direction = with_projection(projection, |projection| projection.north_direction())?;
+        let result = mln_map_projection_north_direction_result { size: 0, direction: from_north_direction(direction) };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &result) }
+    })
+}
+
+/// `mln_map_projection_north_direction_at()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_projection_north_direction_at(
+    projection: mln_map_projection,
+    coordinate: mln_lat_lng,
+    out_result: *mut mln_map_projection_north_direction_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_result), {
+        let coordinate = geo::lat_lng(coordinate)?;
+        let direction = with_projection(projection, |projection| projection.north_direction_at(&coordinate))?;
+        let result = mln_map_projection_north_direction_result { size: 0, direction: from_north_direction(direction) };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &result) }
+    })
+}
+
+/// `mln_map_projection_north_direction_at_pixel()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_projection_north_direction_at_pixel(
+    projection: mln_map_projection,
+    point: mln_screen_point,
+    out_result: *mut mln_map_projection_north_direction_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_result), {
+        let point = geo::screen_point(point)?;
+        let direction = with_projection(projection, |projection| projection.north_direction_at_pixel(&point))?;
+        let result = mln_map_projection_north_direction_result { size: 0, direction: from_north_direction(direction) };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &result) }
+    })
+}
+
+/// `mln_map_projection_bearing_for_heading_at()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_projection_bearing_for_heading_at(
+    projection: mln_map_projection,
+    coordinate: mln_lat_lng,
+    heading_degrees: f64,
+    out_result: *mut mln_map_projection_bearing_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_result), {
+        let coordinate = geo::lat_lng(coordinate)?;
+        if !heading_degrees.is_finite() {
+            return Err(Error::invalid_argument("heading_degrees must be finite"));
+        }
+        let bearing =
+            with_projection(projection, |projection| projection.bearing_for_heading_at(&coordinate, heading_degrees))?;
+        let result = mln_map_projection_bearing_result {
+            size: 0,
+            has_bearing: bearing.is_some(),
+            bearing: bearing.unwrap_or(0.0),
+        };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &result) }
     })
 }
 

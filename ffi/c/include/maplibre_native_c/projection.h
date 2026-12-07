@@ -40,11 +40,12 @@ typedef struct mln_crs_bounds {
  * of it.
  *
  * `view` is the view to convert for, such as a frame result's, or null for the
- * map's current view. A view doesn't record a registered projection, so a
- * non-null `view` converts on `view->projection` (Mercator or a globe); pass
- * null to convert in the map's current registered projection. Over terrain,
- * coordinates convert on the ground that the map drew. The projection doesn't
- * follow the map, so create a new one after the map's view or terrain changes.
+ * map's current view. A view doesn't record a registered projection: while the
+ * map draws in a registered projection, even a non-null `view` converts in that
+ * registered projection; otherwise it converts on `view->projection` (Mercator
+ * or a globe). Over terrain, coordinates convert on the ground that the map
+ * drew. The projection doesn't follow the map, so create a new one after the
+ * map's view or terrain changes.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
@@ -201,20 +202,104 @@ MLN_API mln_status mln_map_projection_get_terrain_elevation(
 ) MLN_NOEXCEPT;
 
 /**
- * Computes how many meters one screen pixel covers at `latitude`, at the
+ * Computes how many meters one screen pixel covers at `coordinate`, at the
  * projection's zoom.
  *
  * The result ignores the camera's pitch.
  *
- * When the map's style projection is a registered one, such as `identity`, a
- * pixel can cover more meters in one direction than in another. The result is
- * then the meters that a pixel covers from left to right on the screen, at
- * `latitude` on the longitude of the camera's center, which a scale bar or an
- * accuracy circle there measures with.
+ * When the map's style projection is a registered one, such as `EPSG:3413` or
+ * `identity`, a pixel can cover more meters in one direction than in another.
+ * The result is then the meters that a pixel covers from left to right on the
+ * screen at `coordinate`, which a scale bar or an accuracy circle there
+ * measures with.
  */
-MLN_API mln_status mln_map_projection_meters_per_pixel_at_latitude(
-  mln_map_projection projection, double latitude,
+MLN_API mln_status mln_map_projection_meters_per_pixel_at(
+  mln_map_projection projection, mln_lat_lng coordinate,
   double* out_meters_per_pixel MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reports whether the projection represents geographic coordinates with a
+ * meaningful North direction (true on Mercator, the globe, and geographic
+ * registered projections; false on non-geographic planes such as floor plans).
+ */
+MLN_API mln_status mln_map_projection_is_geographic(
+  mln_map_projection projection,
+  bool* out_is_geographic MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * A North direction result, as mln_map_projection_get_north_direction() and
+ * mln_map_projection_north_direction_at*() report it.
+ */
+typedef struct mln_map_projection_north_direction_result {
+  uint32_t size;
+  mln_north_direction direction;
+} mln_map_projection_north_direction_result;
+
+/**
+ * Finds where true geographic North points on screen at the projection's
+ * camera center, ignoring pitch perspective.
+ */
+MLN_API mln_status mln_map_projection_get_north_direction(
+  mln_map_projection projection,
+  mln_map_projection_north_direction_result* out_result
+    MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds where true geographic North points on screen at `coordinate`, ignoring
+ * pitch perspective.
+ */
+MLN_API mln_status mln_map_projection_north_direction_at(
+  mln_map_projection projection, mln_lat_lng coordinate,
+  mln_map_projection_north_direction_result* out_result
+    MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds where true geographic North points on screen at `point`, ignoring
+ * pitch perspective.
+ */
+MLN_API mln_status mln_map_projection_north_direction_at_pixel(
+  mln_map_projection projection, mln_screen_point point,
+  mln_map_projection_north_direction_result* out_result
+    MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * A bearing result, as mln_map_projection_bearing_for_heading_at() reports it.
+ */
+typedef struct mln_map_projection_bearing_result {
+  uint32_t size;
+  /** Whether a bearing is defined at the queried coordinate. */
+  bool has_bearing;
+  /**
+   * Camera bearing in degrees clockwise in (-180, 180] that aligns the
+   * requested geographic heading with the map's up axis. 0 without
+   * `has_bearing`.
+   */
+  double bearing;
+} mln_map_projection_bearing_result;
+
+/**
+ * Computes the camera `bearing` (degrees clockwise in (-180, 180]) that aligns
+ * geographic `heading_degrees` (degrees clockwise from true North) with the
+ * map's up axis at `coordinate`.
+ *
+ * Pass `0.0` to align true North with map-up (for example, when resetting a
+ * compass), or a course heading for heading-up navigation. Reports
+ * `has_bearing = false` on non-geographic projections, at either pole, or
+ * outside the projection's domain.
+ */
+MLN_API mln_status mln_map_projection_bearing_for_heading_at(
+  mln_map_projection projection, mln_lat_lng coordinate, double heading_degrees,
+  mln_map_projection_bearing_result* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

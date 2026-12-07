@@ -1704,6 +1704,15 @@ impl<'a> View<'a> {
         self.backend.ground_meters_per_world_unit_at(lat_lng)
     }
 
+    /// Local geographic East and North tangent vectors in the map's world
+    /// square at `lat_lng`, in world units per ground meter, or `None` on
+    /// non-geographic projections, at the poles, or outside the projection's
+    /// domain.
+    #[must_use]
+    pub fn local_geographic_frame(&self, lat_lng: LatLng) -> Option<crate::types::LocalGeographicFrame> {
+        self.backend.local_geographic_frame(lat_lng)
+    }
+
     pub fn world_copies(&self) -> Result<Vec<i16>> {
         self.backend.world_copies()
     }

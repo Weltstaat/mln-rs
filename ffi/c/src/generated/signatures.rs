@@ -441,6 +441,13 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_move_style_layer;
 const _: unsafe extern "C" fn(
+    mln_map_projection,
+    mln_lat_lng,
+    f64,
+    *mut mln_map_projection_bearing_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::projection::mln_map_projection_bearing_for_heading_at;
+const _: unsafe extern "C" fn(
     mln_map,
     *const mln_map_view,
     *mut mln_map_projection,
@@ -453,10 +460,20 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::projection::mln_map_projection_get_camera;
 const _: unsafe extern "C" fn(
     mln_map_projection,
+    *mut mln_map_projection_north_direction_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::projection::mln_map_projection_get_north_direction;
+const _: unsafe extern "C" fn(
+    mln_map_projection,
     mln_lat_lng,
     *mut mln_map_projection_terrain_elevation_result,
     *mut mln_diagnostic,
 ) -> mln_status = crate::projection::mln_map_projection_get_terrain_elevation;
+const _: unsafe extern "C" fn(
+    mln_map_projection,
+    *mut bool,
+    *mut mln_diagnostic,
+) -> mln_status = crate::projection::mln_map_projection_is_geographic;
 const _: unsafe extern "C" fn(
     mln_map_projection,
     mln_lat_lng,
@@ -491,10 +508,22 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::projection::mln_map_projection_lat_lngs_for_pixels_unwrapped;
 const _: unsafe extern "C" fn(
     mln_map_projection,
-    f64,
+    mln_lat_lng,
     *mut f64,
     *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_meters_per_pixel_at_latitude;
+) -> mln_status = crate::projection::mln_map_projection_meters_per_pixel_at;
+const _: unsafe extern "C" fn(
+    mln_map_projection,
+    mln_lat_lng,
+    *mut mln_map_projection_north_direction_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::projection::mln_map_projection_north_direction_at;
+const _: unsafe extern "C" fn(
+    mln_map_projection,
+    mln_screen_point,
+    *mut mln_map_projection_north_direction_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::projection::mln_map_projection_north_direction_at_pixel;
 const _: unsafe extern "C" fn(
     mln_map_projection,
     mln_lat_lng,

@@ -139,11 +139,16 @@ pub struct ProjectionDesc<'a> {
     pub wraps: bool,
     /// How ground distances are measured.
     pub distance_metric: DistanceMetric,
+    /// Whether this CRS represents geographic (lat/lng) coordinates with a
+    /// meaningful North direction (`true` by default). Set `false` for
+    /// non-geographic planes such as indoor floor plans or CAD drawings.
+    pub geographic: bool,
 }
 
 impl<'a> ProjectionDesc<'a> {
     /// Creates a descriptor covering the full zoom-0 square with
-    /// `meters_per_unit = 1.0`, `wraps = false`, and [`DistanceMetric::EARTH`].
+    /// `meters_per_unit = 1.0`, `wraps = false`, [`DistanceMetric::EARTH`],
+    /// and `geographic = true`.
     #[must_use]
     pub fn new(name: &'a str, tile_matrix_set: TileMatrixSet, latitude_range: [f64; 2]) -> Self {
         Self {
@@ -154,6 +159,7 @@ impl<'a> ProjectionDesc<'a> {
             meters_per_unit: 1.0,
             wraps: false,
             distance_metric: DistanceMetric::EARTH,
+            geographic: true,
         }
     }
 
@@ -178,6 +184,12 @@ impl<'a> ProjectionDesc<'a> {
     #[must_use]
     pub const fn distance_metric(mut self, distance_metric: DistanceMetric) -> Self {
         self.distance_metric = distance_metric;
+        self
+    }
+
+    #[must_use]
+    pub const fn geographic(mut self, geographic: bool) -> Self {
+        self.geographic = geographic;
         self
     }
 }

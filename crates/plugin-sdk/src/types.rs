@@ -96,6 +96,47 @@ impl LatLng {
     }
 }
 
+/// Local geographic East and North tangent vectors in the map's world square
+/// (`x` right, `y` down), in world units per ground meter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalGeographicFrame {
+    /// World-square displacement per ground meter toward true geographic East.
+    pub east: [f64; 2],
+    /// World-square displacement per ground meter toward true geographic North.
+    pub north: [f64; 2],
+}
+
+impl LocalGeographicFrame {
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// true geographic North (`self.north`).
+    #[must_use]
+    pub fn north_azimuth_deg(&self) -> f64 {
+        wrap_degrees_signed(self.north[0].atan2(-self.north[1]).to_degrees())
+    }
+
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// the pushforward of a geographic heading (`heading_deg` clockwise from
+    /// true North).
+    #[must_use]
+    pub fn grid_azimuth_deg(&self, heading_deg: f64) -> f64 {
+        let (sin_h, cos_h) = heading_deg.to_radians().sin_cos();
+        let dx = self.east[0] * sin_h + self.north[0] * cos_h;
+        let dy = self.east[1] * sin_h + self.north[1] * cos_h;
+        wrap_degrees_signed(dx.atan2(-dy).to_degrees())
+    }
+}
+
+fn wrap_degrees_signed(degrees: f64) -> f64 {
+    let wrapped = (degrees + 180.0).rem_euclid(360.0) - 180.0;
+    if wrapped == 0.0 {
+        0.0
+    } else if wrapped <= -180.0 {
+        180.0
+    } else {
+        wrapped
+    }
+}
+
 /// Geographic bounding box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LatLngBounds {

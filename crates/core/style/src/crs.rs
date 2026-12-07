@@ -21,6 +21,95 @@ use crate::projection::is_namespaced_projection_name;
 /// The earth's mean radius in meters (IUGG), used by [`DistanceMetric::EARTH`].
 pub const MEAN_EARTH_RADIUS_M: f64 = 6_371_008.8;
 
+/// Latitude margin in degrees within which a point is treated as lying at a
+/// geographic pole (~1.1 m), where meridians converge and true North is
+/// singular.
+pub const POLE_EPSILON_DEG: f64 = 1e-5;
+
+/// A geographic pole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pole {
+    North,
+    South,
+}
+
+/// Where true geographic North points in a map view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum NorthDirection {
+    /// Clockwise angle in degrees from screen-up to true geographic North, in
+    /// `(-180, 180]`.
+    Angle(f64),
+    /// The queried point lies at a geographic pole, where meridians converge
+    /// and North has no unique direction.
+    AtPole(Pole),
+    /// The active projection has no geographic North (for example, a
+    /// non-geographic floor plan), or the queried point is out of domain or
+    /// occluded on the far side of the globe.
+    #[default]
+    Unavailable,
+}
+
+impl NorthDirection {
+    /// Returns the clockwise angle in degrees if [`NorthDirection::Angle`], or
+    /// `None` at a pole or when unavailable.
+    #[must_use]
+    pub const fn angle_degrees(self) -> Option<f64> {
+        match self {
+            Self::Angle(deg) => Some(deg),
+            Self::AtPole(_) | Self::Unavailable => None,
+        }
+    }
+}
+
+/// Local geographic East and North tangent vectors in the map's world square
+/// (`x` right, `y` down), in world units per ground meter.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalGeographicFrame {
+    /// World-square displacement per ground meter toward true geographic East.
+    pub east: [f64; 2],
+    /// World-square displacement per ground meter toward true geographic North.
+    pub north: [f64; 2],
+}
+
+impl LocalGeographicFrame {
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// true geographic North (`self.north`).
+    #[must_use]
+    pub fn north_azimuth_deg(&self) -> f64 {
+        wrap_degrees_signed(self.north[0].atan2(-self.north[1]).to_degrees())
+    }
+
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// the pushforward of a geographic heading (`heading_deg` clockwise from
+    /// true North).
+    ///
+    /// On conformal projections this equals `north_azimuth_deg() + heading_deg`;
+    /// on non-conformal projections (such as `EPSG:4326` at high latitudes) it
+    /// follows the true projected tangent of a path at `heading_deg`.
+    #[must_use]
+    pub fn grid_azimuth_deg(&self, heading_deg: f64) -> f64 {
+        let (sin_h, cos_h) = heading_deg.to_radians().sin_cos();
+        let dx = self.east[0] * sin_h + self.north[0] * cos_h;
+        let dy = self.east[1] * sin_h + self.north[1] * cos_h;
+        wrap_degrees_signed(dx.atan2(-dy).to_degrees())
+    }
+}
+
+/// Wraps an angle in degrees to `(-180, 180]`, normalizing `-0.0` to `0.0` and
+/// `-180.0` to `180.0`.
+#[must_use]
+pub fn wrap_degrees_signed(degrees: f64) -> f64 {
+    let wrapped = (degrees + 180.0).rem_euclid(360.0) - 180.0;
+    if wrapped == 0.0 {
+        0.0
+    } else if wrapped <= -180.0 {
+        180.0
+    } else {
+        wrapped
+    }
+}
+
 /// A 2D point in a coordinate reference system's planar coordinates.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -224,11 +313,16 @@ pub struct Crs {
     pub wraps: bool,
     /// How ground distances (e.g. meters per pixel) are measured.
     pub distance_metric: DistanceMetric,
+    /// Whether this CRS represents geographic (lat/lng) coordinates with a
+    /// meaningful North direction (`true` by default). `false` for
+    /// non-geographic planes such as indoor floor plans or CAD drawings.
+    pub geographic: bool,
 }
 
 impl Crs {
     /// Creates a CRS with the full zoom-0 square as `valid_bounds`,
-    /// `meters_per_unit = 1.0`, `wraps = false`, and [`DistanceMetric::EARTH`].
+    /// `meters_per_unit = 1.0`, `wraps = false`, [`DistanceMetric::EARTH`],
+    /// and `geographic = true`.
     #[must_use]
     pub fn new(
         name: impl Into<String>,
@@ -246,6 +340,7 @@ impl Crs {
             meters_per_unit: 1.0,
             wraps: false,
             distance_metric: DistanceMetric::EARTH,
+            geographic: true,
         }
     }
 
@@ -333,6 +428,7 @@ impl fmt::Debug for Crs {
             .field("meters_per_unit", &self.meters_per_unit)
             .field("wraps", &self.wraps)
             .field("distance_metric", &self.distance_metric)
+            .field("geographic", &self.geographic)
             .finish_non_exhaustive()
     }
 }

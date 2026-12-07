@@ -1,7 +1,7 @@
 //! The parts a layer shows, from the bottom up, and where each lies on the
 //! ground around an anchor of its position.
 
-use mln_plugin::{Color, EvaluatedLayer, View};
+use mln_plugin::{Color, EvaluatedLayer, LatLng, View};
 
 use crate::anchor::Anchor;
 use crate::layer::{
@@ -199,7 +199,7 @@ pub(crate) struct Ground {
 }
 
 impl Ground {
-    pub(crate) fn new(evaluated: EvaluatedLayer<'_>, view: View<'_>, anchor: &Anchor) -> Self {
+    pub(crate) fn new(evaluated: EvaluatedLayer<'_>, view: View<'_>, position: LatLng, anchor: &Anchor) -> Self {
         let info = view.info();
         let farther = anchor.distance / info.camera_to_center_distance;
         let compensation =
@@ -211,13 +211,15 @@ impl Ground {
         let tilt_disp = f64::from(evaluated.paint_f32(SLOT_TILT_DISPLACEMENT).unwrap_or(0.0).max(0.0));
         let lift = info.pitch_rad * tilt_disp * farther * pixel;
         let bearing_deg = f64::from(evaluated.paint_rotation_degrees(SLOT_BEARING).unwrap_or(0.0));
+        let grid_deg =
+            view.local_geographic_frame(position).map_or(bearing_deg, |frame| frame.grid_azimuth_deg(bearing_deg));
         Self {
             point: anchor.point,
             height: anchor.height,
             pixel,
             meter: anchor.tile_units_per_meter,
             lift: [up.sin() * lift, -up.cos() * lift],
-            heading: bearing_deg.to_radians().sin_cos(),
+            heading: grid_deg.to_radians().sin_cos(),
         }
     }
 

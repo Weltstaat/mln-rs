@@ -35,8 +35,8 @@ use mln_plugin_abi::wire::{
     TileInfoReply, TilePaintAttributesReq, TilePointF64Req, TileProjectionReq, TileUnitTranslationReq, U32Reply,
     U32Req, UpdateCxInfoReply, VertexStreamInfo, WireCollisionItem, WireCollisionShape, WireCollisionShapeKind,
     WireDrawRange, WireFeatureId, WireFeatureType, WireFrameInfo, WireImageAlpha, WireLatLng, WireLightAnchor,
-    WireLightInfo, WireLoadedFeatureInfo, WirePlacementItemState, WireProjectedPoint, WireProjectionUbo,
-    WireStyleImageInfo, WireTileId, WireVec2, WireViewInfo, decode_binder_interp_req_borrowed,
+    WireLightInfo, WireLoadedFeatureInfo, WireLocalGeographicFrame, WirePlacementItemState, WireProjectedPoint,
+    WireProjectionUbo, WireStyleImageInfo, WireTileId, WireVec2, WireViewInfo, decode_binder_interp_req_borrowed,
 };
 use mln_plugin_abi::{decode_wire, pod};
 use mln_style::PropertyEvaluationParameters;
@@ -548,6 +548,16 @@ pub(crate) fn view_ground_meters_per_world_unit(handle: u64, req: &[u8]) -> Resu
     let ll: WireLatLng = decode_wire(req).map_err(abi_error)?;
     let m = v.ground_meters_per_world_unit_at(&wire_lat_lng(ll)?);
     HostReply::wire(&m)
+}
+
+pub(crate) fn view_local_geographic_frame(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    let v = borrow_view(handle)?;
+    let ll: WireLatLng = decode_wire(req).map_err(abi_error)?;
+    let frame = v
+        .world()
+        .local_geographic_frame(&wire_lat_lng(ll)?)
+        .map(|f| WireLocalGeographicFrame { east: f.east, north: f.north });
+    HostReply::wire(&frame)
 }
 
 pub(crate) fn view_world_copies(handle: u64) -> Result<HostReply, Error> {

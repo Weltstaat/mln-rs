@@ -1058,6 +1058,7 @@ impl View {
             self.lab_snapshot_rev = self.lab.revision();
         }
         let adapter = self.window.as_ref().map(|window| window.adapter(&self.paint.borrow())).unwrap_or_default();
+        let north_direction = self.map.snapshot().map(|s| s.north_direction).unwrap_or_default();
         let shown = Shown {
             styles: &self.styles,
             style: &self.style,
@@ -1065,6 +1066,7 @@ impl View {
             style_name: &self.style_info.name,
             projection: self.projection,
             camera: live_camera,
+            north_direction,
             attributions: &self.style_info.attributions,
             backend: self.kind,
             network: self.network,
@@ -1105,9 +1107,20 @@ impl View {
             Action::ZoomIn => self.gesture(zoom_step(1.0), now),
             Action::ZoomOut => self.gesture(zoom_step(-1.0), now),
             Action::ResetNorth => {
+                let target_bearing = self
+                    .map
+                    .projection(None)
+                    .ok()
+                    .and_then(|proj| proj.bearing_for_heading_at(&proj.camera().center, 0.0))
+                    .unwrap_or(0.0);
                 let north = CameraUpdate {
                     mode: CameraUpdateMode::Ease,
-                    camera: CameraOptions { bearing: Some(0.0), pitch: Some(0.0), ..Default::default() },
+                    camera: CameraOptions {
+                        bearing: Some(target_bearing),
+                        pitch: Some(0.0),
+                        roll: Some(0.0),
+                        ..Default::default()
+                    },
                     animation: AnimationOptions::new(Duration::from_millis(500)),
                     phase: GesturePhase::None,
                 };

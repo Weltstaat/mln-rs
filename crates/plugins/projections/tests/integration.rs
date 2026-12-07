@@ -92,4 +92,50 @@ fn planar_plugin_uses_euclidean_distance_and_meters_per_unit() {
         expected_meters,
         epsilon = 1e-12
     );
+    assert!(!world.is_geographic());
+    assert!(world.local_geographic_frame(&origin).is_none());
+}
+
+#[test]
+fn local_geographic_frame_tracks_convergence_anisotropy_and_poles() {
+    let mut builder = RegistryBuilder::new();
+    builder.add_projection_plugin(Epsg3413Plugin::new()).expect("EPSG:3413");
+    builder.add_projection_plugin(Epsg4326Plugin::new()).expect("EPSG:4326");
+    builder.add_projection_plugin(PlanarPlugin::new(200.0, 100.0)).expect("planar");
+    let registry = builder.build();
+
+    let arctic = registry.style().projection(EPSG_3413_NAME).expect("arctic");
+    assert!(arctic.is_geographic());
+    // EPSG:3413 central meridian is -45°: grid-up is North at -45°, right at -135°, down at +135°.
+    for (lat, lon, expected_north) in [
+        (70.0, -45.0, 0.0),
+        (70.0, -135.0, 90.0),
+        (60.0, 135.0, 180.0),
+        (78.22, 15.63, -60.63), // Svalbard
+    ] {
+        let ll = LatLng::new(lat, lon).expect("ll");
+        let north = arctic.north_azimuth_at(&ll).expect("north");
+        assert_relative_eq!(north, expected_north, epsilon = 1e-3);
+    }
+    // North Pole is singular.
+    assert!(arctic.local_geographic_frame(&LatLng::new(90.0, 0.0).expect("pole")).is_none());
+    // In Alaska (lon = -135°), due East (90° CW from North) points straight down (+180°).
+    let alaska = arctic.local_geographic_frame(&LatLng::new(70.0, -135.0).expect("alaska")).expect("frame");
+    assert_relative_eq!(alaska.grid_azimuth_deg(90.0), 180.0, epsilon = 1e-3);
+
+    let eq = registry.style().projection(EPSG_4326_NAME).expect("4326");
+    assert!(eq.is_geographic());
+    // Works cleanly across the antimeridian on a wrapping projection.
+    for lon in [-180.0, 0.0, 180.0] {
+        let north = eq.north_azimuth_at(&LatLng::new(45.0, lon).expect("ll")).expect("north");
+        assert_relative_eq!(north, 0.0, epsilon = 1e-5);
+    }
+    // Non-conformal EPSG:4326 at 60°N stretches East by 1/cos(60°) = 2x, so 45° NE points at atan2(2, 1).
+    let frame_60 = eq.local_geographic_frame(&LatLng::new(60.0, 0.0).expect("60N")).expect("frame");
+    let expected_ne = 2.0f64.atan2(1.0).to_degrees();
+    assert_relative_eq!(frame_60.grid_azimuth_deg(45.0), expected_ne, epsilon = 1e-3);
+
+    let planar = registry.style().projection(PLANAR_NAME).expect("planar");
+    assert!(!planar.is_geographic());
+    assert!(planar.local_geographic_frame(&LatLng::new(0.0, 0.0).expect("origin")).is_none());
 }

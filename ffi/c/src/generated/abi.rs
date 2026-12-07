@@ -159,10 +159,22 @@ unsafe impl crate::abi::Versioned for mln_map_options {
     const NAME: &'static str = "mln_map_options";
 }
 const _: () = assert!(
+    core::mem::offset_of!(mln_map_projection_bearing_result, size) == 0
+);
+unsafe impl crate::abi::Versioned for mln_map_projection_bearing_result {
+    const NAME: &'static str = "mln_map_projection_bearing_result";
+}
+const _: () = assert!(
     core::mem::offset_of!(mln_map_projection_camera_result, size) == 0
 );
 unsafe impl crate::abi::Versioned for mln_map_projection_camera_result {
     const NAME: &'static str = "mln_map_projection_camera_result";
+}
+const _: () = assert!(
+    core::mem::offset_of!(mln_map_projection_north_direction_result, size) == 0
+);
+unsafe impl crate::abi::Versioned for mln_map_projection_north_direction_result {
+    const NAME: &'static str = "mln_map_projection_north_direction_result";
 }
 const _: () = assert!(
     core::mem::offset_of!(mln_map_projection_terrain_elevation_result, size) == 0

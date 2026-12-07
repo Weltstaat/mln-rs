@@ -521,6 +521,10 @@ const fn default_earth_radius() -> f64 {
     MEAN_EARTH_RADIUS_M
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 impl Default for DistanceMetricJson {
     fn default() -> Self {
         Self::Spherical { radius_m: MEAN_EARTH_RADIUS_M }
@@ -542,6 +546,8 @@ pub struct ProjectionDescJson {
     pub wraps: bool,
     #[serde(default)]
     pub distance_metric: DistanceMetricJson,
+    #[serde(default = "default_true")]
+    pub geographic: bool,
 }
 
 // ---------------------------------------------------------------------------

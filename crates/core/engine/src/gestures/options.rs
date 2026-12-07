@@ -20,8 +20,9 @@ pub struct Notch {
 }
 
 impl Notch {
-    /// North.
-    pub(crate) const NORTH: Notch = Notch { spacing: 360.0, offset: 0.0, kind: 0 };
+    /// Zero bearing (true North on Mercator and the globe; grid-up in a
+    /// registered projection).
+    pub(crate) const ZERO: Notch = Notch { spacing: 360.0, offset: 0.0, kind: 0 };
 }
 
 /// The point that a gesture's zoom or rotation holds in place.
@@ -67,7 +68,7 @@ pub struct AxisOptions {
 pub enum Axis {
     /// In zoom levels.
     Zoom,
-    /// In degrees clockwise from north.
+    /// In degrees clockwise from the map's up axis.
     Bearing,
     /// In degrees from looking straight down.
     Pitch,
@@ -95,7 +96,7 @@ impl Default for GestureAxes {
         GestureAxes {
             pan: PanOptions { enabled: true, momentum: Some(MomentumDecay::PAN) },
             zoom: axis(MomentumDecay::ZOOM, None, Vec::new()),
-            bearing: axis(MomentumDecay::BEARING, Some(MomentumSnap::BEARING), vec![Notch::NORTH]),
+            bearing: axis(MomentumDecay::BEARING, Some(MomentumSnap::BEARING), vec![Notch::ZERO]),
             pitch: axis(MomentumDecay::PITCH, None, Vec::new()),
         }
     }

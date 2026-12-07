@@ -17,6 +17,7 @@ struct OwnedDesc {
     meters_per_unit: f64,
     wraps: bool,
     distance_metric: DistanceMetric,
+    geographic: bool,
 }
 
 /// Adapts `plugin` into an engine [`Crs`].
@@ -31,6 +32,7 @@ pub(crate) fn build_crs<P: ProjectionPlugin>(plugin: P) -> Crs {
             meters_per_unit: desc.meters_per_unit,
             wraps: desc.wraps,
             distance_metric: convert_metric(desc.distance_metric),
+            geographic: desc.geographic,
         }
     };
     Crs {
@@ -42,6 +44,7 @@ pub(crate) fn build_crs<P: ProjectionPlugin>(plugin: P) -> Crs {
         meters_per_unit: owned.meters_per_unit,
         wraps: owned.wraps,
         distance_metric: owned.distance_metric,
+        geographic: owned.geographic,
     }
 }
 

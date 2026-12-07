@@ -32,9 +32,9 @@ use mln_plugin_abi::wire::{
     StringReply, StyleImageReq, TargetSetSizeReq, TextureInfoReply, TileBuildCxInfoReply, TileBuildEvalLayoutReq,
     TileBuildResourceReq, TileDrawAt, TileGeometryInfoReply, TileInfoReply, TilePaintAttributesReq, TilePointF64Req,
     TileProjectionReq, TileUnitTranslationReq, U32Reply, U32Req, UpdateCxInfoReply, WireCollisionShape, WireFrameInfo,
-    WireLoadedFeatureInfo, WireMeshDesc, WirePlacementItemState, WireProjectedPoint, WireProjectionUbo,
-    WireSharedTargetInfo, WireStyleImageInfo, WireTileId, WireVec2, WireVertexAttribute, WireVertexBinding,
-    WireViewInfo, WriteTextureReq, encode_binder_interp_req_into, encode_draws_push_req_into,
+    WireLoadedFeatureInfo, WireLocalGeographicFrame, WireMeshDesc, WirePlacementItemState, WireProjectedPoint,
+    WireProjectionUbo, WireSharedTargetInfo, WireStyleImageInfo, WireTileId, WireVec2, WireVertexAttribute,
+    WireVertexBinding, WireViewInfo, WriteTextureReq, encode_binder_interp_req_into, encode_draws_push_req_into,
     encode_draws_set_block_req_into,
 };
 use mln_plugin_abi::{HostOp, pod};
@@ -368,6 +368,13 @@ impl ViewBackend for AbiView {
         self.host
             .call_wire::<_, f64>(HostOp::ViewGroundMetersPerWorldUnit, self.handle, &req, &[])
             .map_or(0.0, |(v, _)| v)
+    }
+
+    fn local_geographic_frame(&self, lat_lng: LatLng) -> Option<mln_plugin::LocalGeographicFrame> {
+        let req = lat_lng_to_wire(lat_lng);
+        let (frame, _): (Option<WireLocalGeographicFrame>, _) =
+            self.host.call_wire(HostOp::ViewLocalGeographicFrame, self.handle, &req, &[]).ok()?;
+        frame.map(|f| mln_plugin::LocalGeographicFrame { east: f.east, north: f.north })
     }
 
     fn world_copies(&self) -> Result<Vec<i16>> {

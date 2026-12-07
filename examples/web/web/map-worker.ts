@@ -37,6 +37,7 @@ import type {
   Input,
   LabSnapshot,
   Loaded,
+  NorthDirection,
   Start,
   StyleSource,
   TileWorkerReport,
@@ -670,12 +671,19 @@ async function run({
       fov = 36.87,
     ] = map.camera_full();
     const full: CameraFull = [lat, lon, zoom, bearing, pitch, roll, fov];
-    const next = full.join();
+    const [northKind = 0, northVal = 0] = map.north_direction();
+    const north: NorthDirection =
+      northKind === 1
+        ? { kind: "angle", degrees: northVal }
+        : northKind === 2
+          ? { kind: "atPole", pole: northVal === 1 ? "south" : "north" }
+          : { kind: "unavailable" };
+    const next = `${full.join()}|${northKind},${northVal}`;
     const camera: Camera = [lat, lon, zoom, bearing, pitch];
     if (next !== shownCamera) {
       shownCamera = next;
       stillFrames = 0;
-      post({ type: "camera", camera, full });
+      post({ type: "camera", camera, full, north });
     } else {
       stillFrames++;
     }

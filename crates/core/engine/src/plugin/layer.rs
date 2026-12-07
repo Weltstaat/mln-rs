@@ -1062,6 +1062,12 @@ impl ViewBackend for EngineView<'_> {
         self.inner.ground_meters_per_world_unit_at(&ll)
     }
 
+    fn local_geographic_frame(&self, lat_lng: PluginLatLng) -> Option<mln_plugin::LocalGeographicFrame> {
+        let ll = to_lat_lng(lat_lng).ok()?;
+        let frame = self.inner.world().local_geographic_frame(&ll)?;
+        Some(mln_plugin::LocalGeographicFrame { east: frame.east, north: frame.north })
+    }
+
     fn world_copies(&self) -> PluginResult<Vec<i16>> {
         let parameters = TileCoverParameters {
             view: self.inner.clone(),

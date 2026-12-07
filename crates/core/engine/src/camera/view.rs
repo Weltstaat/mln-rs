@@ -4,9 +4,9 @@
 use std::f64::consts::PI;
 
 use glam::dcamera::rh::proj::opengl::perspective;
-use glam::{DMat4, DVec2, DVec3, DVec4};
+use glam::{DMat3, DMat4, DVec2, DVec3, DVec4};
 use mln_style::constants::TILE_SIZE_D;
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{NorthDirection, POLE_EPSILON_DEG, Pole, WorldMapping, wrap_degrees_signed};
 use mln_style::error::Error;
 use mln_style::expression::CameraContext;
 use mln_style::geo::{LatLng, WrapMode};
@@ -263,6 +263,127 @@ impl View {
     #[must_use]
     pub(crate) fn north_orientation(&self) -> NorthOrientation {
         self.params.north_orientation
+    }
+
+    /// Whether the active projection represents geographic coordinates with a
+    /// meaningful North direction (`true` on Mercator, the globe, and
+    /// geographic registered projections; `false` on non-geographic planes).
+    #[must_use]
+    pub fn is_geographic(&self) -> bool {
+        self.is_globe() || self.params.projection.world().is_geographic()
+    }
+
+    /// Where true geographic North points on screen at the camera's center,
+    /// ignoring pitch perspective.
+    #[must_use]
+    pub fn north_direction(&self) -> NorthDirection {
+        self.north_direction_at(&self.center(WrapMode::Unwrapped))
+    }
+
+    /// Where true geographic North points on screen at `lat_lng`, ignoring
+    /// pitch perspective.
+    ///
+    /// Accounts for the projection's local grid convergence (or spherical
+    /// meridian orientation on the globe), camera bearing, roll, and
+    /// `north_orientation`. Returns [`NorthDirection::AtPole`] at either pole,
+    /// and [`NorthDirection::Unavailable`] on non-geographic projections,
+    /// outside the projection's domain, or on the occluded far side of the
+    /// globe.
+    #[must_use]
+    pub fn north_direction_at(&self, lat_lng: &LatLng) -> NorthDirection {
+        if !self.is_geographic() {
+            return NorthDirection::Unavailable;
+        }
+        let lat = lat_lng.latitude();
+        let lon = lat_lng.longitude();
+        if !lat.is_finite() || !lon.is_finite() {
+            return NorthDirection::Unavailable;
+        }
+        let transition = self.projection_transition();
+        if transition > 0.0 && self.is_location_occluded(lat_lng) {
+            return NorthDirection::Unavailable;
+        }
+        if lat.abs() >= 90.0 - POLE_EPSILON_DEG {
+            if transition == 0.0 && !self.params.projection.world().is_mercator() {
+                let world = self.params.projection.world();
+                let place = world.world_from_lat_lng(lat_lng);
+                let valid = world.valid_world_box();
+                let in_valid = place.x.is_finite()
+                    && place.y.is_finite()
+                    && place.x >= valid.min.x
+                    && place.x <= valid.max.x
+                    && place.y >= valid.min.y
+                    && place.y <= valid.max.y;
+                if !in_valid || !world.has_lat_lng(&place) {
+                    return NorthDirection::Unavailable;
+                }
+            }
+            return NorthDirection::AtPole(if lat >= 0.0 { Pole::North } else { Pole::South });
+        }
+
+        let flat_deg = if transition < 1.0 {
+            let Some(north_az) = self.params.projection.world().north_azimuth_at(lat_lng) else {
+                return NorthDirection::Unavailable;
+            };
+            let bearing_deg = mln_style::math::rad2deg(-self.params.angle);
+            let roll_deg = mln_style::math::rad2deg(self.params.roll);
+            let north_orient_deg = mln_style::math::rad2deg(self.north_orientation_angle());
+            let deg = wrap_degrees_signed(north_az + north_orient_deg - bearing_deg - roll_deg);
+            if transition == 0.0 {
+                return NorthDirection::Angle(deg);
+            }
+            Some(deg)
+        } else {
+            None
+        };
+
+        let (sin_phi, cos_phi) = mln_style::math::deg2rad(lat).sin_cos();
+        let (sin_lam, cos_lam) = mln_style::math::deg2rad(lon).sin_cos();
+        let tangent_north = DVec3::new(-sin_lam * sin_phi, cos_phi, -cos_lam * sin_phi);
+        let center = self.center(WrapMode::Unwrapped);
+        let rot = DMat3::from_rotation_z(-self.north_orientation_angle())
+            * DMat3::from_rotation_z(self.params.roll)
+            * DMat3::from_rotation_z(-self.params.angle)
+            * DMat3::from_rotation_x(mln_style::math::deg2rad(center.latitude()))
+            * DMat3::from_rotation_y(-mln_style::math::deg2rad(center.longitude()));
+        let v = rot * tangent_north;
+        let len = v.x.hypot(v.y);
+        if !len.is_finite() || len < 1e-9 {
+            return NorthDirection::Unavailable;
+        }
+        if let Some(flat_deg) = flat_deg {
+            let (sin_f, cos_f) = mln_style::math::deg2rad(flat_deg).sin_cos();
+            let bx = (1.0 - transition) * sin_f + transition * (v.x / len);
+            let by = (1.0 - transition) * cos_f + transition * (v.y / len);
+            if bx.hypot(by) >= 1e-9 {
+                return NorthDirection::Angle(wrap_degrees_signed(mln_style::math::rad2deg(bx.atan2(by))));
+            }
+        }
+        NorthDirection::Angle(wrap_degrees_signed(mln_style::math::rad2deg(v.x.atan2(v.y))))
+    }
+
+    /// Returns the `CameraOptions::bearing` value in `(-180, 180]` that aligns
+    /// geographic `heading_deg` (degrees clockwise from true North) with the
+    /// map's up axis at `lat_lng`.
+    ///
+    /// Pass `0.0` to align true North with map-up (for example, when resetting
+    /// a compass), or a course heading for heading-up navigation. Returns
+    /// `None` on non-geographic projections, at either pole, or where `lat_lng`
+    /// lies outside the projection's domain.
+    #[must_use]
+    pub fn bearing_for_heading_at(&self, lat_lng: &LatLng, heading_deg: f64) -> Option<f64> {
+        if !self.is_geographic() || !heading_deg.is_finite() {
+            return None;
+        }
+        let lat = lat_lng.latitude();
+        let lon = lat_lng.longitude();
+        if !lat.is_finite() || !lon.is_finite() || lat.abs() >= 90.0 - POLE_EPSILON_DEG {
+            return None;
+        }
+        if self.is_globe() || self.params.projection.world().is_mercator() {
+            return Some(wrap_degrees_signed(heading_deg));
+        }
+        self.params.projection.world().local_geographic_frame(lat_lng).map(|frame| frame.grid_azimuth_deg(heading_deg))
     }
 
     /// The rotation that the north orientation adds, in radians.
