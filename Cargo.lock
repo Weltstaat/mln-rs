@@ -2690,6 +2690,7 @@ dependencies = [
  "geo-types",
  "geojson",
  "glam",
+ "half",
  "js-sys",
  "mln-rs-engine",
  "mln-rs-gfx",

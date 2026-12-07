@@ -34,16 +34,6 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     };
 }
 
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-float getElevation(float2 coord, texture2d<float, access::sample> image, sampler image_sampler, float4 unpack,
-                   float unpack_scale) {
-    const float3 rgb = image.sample(image_sampler, coord).rgb * 255.0;
-    return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * unpack_scale;
-}
-
 // Function to get the elevation value at a specific color ramp stop
 float getElevationStop(int stop, int color_ramp_size, texture2d<float, access::sample> elevationStops, sampler elevation_sampler) {
     // Elevation stops are plain float values, stored in the R channel
@@ -60,8 +50,9 @@ float4 getColorStop(int stop, int color_ramp_size, texture2d<float, access::samp
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     device const ColorReliefTilePropsUBO& tileProps = tilePropsVector[uboIndex];
 
-    // 1. Get elevation at this pixel from DEM
-    float el = getElevation(in.pos, image, image_sampler, tileProps.unpack, tileProps.unpack_scale);
+    // 1. The height in meters of the DEM at this pixel, which the DEM's
+    // texture holds decoded.
+    float el = image.sample(image_sampler, in.pos).r;
 
     // 2. Binary search to find surrounding elevation stops (l and r indices)
     int r = tileProps.color_ramp_size - 1;

@@ -36,14 +36,6 @@ precision highp float;
 
 MLN_LOC(0) in vec2 v_pos;
 
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-float getElevation(vec2 coord, vec4 unpack, float unpack_scale) {
-    vec3 rgb = texture(u_image, coord).rgb * 255.0;
-    return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * unpack_scale;
-}
 
 float getElevationStop(int stop, int color_ramp_size) {
     // Elevation stops are plain float values, not terrain-RGB encoded
@@ -57,7 +49,9 @@ vec4 getColorStop(int stop, int color_ramp_size) {
 }
 
 void main() {
-    float el = getElevation(v_pos, MLN_ELEM(tilePropsVector).unpack, MLN_ELEM(tilePropsVector).unpack_scale);
+    // The height in meters of the DEM at this pixel, which the DEM's texture
+    // holds decoded.
+    float el = texture(u_image, v_pos).r;
     int ramp_size = MLN_ELEM(tilePropsVector).color_ramp_size;
 
     // Binary search to find surrounding elevation stops (l and r indices)

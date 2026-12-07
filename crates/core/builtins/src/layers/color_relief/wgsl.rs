@@ -38,15 +38,6 @@ struct FragmentInput {
     @location(0) frag_position: vec2<f32>,
 };
 
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-fn getElevation(coord: vec2<f32>, unpack: vec4<f32>, unpack_scale: f32) -> f32 {
-    let rgb = textureSample(image, image_sampler, coord).rgb * 255.0;
-    return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * unpack_scale;
-}
-
 // The stops are read at texel centres, from textures without mipmaps, so
 // level 0 is exact. The elevation stops are read in a loop of varying
 // length, where WGSL allows no implicit level.
@@ -63,7 +54,9 @@ fn getColorStop(stop: i32, color_ramp_size: i32) -> vec4<f32> {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let tileProps = tilePropsVector[globalIndex.value];
-    let el = getElevation(in.frag_position, tileProps.unpack, tileProps.unpack_scale);
+    // The height in meters of the DEM at this pixel, which the DEM's texture
+    // holds decoded.
+    let el = textureSample(image, image_sampler, in.frag_position).r;
 
     // Binary search to find surrounding elevation stops
     var r: i32 = tileProps.color_ramp_size - 1;
