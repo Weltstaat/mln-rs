@@ -79,10 +79,10 @@ static RECOGNIZERS: HandleTable<Mutex<Recognizer>> = HandleTable::new(HandleKind
 // MARK: - Options
 
 fn anchor(value: mln_gesture_anchor, name: &str) -> Result<GestureAnchor, Error> {
-    let range = MLN_GESTURE_ANCHOR_FOCAL_POINT..=MLN_GESTURE_ANCHOR_CAMERA_CENTER;
-    match abi::enum_value(value, range, name)? {
+    match value {
+        MLN_GESTURE_ANCHOR_FOCAL_POINT => Ok(GestureAnchor::FocalPoint),
         MLN_GESTURE_ANCHOR_CAMERA_CENTER => Ok(GestureAnchor::CameraCenter),
-        _ => Ok(GestureAnchor::FocalPoint),
+        _ => Err(Error::invalid_argument(format!("{name} {value} is out of range"))),
     }
 }
 
@@ -581,13 +581,13 @@ fn finite(value: f64, name: &str) -> Result<f64, Error> {
 }
 
 fn drag_action(value: u32, allow_defer: bool, name: &str) -> Result<DragAction, Error> {
-    let max = if allow_defer { MLN_GESTURE_DRAG_DEFER } else { MLN_GESTURE_DRAG_BOX_ZOOM };
-    match abi::enum_value(value, MLN_GESTURE_DRAG_PAN..=max, name)? {
+    match value {
+        MLN_GESTURE_DRAG_PAN => Ok(DragAction::Pan),
         MLN_GESTURE_DRAG_NONE => Ok(DragAction::None),
         MLN_GESTURE_DRAG_ROTATE => Ok(DragAction::Rotate),
         MLN_GESTURE_DRAG_BOX_ZOOM => Ok(DragAction::BoxZoom),
-        MLN_GESTURE_DRAG_DEFER => Ok(DragAction::Defer),
-        _ => Ok(DragAction::Pan),
+        MLN_GESTURE_DRAG_DEFER if allow_defer => Ok(DragAction::Defer),
+        _ => Err(Error::invalid_argument(format!("{name} {value} is out of range"))),
     }
 }
 

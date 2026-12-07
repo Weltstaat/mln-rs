@@ -936,40 +936,43 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
 
 /// The export kinds of a set of `mln_gpu_export_kind_flag` bits.
 pub(crate) fn export_kinds(flags: crate::generated::types::mln_gpu_export_kind_flags) -> ExportKinds {
-    use crate::generated::types::{
-        MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF,
-        MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE,
-        MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD,
-    };
-    [
-        (MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE, ExportKind::IoSurface),
-        (MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF, ExportKind::DmaBuf),
-        (MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, ExportKind::AndroidHardwareBuffer),
-        (MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, ExportKind::DxgiSharedHandle),
-        (MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD, ExportKind::OpaqueFd),
-    ]
-    .into_iter()
-    .filter(|(flag, _)| flags & flag != 0)
-    .fold(ExportKinds::NONE, |kinds, (_, kind)| kinds.with(kind))
+    ExportKind::BY_PREFERENCE
+        .into_iter()
+        .filter(|kind| flags & export_kind_constants(*kind).1 != 0)
+        .fold(ExportKinds::NONE, ExportKinds::with)
 }
 
 /// The `mln_gpu_export_kind_flag` bits of `kinds`.
 pub(crate) fn export_flags(kinds: ExportKinds) -> crate::generated::types::mln_gpu_export_kind_flags {
-    kinds.iter().map(|kind| 1 << (export_kind_value(kind) - 1)).fold(0, |flags, bit| flags | bit)
+    kinds.iter().fold(0, |flags, kind| flags | export_kind_constants(kind).1)
 }
 
 /// The `mln_gpu_export_kind` of `kind`.
 pub(crate) fn export_kind_value(kind: ExportKind) -> crate::generated::types::mln_gpu_export_kind {
+    export_kind_constants(kind).0
+}
+
+/// The `mln_gpu_export_kind` and `mln_gpu_export_kind_flag` of `kind`.
+fn export_kind_constants(
+    kind: ExportKind,
+) -> (crate::generated::types::mln_gpu_export_kind, crate::generated::types::mln_gpu_export_kind_flag) {
     use crate::generated::types::{
         MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_DMA_BUF,
-        MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_IO_SURFACE, MLN_GPU_EXPORT_KIND_OPAQUE_FD,
+        MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER,
+        MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+        MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD, MLN_GPU_EXPORT_KIND_IO_SURFACE,
+        MLN_GPU_EXPORT_KIND_OPAQUE_FD,
     };
     match kind {
-        ExportKind::IoSurface => MLN_GPU_EXPORT_KIND_IO_SURFACE,
-        ExportKind::DmaBuf => MLN_GPU_EXPORT_KIND_DMA_BUF,
-        ExportKind::AndroidHardwareBuffer => MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
-        ExportKind::DxgiSharedHandle => MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
-        ExportKind::OpaqueFd => MLN_GPU_EXPORT_KIND_OPAQUE_FD,
+        ExportKind::IoSurface => (MLN_GPU_EXPORT_KIND_IO_SURFACE, MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE),
+        ExportKind::DmaBuf => (MLN_GPU_EXPORT_KIND_DMA_BUF, MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF),
+        ExportKind::AndroidHardwareBuffer => {
+            (MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER)
+        }
+        ExportKind::DxgiSharedHandle => {
+            (MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE)
+        }
+        ExportKind::OpaqueFd => (MLN_GPU_EXPORT_KIND_OPAQUE_FD, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD),
     }
 }
 

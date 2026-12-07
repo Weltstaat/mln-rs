@@ -281,15 +281,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let operation = match abi::enum_value(
-            operation,
-            MLN_CACHE_DATABASE_OPERATION_CLEAR..=MLN_CACHE_DATABASE_OPERATION_RESET,
-            "cache database operation",
-        )? {
+        let operation = match operation {
             MLN_CACHE_DATABASE_OPERATION_CLEAR => CacheDatabaseOperation::Clear,
             MLN_CACHE_DATABASE_OPERATION_INVALIDATE => CacheDatabaseOperation::Invalidate,
             MLN_CACHE_DATABASE_OPERATION_PACK => CacheDatabaseOperation::Pack,
-            _ => CacheDatabaseOperation::Reset,
+            MLN_CACHE_DATABASE_OPERATION_RESET => CacheDatabaseOperation::Reset,
+            _ => return Err(Error::invalid_argument(format!("cache database operation {operation} is out of range"))),
         };
         let object = resolve(runtime)?;
         // SAFETY: the caller's contract.

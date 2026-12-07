@@ -494,13 +494,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_download_state(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let state = match abi::enum_value(
-            state,
-            MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE..=MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE,
-            "offline region download state",
-        )? {
+        let state = match state {
+            MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE => OfflineRegionDownloadState::Inactive,
             MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE => OfflineRegionDownloadState::Active,
-            _ => OfflineRegionDownloadState::Inactive,
+            _ => {
+                return Err(Error::invalid_argument(format!("offline region download state {state} is out of range")));
+            }
         };
         // SAFETY: the caller's contract.
         unsafe {

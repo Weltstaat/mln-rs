@@ -142,17 +142,18 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
     if extent.width == 0 || extent.height == 0 || !extent.scale_factor.is_finite() || extent.scale_factor <= 0.0 {
         return Err(Error::invalid_argument("initial extent dimensions and scale factor must be positive"));
     }
-    let mode = match abi::enum_value(options.map_mode, MLN_MAP_MODE_CONTINUOUS..=MLN_MAP_MODE_TILE, "map_mode")? {
+    let mode = match options.map_mode {
+        MLN_MAP_MODE_CONTINUOUS => MapMode::Continuous,
         MLN_MAP_MODE_STATIC => MapMode::Static,
         MLN_MAP_MODE_TILE => MapMode::Tile,
-        _ => MapMode::Continuous,
+        _ => return Err(Error::invalid_argument(format!("map_mode {} is out of range", options.map_mode))),
     };
     let mut terrain = TerrainOptions::default();
     if let Some(length) = fields.get(MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH, options.terrain_skirt_length) {
-        let range = MLN_TERRAIN_SKIRT_LENGTH_AUTO..=MLN_TERRAIN_SKIRT_LENGTH_NONE;
-        terrain.skirt_length = match abi::enum_value(length, range, "terrain_skirt_length")? {
+        terrain.skirt_length = match length {
+            MLN_TERRAIN_SKIRT_LENGTH_AUTO => TerrainSkirtLength::Auto,
             MLN_TERRAIN_SKIRT_LENGTH_NONE => TerrainSkirtLength::None,
-            _ => TerrainSkirtLength::Auto,
+            _ => return Err(Error::invalid_argument(format!("terrain_skirt_length {length} is out of range"))),
         };
     }
     terrain.drape_memory_limit =

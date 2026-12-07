@@ -1,8 +1,7 @@
 //! The versioning rules of the headers' structs: a leading `size` that says
-//! how much of the struct the caller knows, `fields` bits that say which
-//! option members are set, and enum values from a closed range.
+//! how much of the struct the caller knows, and `fields` bits that say which
+//! option members are set.
 
-use core::ops::RangeInclusive;
 use core::time::Duration;
 
 use crate::error::Error;
@@ -182,15 +181,6 @@ impl Fields {
     }
 }
 
-/// Checks that an enum value is one that the headers define.
-pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> Result<u32, Error> {
-    if valid.contains(&value) {
-        Ok(value)
-    } else {
-        Err(Error::invalid_argument(format!("{name} {value} is out of range")))
-    }
-}
-
 /// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not
 /// negative, and below `u64::MAX` nanoseconds (which the nearest `f64` rounds
 /// up past).
@@ -292,13 +282,6 @@ mod tests {
         assert_eq!(fields.get(0b010, "b"), None);
         let error = Fields::new(0b1001, 0b111, "options.fields").unwrap_err();
         assert_eq!(error.message(), "options.fields has unknown bits 0x8");
-    }
-
-    #[test]
-    fn enum_values_stay_in_range() {
-        assert_eq!(enum_value(2, 1..=3, "mode").unwrap(), 2);
-        assert_eq!(enum_value(0, 1..=3, "mode").unwrap_err().message(), "mode 0 is out of range");
-        assert!(enum_value(4, 1..=3, "mode").is_err());
     }
 
     #[test]

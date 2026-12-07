@@ -3,7 +3,7 @@
 
 use ::mln_engine::map::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts, MapEvent};
 use ::mln_engine::{RenderMode, TileOperation};
-use ::mln_runtime::{EventSource, MapId, RuntimeEvent, RuntimeEventKind};
+use ::mln_runtime::{EventMask, EventSource, EventType, MapId, RuntimeEvent, RuntimeEventKind};
 use mln_engine::storage::offline::{OfflineRegionDownloadState, OfflineRegionStatus};
 use mln_engine::storage::response::Reason;
 use mln_engine::text::glyph::{GlyphFont, GlyphRange};
@@ -32,7 +32,7 @@ use crate::generated::types::{
     mln_runtime_event_offline_region_response_error, mln_runtime_event_offline_region_status,
     mln_runtime_event_payload, mln_runtime_event_payload_type, mln_runtime_event_render_frame,
     mln_runtime_event_source_changed, mln_runtime_event_sprite, mln_runtime_event_style_image,
-    mln_runtime_event_tile_action, mln_tile_id, mln_tile_operation,
+    mln_runtime_event_tile_action, mln_runtime_event_type, mln_tile_id, mln_tile_operation,
 };
 
 /// Events as C structs, with the text they lend. The structs point into
@@ -77,6 +77,63 @@ impl Builder {
     }
 }
 
+macro_rules! event_types {
+    ($($variant:ident => $value:ident, $flag:ident;)*) => {
+        /// The `mln_runtime_event_type` of `event_type`.
+        const fn event_type_value(event_type: EventType) -> mln_runtime_event_type {
+            match event_type {
+                $(EventType::$variant => crate::generated::types::$value,)*
+            }
+        }
+
+        const _: () = {
+            $(
+                assert!(EventType::$variant as u32 == crate::generated::types::$value);
+                assert!(EventMask::NONE.with(EventType::$variant).bits() == crate::generated::types::$flag);
+            )*
+            assert!(
+                EventMask::ALL_MAP_EVENTS.bits() == crate::generated::types::MLN_RUNTIME_EVENT_FLAG_ALL_MAP_EVENTS
+            );
+            assert!(
+                EventMask::ALL_RUNTIME_EVENTS.bits()
+                    == crate::generated::types::MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS
+            );
+            assert!(EventMask::ALL.bits() == crate::generated::types::MLN_RUNTIME_EVENT_FLAG_ALL);
+        };
+    };
+}
+
+event_types! {
+    MapCameraWillChange => MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE, MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE;
+    MapCameraIsChanging => MLN_RUNTIME_EVENT_MAP_CAMERA_IS_CHANGING, MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_IS_CHANGING;
+    MapCameraDidChange => MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE, MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_DID_CHANGE;
+    MapStyleLoaded => MLN_RUNTIME_EVENT_MAP_STYLE_LOADED, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED;
+    MapLoadingStarted => MLN_RUNTIME_EVENT_MAP_LOADING_STARTED, MLN_RUNTIME_EVENT_FLAG_MAP_LOADING_STARTED;
+    MapLoadingFinished => MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_FLAG_MAP_LOADING_FINISHED;
+    MapLoadingFailed => MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, MLN_RUNTIME_EVENT_FLAG_MAP_LOADING_FAILED;
+    MapIdle => MLN_RUNTIME_EVENT_MAP_IDLE, MLN_RUNTIME_EVENT_FLAG_MAP_IDLE;
+    MapRenderError => MLN_RUNTIME_EVENT_MAP_RENDER_ERROR, MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_ERROR;
+    MapRenderFrameStarted => MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_STARTED,
+        MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_FRAME_STARTED;
+    MapRenderFrameFinished => MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED,
+        MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_FRAME_FINISHED;
+    MapRenderMapStarted => MLN_RUNTIME_EVENT_MAP_RENDER_MAP_STARTED, MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_MAP_STARTED;
+    MapRenderMapFinished => MLN_RUNTIME_EVENT_MAP_RENDER_MAP_FINISHED, MLN_RUNTIME_EVENT_FLAG_MAP_RENDER_MAP_FINISHED;
+    MapStyleImageMissing => MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_IMAGE_MISSING;
+    MapTileAction => MLN_RUNTIME_EVENT_MAP_TILE_ACTION, MLN_RUNTIME_EVENT_FLAG_MAP_TILE_ACTION;
+    MapSourceChanged => MLN_RUNTIME_EVENT_MAP_SOURCE_CHANGED, MLN_RUNTIME_EVENT_FLAG_MAP_SOURCE_CHANGED;
+    OfflineRegionStatusChanged => MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED,
+        MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_STATUS_CHANGED;
+    OfflineRegionResponseError => MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR,
+        MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_RESPONSE_ERROR;
+    MapGlyphsRequested => MLN_RUNTIME_EVENT_MAP_GLYPHS_REQUESTED, MLN_RUNTIME_EVENT_FLAG_MAP_GLYPHS_REQUESTED;
+    MapGlyphsLoaded => MLN_RUNTIME_EVENT_MAP_GLYPHS_LOADED, MLN_RUNTIME_EVENT_FLAG_MAP_GLYPHS_LOADED;
+    MapGlyphsError => MLN_RUNTIME_EVENT_MAP_GLYPHS_ERROR, MLN_RUNTIME_EVENT_FLAG_MAP_GLYPHS_ERROR;
+    MapSpriteRequested => MLN_RUNTIME_EVENT_MAP_SPRITE_REQUESTED, MLN_RUNTIME_EVENT_FLAG_MAP_SPRITE_REQUESTED;
+    MapSpriteLoaded => MLN_RUNTIME_EVENT_MAP_SPRITE_LOADED, MLN_RUNTIME_EVENT_FLAG_MAP_SPRITE_LOADED;
+    MapSpriteError => MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR, MLN_RUNTIME_EVENT_FLAG_MAP_SPRITE_ERROR;
+}
+
 /// A payload of zeros, the C layer's empty value of every member.
 fn zeroed_payload() -> mln_runtime_event_payload {
     // SAFETY: each member of the union is a struct of integers, floats,
@@ -98,7 +155,7 @@ impl EventBatch {
                 };
                 let (payload_type, payload, message) = payload(&event.kind, &mut builder);
                 mln_runtime_event {
-                    type_: event.kind.event_type() as u32,
+                    type_: event_type_value(event.kind.event_type()),
                     source_type,
                     source,
                     generation,
