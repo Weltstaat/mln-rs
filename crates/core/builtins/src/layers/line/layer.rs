@@ -342,7 +342,7 @@ impl Layer for RenderLineLayer {
                 continue;
             };
             let res = &mut cx.res;
-            cached.mesh.set_shader_define(res, "TILE_CLIP", tile_clip);
+            cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 let buffer = &binders.interleaved_vertex_buffer;
                 let paint = paint_vertices(res, render_data.geometry(), buffer, binders.depends_on_feature_state());
@@ -511,7 +511,7 @@ impl RenderLineLayer {
         let shader = {
             let key = res.shader_key(program, paint.uniforms, cx.base.projection_variant);
             if res.caps().shader_tile_clip && !cx.base.projection_variant.is_globe() {
-                key.with_define("TILE_CLIP")
+                key.with_define(programs::TILE_CLIP)
             } else {
                 key
             }

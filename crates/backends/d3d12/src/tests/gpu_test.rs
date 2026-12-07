@@ -59,7 +59,7 @@ fn every_program_compiles_for_gpu() {
     for program in every_program().filter(|program| program.sources.glsl.is_some()) {
         for &variant in projection_variants(program) {
             for uniforms in [&[][..], program.properties] {
-                let key = program.variant_key(&parameters, uniforms, variant);
+                let key = program.variant_key(parameters, uniforms, variant);
                 if let Err(error) = gpu.create_shader(&key) {
                     panic!("{key:?}: {error}");
                 }

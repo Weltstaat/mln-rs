@@ -64,7 +64,6 @@ use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
     FillExtrusionStaticVertex, FillExtrusionWallVertex, wall_quad_paint,
 };
-use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern_layout::PatternLayout;
@@ -694,8 +693,8 @@ impl TileBuilder<'_> {
         // A pattern draws over the color.
         let elevation_colors = binders.fill_extrusion_color.elevation().filter(|_| !self.has_pattern);
         let elevation_colors = elevation_colors.map(|colors| {
-            shader = shader.with_define(ELEVATION_COLOR_DEFINE);
-            wall_shader = wall_shader.with_define(ELEVATION_COLOR_DEFINE);
+            shader.set_define(programs::ELEVATION_COLOR, true);
+            wall_shader.set_define(programs::ELEVATION_COLOR, true);
             colors.texture(res)
         });
         let color = Some(extrusion_color_mode(self.composites || self.opaque));

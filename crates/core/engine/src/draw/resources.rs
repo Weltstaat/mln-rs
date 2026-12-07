@@ -187,8 +187,9 @@ impl<'a> Resources<'a> {
     /// The key of the variant of `program` that reads its properties of
     /// `uniforms` from their uniforms, for `projection`, at the frame's
     /// pixel ratio.
+    #[must_use]
     pub fn shader_key(
-        &mut self,
+        &self,
         program: &'static Program,
         uniforms: Uniforms,
         projection: ProjectionVariant,

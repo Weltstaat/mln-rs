@@ -59,7 +59,12 @@ pub struct Program {
     pub textures: &'static [ProgramTexture],
     /// The paint properties it reads: those whose `HAS_UNIFORM_u_<name>`
     /// its source tests, and no others, since a variant defines only these.
+    /// At most [`PropertySet::CAPACITY`].
     pub properties: &'static [Property],
+    /// The defines a draw may add to its key ([`define`](Program::define)):
+    /// those of its [`Variants::Defined`] items, and those its sources test
+    /// alone. At most [`Define::CAPACITY`].
+    pub defines: &'static [&'static str],
     /// The text its shaders compile from, in each language it has.
     pub sources: Sources,
 }
@@ -428,10 +433,63 @@ impl Property {
     }
 }
 
+/// The properties of a program that a variant reads from their uniforms,
+/// by their index in [`properties`](Program::properties).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PropertySet(u16);
+
+impl PropertySet {
+    /// The most properties a program has.
+    pub const CAPACITY: usize = u16::BITS as usize;
+
+    /// The properties of `program` that `read` picks.
+    #[must_use]
+    pub fn of(program: &Program, mut read: impl FnMut(&Property) -> bool) -> PropertySet {
+        let mut bits = 0;
+        for (index, property) in program.properties.iter().enumerate().take(PropertySet::CAPACITY) {
+            if read(property) {
+                bits |= 1 << index;
+            }
+        }
+        PropertySet(bits)
+    }
+
+    /// Whether it has the property at `index`.
+    #[must_use]
+    pub fn contains(self, index: usize) -> bool {
+        index < PropertySet::CAPACITY && self.0 & (1 << index) != 0
+    }
+}
+
+/// One of a program's [`defines`](Program::defines), which a draw adds to
+/// its key ([`ShaderKey::with_define`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Define {
+    name: &'static str,
+}
+
+impl Define {
+    /// The most defines a program declares.
+    pub const CAPACITY: usize = u8::BITS as usize;
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+}
+
 /// The define that compiles a program's globe variants.
 pub const GLOBE_DEFINE: &str = "PROJECTION_GLOBE";
 /// The define that compiles a program's variants that stand on terrain.
 pub const TERRAIN_DEFINE: &str = "TERRAIN";
+/// The define that compiles a program's 2D variants that apply the layer's
+/// depth ([`clip_layer_depth`](Program::clip_layer_depth)).
+pub const CLIP_LAYER_DEPTH_DEFINE: &str = "CLIP_LAYER_DEPTH";
+/// The define that holds the pixel ratio ([`ProgramParameters`]).
+pub const PIXEL_RATIO_DEFINE: &str = "DEVICE_PIXEL_RATIO";
+/// The start of the define that has a variant read the property named by
+/// the rest from its uniform.
+pub const UNIFORM_DEFINE_PREFIX: &str = "HAS_UNIFORM_u_";
 
 impl Program {
     /// The location of the attribute `name`: its index in
@@ -470,6 +528,32 @@ impl Program {
         let vertex = self.attributes.iter().map(|attribute| (VertexStep::Vertex, attribute));
         let instance = self.instance_attributes.iter().map(|attribute| (VertexStep::Instance, attribute));
         vertex.chain(instance).enumerate().map(|(location, (step, attribute))| (location, step, attribute))
+    }
+
+    /// The define `name` of [`defines`](Program::defines). For a `const`,
+    /// whose build fails where the program doesn't declare it, as the call
+    /// does.
+    #[must_use]
+    pub const fn define(&self, name: &str) -> Define {
+        let mut index = 0;
+        while index < self.defines.len() && !same(self.defines[index], name) {
+            index += 1;
+        }
+        assert!(index < self.defines.len(), "the program declares no define of the name");
+        assert!(index < Define::CAPACITY, "the program declares more defines than a key holds");
+        Define { name: self.defines[index] }
+    }
+
+    /// The index of the define `name` in [`defines`](Program::defines).
+    #[must_use]
+    pub fn define_index(&self, name: &str) -> Option<usize> {
+        self.defines.iter().take(Define::CAPACITY).position(|&define| define == name)
+    }
+
+    /// The index of the property `name` in [`properties`](Program::properties).
+    #[must_use]
+    pub fn property_index(&self, name: &str) -> Option<usize> {
+        self.properties.iter().take(PropertySet::CAPACITY).position(|property| property.name == name)
     }
 
     /// The defines of the variants that read some of its buffers,
@@ -590,7 +674,7 @@ impl Program {
                 let uniforms: Vec<String> = self
                     .properties
                     .iter()
-                    .map(|property| format!("!defined(HAS_UNIFORM_u_{})", property.name))
+                    .map(|property| format!("!defined({UNIFORM_DEFINE_PREFIX}{})", property.name))
                     .collect();
                 Some(format!("#if {}", uniforms.join(" || ")))
             }
@@ -603,7 +687,8 @@ impl Program {
     /// property, `!defined(HAS_UNIFORM_u_<name>)`.
     #[must_use]
     pub fn attribute_condition(&self, attribute: &Attribute) -> Option<String> {
-        let property = self.is_property(attribute).then(|| format!("#if !defined(HAS_UNIFORM_u_{})", attribute.name));
+        let property =
+            self.is_property(attribute).then(|| format!("#if !defined({UNIFORM_DEFINE_PREFIX}{})", attribute.name));
         match (self.variant_condition(attribute.variants), property) {
             (None, None) => None,
             (Some(condition), None) | (None, Some(condition)) => Some(condition),
@@ -613,25 +698,17 @@ impl Program {
 
     /// The key of the variant compiled with `parameters` that reads
     /// `uniforms`, properties of the program, from their uniforms, for
-    /// `variant`'s projection. It has the parameters' defines
-    /// (`DEVICE_PIXEL_RATIO=<ratio>`), a `HAS_UNIFORM_u_<name>` define for
-    /// each of `uniforms`, and the globe's and terrain's defines of its
-    /// variant.
+    /// `variant`'s projection.
     #[must_use]
     pub fn variant_key<'a>(
         &'static self,
-        parameters: &ProgramParameters,
+        parameters: ProgramParameters,
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let parameters = parameters
-            .defines()
-            .iter()
-            .map(|(name, value)| if value.is_empty() { name.clone() } else { format!("{name}={value}") });
-        let uniforms = uniforms.into_iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name));
-        let globe = variant.is_globe().then(|| GLOBE_DEFINE.to_owned());
-        let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());
-        ShaderKey::new(self, parameters.chain(uniforms).chain(globe).chain(terrain))
+        let names: Vec<&str> = uniforms.into_iter().map(|property| property.name).collect();
+        let uniforms = PropertySet::of(self, |property| names.contains(&property.name));
+        ShaderKey::variant(self, parameters, variant, uniforms)
     }
 }
 
@@ -736,6 +813,7 @@ mod tests {
         instance_attributes: &[],
         textures: &[],
         properties: &[Property::new("opacity"), Property::new("elevation")],
+        defines: &["ELEVATION_COLOR"],
         sources: Sources::NONE,
     };
 

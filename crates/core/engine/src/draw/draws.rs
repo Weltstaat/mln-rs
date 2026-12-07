@@ -1226,6 +1226,7 @@ mod tests {
         instance_attributes: &[],
         textures: &[],
         properties: &[],
+        defines: &[],
         sources: Sources::NONE,
     };
 
@@ -1322,6 +1323,7 @@ mod tests {
         instance_attributes: &[],
         textures: &[],
         properties: &[],
+        defines: &[],
         sources: Sources::NONE,
     };
 

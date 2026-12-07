@@ -4,7 +4,7 @@ use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UShort2, UShort4};
 use mln_gfx::shaders::program::{
-    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
@@ -29,6 +29,12 @@ const FILL_EXTRUSION_PATTERN_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::storage::<FillExtrusionTilePropsUBO>("tilePropsVector", Stages::Both),
     FILL_EXTRUSION_PROPS,
 ];
+
+/// The defines of the programs that may color by elevation.
+const ELEVATION_COLOR_DEFINES: &[&str] = &[ELEVATION_COLOR_DEFINE];
+
+/// The define of the variants that color by elevation.
+pub(crate) const ELEVATION_COLOR: Define = FILL_EXTRUSION.define(ELEVATION_COLOR_DEFINE);
 
 /// The runs of colors by elevation ([`super::elevation`]), which the variants
 /// that color by elevation read.
@@ -90,6 +96,7 @@ pub static FILL_EXTRUSION: Program = Program {
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
+    defines: ELEVATION_COLOR_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION)
         .msl(&msl::FILL_EXTRUSION)
@@ -117,6 +124,7 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
     ],
     textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
+    defines: ELEVATION_COLOR_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_INSTANCED)
@@ -147,6 +155,7 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
+    defines: ELEVATION_COLOR_DEFINES,
     // The instanced walls' text with every attribute per vertex. No MSL:
     // Metal leaves out the walls of devices that rasterize on the CPU.
     sources: Sources::NONE
@@ -174,6 +183,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
+    defines: ELEVATION_COLOR_DEFINES,
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PULLED)
@@ -201,6 +211,7 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN)
         .msl(&msl::FILL_EXTRUSION_PATTERN)
@@ -230,6 +241,7 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
     ],
     textures: &[IMAGE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_PATTERN_INSTANCED)
@@ -261,6 +273,7 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
+    defines: &[],
     // As `FILL_EXTRUSION_WALL`.
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)

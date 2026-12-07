@@ -92,11 +92,14 @@ fn every_program_compiles() {
     for (program, source) in programs() {
         for &variant in projection_variants(program) {
             let plain =
-                [&[][..], program.properties].map(|uniforms| program.variant_key(&parameters, uniforms, variant));
-            let defined = program.variant_defines().into_iter().map(|define| plain[0].with_define(define));
+                [&[][..], program.properties].map(|uniforms| program.variant_key(parameters, uniforms, variant));
+            let defined = program
+                .variant_defines()
+                .into_iter()
+                .map(|define| plain[0].clone().with_define(program.define(define)));
             let tile_clip = (!variant.is_globe()
                 && [source.vertex, source.fragment].into_iter().flatten().any(|text| text.contains("TILE_CLIP")))
-            .then(|| plain.clone().into_iter().map(|key| key.with_define("TILE_CLIP")))
+            .then(|| plain.clone().into_iter().map(|key| key.with_define(program.define("TILE_CLIP"))))
             .into_iter()
             .flatten();
             for key in plain.clone().into_iter().chain(defined).chain(tile_clip) {
@@ -117,11 +120,11 @@ fn every_program_compiles() {
                         let color = Some(wgpu::TextureFormat::Rgba8Unorm);
                         let depth = Some(wgpu::TextureFormat::Depth24PlusStencil8);
                         if let Err(error) = compiled.render_pipeline(&vertex_layouts(program), &state, color, depth) {
-                            failed.push(format!("{} ({variant:?}, {:?}): {error}", program.name, key.defines()));
+                            failed.push(format!("{} ({variant:?}, {:?}): {error}", program.name, key.define_values()));
                         }
                     }
                     Err(error) => {
-                        failed.push(format!("{} ({variant:?}, {:?}): {error}", program.name, key.defines()));
+                        failed.push(format!("{} ({variant:?}, {:?}): {error}", program.name, key.define_values()));
                     }
                 }
             }

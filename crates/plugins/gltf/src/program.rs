@@ -297,6 +297,7 @@ mod tests {
                 Property { name: "altitude" },
                 Property { name: "color" },
             ],
+            defines: &[],
             sources: Sources::NONE.glsl(&GLSL_SRC),
         };
 

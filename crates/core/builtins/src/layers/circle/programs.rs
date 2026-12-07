@@ -40,5 +40,6 @@ pub static CIRCLE: Program = Program {
         Property::new("stroke_width"),
         Property::new("stroke_opacity"),
     ],
+    defines: &[],
     sources: Sources::NONE.wgsl(&wgsl::CIRCLE).msl(&msl::CIRCLE).glsl(&glsl::CIRCLE).glsl_es(&glsl::CIRCLE_ES),
 };
