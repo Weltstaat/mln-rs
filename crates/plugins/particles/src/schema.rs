@@ -1,7 +1,7 @@
 //! Paint property schema, slot constants, enums, and evaluated parameter
 //! extraction for `org.maplibre.particle-overlay`.
 
-use mln_plugin::{Color, EvaluatedLayer, LayerBlend, PropertyDefault, PropertyDesc};
+use mln_plugin::{Color, EvaluatedLayer, LayerBlend, PropertyDefault, PropertyDesc, PropertyEnum};
 
 /// Maximum particle slots per octave (two octaves are drawn).
 pub(crate) const MAX_OCTAVE_COUNT: f32 = 16_384.0;
@@ -26,6 +26,18 @@ pub(crate) const LAYER_BLEND_VARIANTS: &[&str] = &[
     "luminosity",
     "plus-lighter",
 ];
+
+/// A `particle-layer-blend` value, as [`EvaluatedLayer::paint_enum`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ParticleBlend(pub(crate) LayerBlend);
+
+impl PropertyEnum for ParticleBlend {
+    const VARIANTS: &'static [&'static str] = LAYER_BLEND_VARIANTS;
+
+    fn from_index(index: u32) -> Option<Self> {
+        ((index as usize) < LAYER_BLEND_VARIANTS.len()).then(|| Self(layer_blend_from_index(index)))
+    }
+}
 
 /// Maps a `particle-layer-blend` enum index to [`LayerBlend`].
 #[must_use]
@@ -168,7 +180,8 @@ impl OverlayProps {
         let density = evaluated.paint_f32(SLOT_DENSITY).unwrap_or(2.0).max(0.0);
         let color = evaluated.paint_color(SLOT_COLOR).unwrap_or(Color::WHITE);
         let opacity = evaluated.paint_f32(SLOT_OPACITY).unwrap_or(1.0).clamp(0.0, 1.0);
-        let layer_blend = layer_blend_from_index(evaluated.paint_enum(SLOT_LAYER_BLEND).unwrap_or(0));
+        let layer_blend =
+            evaluated.paint_enum(SLOT_LAYER_BLEND).map_or(LayerBlend::Normal, |ParticleBlend(blend)| blend);
         let size = evaluated.paint_f32(SLOT_SIZE).unwrap_or(6.0).clamp(0.0, 512.0);
         let blur = evaluated.paint_f32(SLOT_BLUR).unwrap_or(0.5).clamp(0.0, 1.0);
         let direction_deg = evaluated.paint_rotation_degrees(SLOT_DIRECTION).unwrap_or(0.0);

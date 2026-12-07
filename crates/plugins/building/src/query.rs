@@ -61,11 +61,7 @@ pub(crate) fn hit(cx: HitCx<'_>) -> Hit {
     let roof_angle_prop = f64::from(cx.eval_paint_f32(SLOT_ROOF_ANGLE).unwrap_or(0.0).max(0.0));
 
     let translate = evaluated.paint_vec2(SLOT_TRANSLATE).unwrap_or_default();
-    let translate_anchor = if evaluated.paint_enum(SLOT_TRANSLATE_ANCHOR).unwrap_or(0) == 0 {
-        Alignment::Map
-    } else {
-        Alignment::Viewport
-    };
+    let translate_anchor = evaluated.paint_enum(SLOT_TRANSLATE_ANCHOR).unwrap_or(Alignment::Map);
     let offset = view.tile_unit_translation(info.tile_id, translate, translate_anchor).unwrap_or_default();
     let offset_x = f64::from(offset.x);
     let offset_y = f64::from(offset.y);

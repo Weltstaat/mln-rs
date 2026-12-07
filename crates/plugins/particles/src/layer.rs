@@ -10,8 +10,8 @@ use mln_plugin::{
 use crate::camera::{overlay_camera_state, quantized_instance_count, target_count_for_viewport};
 use crate::program::{ParticleOverlayUbo, create_program};
 use crate::schema::{
-    OVERLAY_PROPERTIES, OverlayProps, SLOT_IMAGE, SLOT_LAYER_BLEND, SLOT_TIME, layer_blend_from_index,
-    overlay_has_motion, overlay_is_visible,
+    OVERLAY_PROPERTIES, OverlayProps, ParticleBlend, SLOT_IMAGE, SLOT_LAYER_BLEND, SLOT_TIME, overlay_has_motion,
+    overlay_is_visible,
 };
 use crate::sprite::{QUAD_CORNERS, SpriteCache, UnitQuad};
 
@@ -168,7 +168,8 @@ impl LayerInstance for ParticleOverlayInstance {
         let animated = overlay_has_motion(evaluated)
             && (!particle_time.is_finite() || particle_time < 0.0)
             && cx.time_point_ns().is_some();
-        let layer_blend = layer_blend_from_index(evaluated.paint_enum(SLOT_LAYER_BLEND).unwrap_or(0));
+        let layer_blend =
+            evaluated.paint_enum(SLOT_LAYER_BLEND).map_or(LayerBlend::Normal, |ParticleBlend(blend)| blend);
         let blends = layer_blend != LayerBlend::Normal;
         let reads_backdrop = !matches!(layer_blend, LayerBlend::Normal | LayerBlend::Screen | LayerBlend::PlusLighter);
         Evaluation {

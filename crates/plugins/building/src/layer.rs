@@ -295,7 +295,7 @@ struct TileMeshes {
 }
 
 fn alignment_from_slot(evaluated: EvaluatedLayer<'_>, slot: u32) -> Alignment {
-    if evaluated.paint_enum(slot).unwrap_or(0) == 0 { Alignment::Map } else { Alignment::Viewport }
+    evaluated.paint_enum(slot).unwrap_or(Alignment::Map)
 }
 
 impl BuildingInstance {
