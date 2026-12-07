@@ -2983,6 +2983,7 @@ dependencies = [
  "tracing",
  "wasm-bindgen",
  "web-sys",
+ "windows",
  "windows-sys 0.61.2",
 ]
 
