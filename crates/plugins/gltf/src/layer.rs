@@ -11,10 +11,10 @@ use mln_plugin::{
     DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundHeights, Hit,
     HitCx, Host, ImageAlpha, IndexBuffer, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor,
     LightInfo, LoadedResource, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant,
-    PropertyDefault, PropertyDesc, RenderPass, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId,
-    ResourceUse, Resources, Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, TextureSlot, Tile,
-    TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding,
-    VertexBuffer, ViewInfo, WeakResource,
+    PropertyDefault, PropertyDesc, PropertyEnum, RenderPass, RenderPasses, ResourceBuilder, ResourceDecodeCx,
+    ResourceId, ResourceUse, Resources, Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat,
+    TextureSlot, Tile, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileOrder, TileTransform,
+    VertexAttribute, VertexBinding, VertexBuffer, ViewInfo, WeakResource,
 };
 
 use crate::glb;
@@ -46,7 +46,23 @@ const SLOT_COLOR: u32 = 6;
 const SLOT_OPACITY: u32 = 7;
 const SLOT_OCCLUSION: u32 = 8;
 
-const SCALE_MODES: &[&str] = &["meters", "viewport"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScaleMode {
+    Meters,
+    Viewport,
+}
+
+impl PropertyEnum for ScaleMode {
+    const VARIANTS: &'static [&'static str] = &["meters", "viewport"];
+
+    fn from_index(index: u32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Meters),
+            1 => Some(Self::Viewport),
+            _ => None,
+        }
+    }
+}
 
 const GLTF_PROPERTIES: &[PropertyDesc<'static>] = &[
     PropertyDesc::resource("model-url", "", ResourceUse::DRAW),
@@ -54,7 +70,10 @@ const GLTF_PROPERTIES: &[PropertyDesc<'static>] = &[
     PropertyDesc::paint_data_driven("model-pitch", "pitch", PropertyDefault::Float(0.0)),
     PropertyDesc::paint_data_driven("model-roll", "roll", PropertyDefault::Float(0.0)),
     PropertyDesc::paint_data_driven("model-scale", "scale", PropertyDefault::Float(1.0)),
-    PropertyDesc::paint("model-scale-mode", PropertyDefault::Enum { variants: SCALE_MODES, default_index: 0 }),
+    PropertyDesc::paint(
+        "model-scale-mode",
+        PropertyDefault::Enum { variants: ScaleMode::VARIANTS, default_index: ScaleMode::Meters as u32 },
+    ),
     PropertyDesc::paint_data_driven("model-altitude", "altitude", PropertyDefault::Float(0.0)),
     PropertyDesc::paint_data_driven("model-color", "color", PropertyDefault::Color(Color::WHITE)),
     PropertyDesc::paint("model-opacity", PropertyDefault::Float(1.0)),
@@ -450,8 +469,8 @@ impl LayerPlugin for GltfPlugin {
         for layer_idx in 0..cx.layer_count() {
             if let Some(layer) = cx.layer(layer_idx) {
                 let alt = layer.paint_f32_constant_or(SLOT_ALTITUDE, 0.0).unwrap_or(0.0).max(0.0);
-                let meters_mode = layer.paint_enum(SLOT_SCALE_MODE).unwrap_or(0) == 0;
-                let scale = if meters_mode {
+                let scale_mode = layer.paint_enum(SLOT_SCALE_MODE).unwrap_or(ScaleMode::Meters);
+                let scale = if scale_mode == ScaleMode::Meters {
                     layer.paint_f32_constant_or(SLOT_SCALE, 1.0).unwrap_or(1.0).max(0.0)
                 } else {
                     0.0
@@ -472,7 +491,10 @@ impl LayerPlugin for GltfPlugin {
             .binder_statistics_max_f32(layer_id, SLOT_SCALE)
             .or_else(|| evaluated.paint_is_constant(SLOT_SCALE).then(|| evaluated.paint_f32(SLOT_SCALE).ok()).flatten())
             .unwrap_or(1.0);
-        if evaluated.paint_enum(SLOT_SCALE_MODE).unwrap_or(0) == 1 { scale.clamp(4.0, 256.0) } else { 16.0 }
+        match evaluated.paint_enum(SLOT_SCALE_MODE).unwrap_or(ScaleMode::Meters) {
+            ScaleMode::Meters => 16.0,
+            ScaleMode::Viewport => scale.clamp(4.0, 256.0),
+        }
     }
 }
 
@@ -694,7 +716,8 @@ impl LayerInstance for GltfInstance {
             return Hit::Miss;
         }
         let altitude = f64::from(cx.eval_paint_f32(SLOT_ALTITUDE).unwrap_or(0.0));
-        let scale_mode_viewport = evaluated.paint_enum(SLOT_SCALE_MODE).unwrap_or(0) == 1;
+        let scale_mode_viewport =
+            evaluated.paint_enum(SLOT_SCALE_MODE).unwrap_or(ScaleMode::Meters) == ScaleMode::Viewport;
         let info = cx.info();
         let view = cx.view();
         let view_h = f64::from(view.info().height);
@@ -786,7 +809,7 @@ fn build_props_ubo(
         roll: evaluated.paint_f32_constant_or(SLOT_ROLL, 0.0)?,
         scale: evaluated.paint_f32_constant_or(SLOT_SCALE, 1.0)?,
         altitude: evaluated.paint_f32_constant_or(SLOT_ALTITUDE, 0.0)?,
-        scale_mode: evaluated.paint_enum(SLOT_SCALE_MODE)? as i32,
+        scale_mode: i32::from(evaluated.paint_enum::<ScaleMode>(SLOT_SCALE_MODE)? == ScaleMode::Viewport),
         pad1: 0.0,
         pad2: 0.0,
     })

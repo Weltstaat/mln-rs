@@ -2,6 +2,8 @@
 
 use core::ffi::c_void;
 
+use crate::layer::PropertyEnum;
+
 /// Straight (non-premultiplied) extended-sRGB RGBA color.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Color {
@@ -315,6 +317,18 @@ pub enum ProjectionVariant {
 pub enum Alignment {
     Map,
     Viewport,
+}
+
+impl PropertyEnum for Alignment {
+    const VARIANTS: &'static [&'static str] = &["map", "viewport"];
+
+    fn from_index(index: u32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Map),
+            1 => Some(Self::Viewport),
+            _ => None,
+        }
+    }
 }
 
 /// Vector tile feature geometry type.

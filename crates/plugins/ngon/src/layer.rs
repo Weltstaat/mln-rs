@@ -7,8 +7,8 @@ use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, Frame, GroundHeights, Hit, HitCx, Host, LayerDesc, LayerInput,
     LayerInstance, LayerPlugin, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionUbo, PropertyDefault,
-    PropertyDesc, RenderPass, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx, TileGeometry,
-    TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
+    PropertyDesc, PropertyEnum, RenderPass, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
 };
 
 use crate::program::{NgonDrawableUbo, NgonEvaluatedPropsUbo, create_program};
@@ -30,8 +30,34 @@ const SLOT_TRANSLATE_ANCHOR: u32 = 10;
 const SLOT_PITCH_ALIGNMENT: u32 = 11;
 const SLOT_PITCH_SCALE: u32 = 12;
 
-const ALIGNMENT_TWO: &[&str] = &["map", "viewport"];
-const ALIGNMENT_THREE: &[&str] = &["map", "viewport", "auto"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PitchAlignment {
+    Map,
+    Viewport,
+    Auto,
+}
+
+impl PitchAlignment {
+    const fn alignment(self) -> Alignment {
+        match self {
+            Self::Map => Alignment::Map,
+            Self::Viewport | Self::Auto => Alignment::Viewport,
+        }
+    }
+}
+
+impl PropertyEnum for PitchAlignment {
+    const VARIANTS: &'static [&'static str] = &["map", "viewport", "auto"];
+
+    fn from_index(index: u32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Map),
+            1 => Some(Self::Viewport),
+            2 => Some(Self::Auto),
+            _ => None,
+        }
+    }
+}
 
 const NGON_PROPERTIES: &[PropertyDesc<'static>] = &[
     PropertyDesc::paint_data_driven("ngon-radius", "radius", PropertyDefault::Float(5.0)),
@@ -44,9 +70,18 @@ const NGON_PROPERTIES: &[PropertyDesc<'static>] = &[
     PropertyDesc::paint_data_driven("ngon-stroke-color", "stroke_color", PropertyDefault::Color(Color::BLACK)),
     PropertyDesc::paint_data_driven("ngon-stroke-opacity", "stroke_opacity", PropertyDefault::Float(1.0)),
     PropertyDesc::paint("ngon-translate", PropertyDefault::Vec2(Vec2::new(0.0, 0.0))),
-    PropertyDesc::paint("ngon-translate-anchor", PropertyDefault::Enum { variants: ALIGNMENT_TWO, default_index: 0 }),
-    PropertyDesc::paint("ngon-pitch-alignment", PropertyDefault::Enum { variants: ALIGNMENT_THREE, default_index: 1 }),
-    PropertyDesc::paint("ngon-pitch-scale", PropertyDefault::Enum { variants: ALIGNMENT_TWO, default_index: 0 }),
+    PropertyDesc::paint(
+        "ngon-translate-anchor",
+        PropertyDefault::Enum { variants: Alignment::VARIANTS, default_index: Alignment::Map as u32 },
+    ),
+    PropertyDesc::paint(
+        "ngon-pitch-alignment",
+        PropertyDefault::Enum { variants: PitchAlignment::VARIANTS, default_index: PitchAlignment::Viewport as u32 },
+    ),
+    PropertyDesc::paint(
+        "ngon-pitch-scale",
+        PropertyDefault::Enum { variants: Alignment::VARIANTS, default_index: Alignment::Map as u32 },
+    ),
 ];
 
 const EXTENT: i32 = 8192;
@@ -82,10 +117,6 @@ pub struct NgonTileResources {
     ground_heights: GroundHeights,
 }
 
-fn alignment_from_slot(evaluated: EvaluatedLayer<'_>, slot: u32) -> Alignment {
-    if evaluated.paint_enum(slot).unwrap_or(0) == 0 { Alignment::Map } else { Alignment::Viewport }
-}
-
 fn decode_centers(metadata: &[u8]) -> Vec<PointI16> {
     metadata
         .as_chunks::<4>()
@@ -106,8 +137,8 @@ fn ngon_uniforms(
     let frame_info = frame.info();
     let layer_id = evaluated.id();
     let translate = evaluated.paint_vec2(SLOT_TRANSLATE)?;
-    let translate_anchor = alignment_from_slot(evaluated, SLOT_TRANSLATE_ANCHOR);
-    let pitch_with_map = evaluated.paint_enum(SLOT_PITCH_ALIGNMENT)? == 0;
+    let translate_anchor = evaluated.paint_enum(SLOT_TRANSLATE_ANCHOR).unwrap_or(Alignment::Map);
+    let pitch_with_map = evaluated.paint_enum::<PitchAlignment>(SLOT_PITCH_ALIGNMENT)?.alignment() == Alignment::Map;
     let projection = frame.tile_projection(
         tile_id,
         TileTransform { translate: translate.into(), translate_anchor, ..TileTransform::default() },
@@ -133,8 +164,9 @@ fn ngon_uniforms(
 fn ngon_props(evaluated: EvaluatedLayer<'_>) -> Result<NgonEvaluatedPropsUbo> {
     let color = evaluated.paint_color(SLOT_COLOR)?.to_premultiplied();
     let stroke_color = evaluated.paint_color(SLOT_STROKE_COLOR)?.to_premultiplied();
-    let scale_with_map = i32::from(evaluated.paint_enum(SLOT_PITCH_SCALE)? == 0);
-    let pitch_with_map = i32::from(evaluated.paint_enum(SLOT_PITCH_ALIGNMENT)? == 0);
+    let scale_with_map = i32::from(evaluated.paint_enum::<Alignment>(SLOT_PITCH_SCALE)? == Alignment::Map);
+    let pitch_with_map =
+        i32::from(evaluated.paint_enum::<PitchAlignment>(SLOT_PITCH_ALIGNMENT)?.alignment() == Alignment::Map);
     Ok(NgonEvaluatedPropsUbo {
         color,
         stroke_color,
@@ -381,7 +413,7 @@ impl LayerInstance for NgonInstance {
         let evaluated = cx.evaluated();
         let view = cx.view();
         let translate = evaluated.paint_vec2(SLOT_TRANSLATE).unwrap_or_default();
-        let anchor = alignment_from_slot(evaluated, SLOT_TRANSLATE_ANCHOR);
+        let anchor = evaluated.paint_enum(SLOT_TRANSLATE_ANCHOR).unwrap_or(Alignment::Map);
         let translated =
             cx.translated_query_geometry(translate, anchor).unwrap_or_else(|_| info.query_geometry.to_vec());
 
@@ -393,7 +425,9 @@ impl LayerInstance for NgonInstance {
         };
         let outer_radius = shape.outer_radius();
 
-        let align_with_map = evaluated.paint_enum(SLOT_PITCH_ALIGNMENT).unwrap_or(1) == 0;
+        let pitch_alignment =
+            evaluated.paint_enum(SLOT_PITCH_ALIGNMENT).unwrap_or(PitchAlignment::Viewport).alignment();
+        let align_with_map = pitch_alignment == Alignment::Map;
         let viewport_query: Vec<GlamVec2> = if align_with_map {
             translated.iter().map(|p| GlamVec2::new(f32::from(p.x), f32::from(p.y))).collect()
         } else if info.has_ground {
@@ -409,8 +443,7 @@ impl LayerInstance for NgonInstance {
 
         let base_size = outer_radius * if align_with_map { info.pixels_to_tile_units } else { 1.0 };
         let drawn_translation = view.tile_unit_translation(info.tile_id, translate, anchor).unwrap_or_default();
-        let pitch_scale = alignment_from_slot(evaluated, SLOT_PITCH_SCALE);
-        let pitch_alignment = if align_with_map { Alignment::Map } else { Alignment::Viewport };
+        let pitch_scale = evaluated.paint_enum(SLOT_PITCH_SCALE).unwrap_or(Alignment::Map);
 
         for ring_idx in 0..info.feature_ring_count {
             let Some(ring) = cx.feature_ring(ring_idx) else {

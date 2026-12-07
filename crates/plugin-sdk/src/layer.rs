@@ -133,6 +133,26 @@ impl core::ops::BitOrAssign for ResourceUse {
     }
 }
 
+/// A fieldless enum whose variants a style names by the labels in
+/// [`VARIANTS`](Self::VARIANTS).
+///
+/// `from_index(i)` is the variant labelled `VARIANTS[i]`, and `None` when `i`
+/// is out of range. Declare the variants in `VARIANTS` order so that
+/// `Variant as u32` is the `default_index` of a [`PropertyDefault::Enum`].
+pub trait PropertyEnum: Copy {
+    const VARIANTS: &'static [&'static str];
+
+    fn from_index(index: u32) -> Option<Self>;
+}
+
+fn enum_variant<T: PropertyEnum>(slot: u32, index: u32) -> Result<T> {
+    T::from_index(index).ok_or_else(|| {
+        crate::Error::invalid_state(format!(
+            "enum property in slot {slot} has variant index {index} out of range for its type"
+        ))
+    })
+}
+
 /// Typed default value for a custom style property.
 #[derive(Clone, Copy, Debug)]
 pub enum PropertyDefault<'a> {
@@ -765,9 +785,10 @@ impl<'a> EvaluatedLayer<'a> {
         self.backend.paint_str(slot)
     }
 
-    /// Reads a constant enum paint property as its 0-based variant index.
-    pub fn paint_enum(&self, slot: u32) -> Result<u32> {
-        self.backend.paint_enum(slot)
+    /// Reads a constant enum paint property, or an error when the variant the
+    /// host reports is not one of `T`'s.
+    pub fn paint_enum<T: PropertyEnum>(&self, slot: u32) -> Result<T> {
+        enum_variant(slot, self.backend.paint_enum(slot)?)
     }
 
     /// Reads the parsed value of layer extension member `name`, if set and of type `T`.
@@ -2046,8 +2067,8 @@ impl<'a> HitCx<'a> {
         self.backend.eval_paint_rotation_degrees(slot)
     }
 
-    pub fn eval_paint_enum(&self, slot: u32) -> Result<u32> {
-        self.backend.eval_paint_enum(slot)
+    pub fn eval_paint_enum<T: PropertyEnum>(&self, slot: u32) -> Result<T> {
+        enum_variant(slot, self.backend.eval_paint_enum(slot)?)
     }
 
     pub fn eval_paint_string(&self, slot: u32) -> Result<String> {
@@ -2259,4 +2280,18 @@ pub trait LayerInstance: 'static {
 
     /// Records raw backend GPU commands requested via [`Draws::lend`].
     fn lend(&mut self, _params: &LendParameters<'_>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Status;
+
+    #[test]
+    fn enum_variant_reads_indices_in_range_and_rejects_others() {
+        let cases = [(0, Ok(Alignment::Map)), (1, Ok(Alignment::Viewport)), (2, Err(Status::InvalidState))];
+        for (index, expected) in cases {
+            assert_eq!(enum_variant::<Alignment>(0, index).map_err(|e| e.status), expected, "index {index}");
+        }
+    }
 }
