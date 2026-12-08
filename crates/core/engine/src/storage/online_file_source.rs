@@ -400,7 +400,7 @@ impl OnlineCore {
             queue.post(move |core| core.transferred(generation, &response));
         });
         req.transfer = Some(generation);
-        self.http_file_source.start(&req.resource, responder);
+        self.http_file_source.start(&req.resource, responder.keeping(req.responder.whole().cloned()));
         let requests = &self.requests;
         let resource = &requests[&id].resource;
         let joined = self

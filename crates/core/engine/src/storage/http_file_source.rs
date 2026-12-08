@@ -5,7 +5,8 @@
 // transfer if it has one.
 //
 // Request headers: `Range` for data ranges (a server that ignores it sends
-// the whole resource, which is cut down to the range), `If-None-Match` from
+// the whole resource, which is cut down to the range, or refused over
+// `MAX_WHOLE_RESOURCE`), `If-None-Match` from
 // the prior etag, else `If-Modified-Since` from the prior modification date,
 // default user agent (`USER_AGENT` unless configured otherwise), redirects
 // followed. A tile or image request also sends an `Accept` naming what it
@@ -42,7 +43,7 @@ use crate::storage::file_source::FileSource;
 use crate::storage::http_header::{CacheControl, CachingHeaders, parse_retry_headers};
 use crate::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
 use crate::storage::local_file_request::read_range;
-use crate::storage::request::Responder;
+use crate::storage::request::{Responder, Whole};
 use crate::storage::resource::{Kind, Resource, TileFormat};
 use crate::storage::response::{Caching, Reason, ResourceError, Response};
 
@@ -72,6 +73,15 @@ pub(crate) fn validate_user_agent(value: &str) -> Result<(), mln_style::error::E
 pub(crate) fn user_agent_header<'a>(default: &'a str, headers: &[(String, String)]) -> Option<&'a str> {
     (!headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))).then_some(default)
 }
+
+/// The most bytes of a resource that a ranged request accepts whole, from a
+/// server that ignores `Range`: a larger one fails the request. A requester
+/// that keeps the resource (`Responder::whole`) holds that much memory for
+/// each, as long as it lives, and any other transfers that much for each
+/// range. 32 MiB holds what servers without range support are mostly used
+/// for, such as a development server's archive of a city or of the world's
+/// low zooms, in memory that a phone's map can spare.
+pub(crate) const MAX_WHOLE_RESOURCE: usize = 32 * 1024 * 1024;
 
 /// The value of `line` if it is the header `name`, matched as an
 /// ASCII-case-insensitive prefix.
@@ -136,7 +146,7 @@ impl TransferRequest {
     pub(crate) fn finish(self, transfer: Result<Transfer, Box<ResourceError>>) {
         self.responder.on_cancel(|| {});
         if !self.is_cancelled() {
-            self.responder.send(build_response(&self.resource, transfer));
+            self.responder.send(build_response(&self.resource, transfer, self.responder.whole()));
         }
     }
 }
@@ -189,8 +199,13 @@ fn default_transport(user_agent: &Arc<str>) -> Arc<dyn HttpTransport> {
 }
 
 /// The response to `resource` from a finished transfer: its status, headers
-/// and body, or the transfer's error.
-fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceError>>) -> Response {
+/// and body, or the transfer's error. A requester that keeps the whole
+/// resource takes it from `whole` ([`Responder::whole`]).
+fn build_response(
+    resource: &Resource,
+    transfer: Result<Transfer, Box<ResourceError>>,
+    whole: Option<&Whole>,
+) -> Response {
     let mut response = Response::new();
     let transfer = match transfer {
         Ok(transfer) => transfer,
@@ -275,7 +290,11 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
     if response_code == 200 || response_code == 206 {
         let body = match resource.data_range {
             Some(range) if response_code == 200 => {
-                transfer.body.and_then(|whole| range_of_whole(resource, whole, range))
+                // A requester that keeps the resource reads its later ranges
+                // from its copy. A stored range would only keep its next
+                // first read from the server, and so from the resource.
+                response.no_store |= whole.is_some();
+                transfer.body.and_then(|body| range_of_whole(resource, body, range, whole))
             }
             _ => transfer.body,
         };
@@ -318,17 +337,38 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
 
 /// The bytes of `range` in `whole`, which a server that ignored the `Range`
 /// of the request for `resource` sent with a 200, as [`read_range`] reads
-/// them from a file: a range that starts past the end is an error. Warns,
-/// since each such request transfers the whole resource.
-fn range_of_whole(resource: &Resource, whole: Vec<u8>, range: (u64, u64)) -> Result<Vec<u8>, Box<ResourceError>> {
-    tracing::warn!(
-        target: log_target::HTTP_REQUEST,
-        url = %resource.url,
-        size = whole.len(),
-        "The server ignored the request's range and sent the whole resource"
-    );
-    read_range(std::io::Cursor::new(whole), Some(range))
-        .map_err(|error| Box::new(ResourceError::new(Reason::Other, error.to_string())))
+/// them from a file: a range that starts past the end is an error, and so is
+/// a resource of over [`MAX_WHOLE_RESOURCE`] bytes. The resource goes to a
+/// requester that keeps it, through `kept`; for any other this warns, since
+/// each such request transfers the whole resource.
+fn range_of_whole(
+    resource: &Resource,
+    whole: Vec<u8>,
+    range: (u64, u64),
+    kept: Option<&Whole>,
+) -> Result<Vec<u8>, Box<ResourceError>> {
+    if whole.len() > MAX_WHOLE_RESOURCE {
+        let message = format!(
+            "The server ignored the request's range and sent the whole resource, {} bytes: a resource of over {} MiB \
+             needs a server that supports range requests",
+            whole.len(),
+            MAX_WHOLE_RESOURCE >> 20
+        );
+        return Err(Box::new(ResourceError::new(Reason::Other, message)));
+    }
+    let bytes = read_range(std::io::Cursor::new(&whole), Some(range))
+        .map_err(|error| Box::new(ResourceError::new(Reason::Other, error.to_string())));
+    if let Some(kept) = kept {
+        *kept.lock() = Some(Arc::new(whole));
+    } else {
+        tracing::warn!(
+            target: log_target::HTTP_REQUEST,
+            url = %resource.url,
+            size = whole.len(),
+            "The server ignored the request's range and sent the whole resource"
+        );
+    }
+    bytes
 }
 
 /// The `Range` request header for a resource's data range, for transports
@@ -569,7 +609,7 @@ mod tests {
             body: Ok(b"tile".to_vec()),
             stale: false,
         };
-        build_response(resource, Ok(transfer))
+        build_response(resource, Ok(transfer), None)
     }
 
     #[test]
@@ -585,26 +625,56 @@ mod tests {
             body: Ok(b"tile".to_vec()),
             stale: true,
         };
-        let stale = build_response(&resource, Ok(transfer));
+        let stale = build_response(&resource, Ok(transfer), None);
         assert!(stale.caching.expires.is_some_and(|expires| expires <= now()));
         assert!(!stale.caching.must_revalidate);
         assert!(stale.data.is_some() && stale.error.is_none());
     }
 
-    /// A 200 to a ranged request is the whole resource, "tile" here.
+    /// A 200 to a ranged request is the whole resource. The response is the
+    /// range's bytes of it, and the resource goes to a requester that keeps
+    /// it, whose ranges aren't stored; any other is warned of each transfer.
+    /// A resource over the size limit is an error for both.
     #[test]
-    fn a_whole_body_answers_a_range_with_its_bytes_and_warns() {
+    fn a_whole_body_answers_a_range_with_its_bytes_up_to_a_size() {
+        /// The resource's size, the range and whether the requester keeps
+        /// the resource; then the data or the error, and the size of what
+        /// it kept.
+        type Case = (usize, (u64, u64), bool, Result<&'static str, &'static str>, Option<usize>);
+        const MAX: usize = MAX_WHOLE_RESOURCE;
         let log = crate::tests::log_capture::LogCapture::new();
-        let mut resource = Resource::new(Kind::Source, "https://example.com/archive.pmtiles");
-        resource.data_range = Some((1, 2));
-        let inside = response(200, &[], &resource);
-        assert_eq!((None, Some(b"il".as_slice())), (inside.error, inside.data.as_ref().map(|data| data.as_slice())));
-        resource.data_range = Some((4, 9));
-        let outside = response(200, &[], &resource);
-        assert_eq!((Some(Reason::Other), None), (outside.error.map(|error| error.reason), outside.data));
+        let too_large = Err("a resource of over 32 MiB needs a server that supports range requests");
+        let cases: [Case; 6] = [
+            (4, (1, 2), false, Ok("il"), None),
+            (4, (1, 2), true, Ok("il"), Some(4)),
+            (4, (4, 9), true, Err("the range 4-9 starts past the end, 4 bytes"), Some(4)),
+            (MAX, (1, 2), true, Ok("il"), Some(MAX)),
+            (MAX + 1, (1, 2), true, too_large, None),
+            (MAX + 1, (1, 2), false, too_large, None),
+        ];
+        for (size, range, keeps, expected, kept) in cases {
+            let mut resource = Resource::new(Kind::Source, "https://example.com/archive.pmtiles");
+            resource.data_range = Some(range);
+            let slot = keeps.then(Whole::default);
+            let mut body = vec![0; size];
+            body[..4].copy_from_slice(b"tile");
+            let transfer = Transfer { status: 200, headers: Vec::new(), body: Ok(body), stale: false };
+            let response = build_response(&resource, Ok(transfer), slot.as_ref());
+            let case = format!("{size} bytes, {range:?}, keeps: {keeps}");
+            match (expected, &response.error) {
+                (Ok(data), None) => assert_eq!(Some(data.as_bytes()), response.data.as_ref().map(|d| d.as_slice())),
+                (Err(message), Some(error)) => {
+                    assert!(response.data.is_none() && error.message.ends_with(message), "{case}: {}", error.message);
+                }
+                (_, error) => panic!("{case}: {error:?}"),
+            }
+            assert_eq!(keeps, response.no_store, "{case}");
+            let whole = slot.and_then(|slot| slot.lock().take());
+            assert_eq!(kept, whole.map(|whole| whole.len()), "{case}");
+        }
         let warning = "The server ignored the request's range and sent the whole resource \
                        url=https://example.com/archive.pmtiles size=4";
-        assert_eq!(2, log.count(tracing::Level::WARN, log_target::HTTP_REQUEST, warning));
+        assert_eq!(1, log.count(tracing::Level::WARN, log_target::HTTP_REQUEST, warning));
         assert_eq!(0, log.unchecked_count());
     }
 

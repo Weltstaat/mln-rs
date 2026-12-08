@@ -117,6 +117,7 @@ impl Sources {
             return;
         }
         let (sources, stored, responder) = (Arc::downgrade(self), res.clone(), responder.clone());
+        let whole = responder.whole().cloned();
         let (request, network_responder) = Request::new(move |response: Response| {
             if let Some(sources) = sources.upgrade() {
                 sources.store(&stored, &response);
@@ -125,7 +126,7 @@ impl Sources {
         });
         let previous = task.lock().replace(request);
         drop(previous);
-        network.load(res, network_responder);
+        network.load(res, network_responder.keeping(whole));
     }
 
     /// Loads `resource` from the cache, then from the network. A usable

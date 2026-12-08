@@ -7,6 +7,10 @@
 // The first read takes the archive's first 16 KiB, which hold the header and
 // the root directory. A cache-only request reads only the cache, and a miss
 // at any step answers no content and a `NotFound` error, as the cache does.
+//
+// A server that ignores `Range` answers a read with the whole archive. The
+// source keeps it while it lives, as it keeps the header, and reads the
+// archive's later ranges from it, so that the archive transfers once.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -18,13 +22,15 @@ use pmtiles::{Compression, DirEntry, Directory, Header, PmtError, TileCoord, Til
 use serde_json::{Value as Json, json};
 
 use crate::exec::pool::Pool;
+use crate::log_target;
 use crate::storage::archive_tilejson::archive_tilejson;
 use crate::storage::compression::{decompress, is_compressed};
 use crate::storage::constants::{FILE_PROTOCOL, PMTILES_PROTOCOL};
 use crate::storage::file_source::FileSource;
-use crate::storage::request::{Request, Responder};
+use crate::storage::local_file_request::read_range;
+use crate::storage::request::{Request, Responder, Whole};
 use crate::storage::resource::{Kind, LoadingMethod, Resource};
-use crate::storage::response::{Reason, ResourceError, Response};
+use crate::storage::response::{Data, Reason, ResourceError, Response};
 
 // https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md#3-header
 const PMTILES_HEADER_OFFSET: u64 = 0;
@@ -95,6 +101,8 @@ struct State {
     metadata_cache: Mutex<VecMap<String, String>>,
     /// Each archive's directories, by its URL.
     directory_cache: Mutex<VecMap<String, Directories>>,
+    /// The archives whose servers sent them whole for a range, by URL.
+    whole: Mutex<VecMap<String, Data>>,
 }
 
 /// The directories of an archive that the cache holds, by their place in
@@ -159,12 +167,58 @@ fn read_method(requested: LoadingMethod) -> LoadingMethod {
 }
 
 impl State {
-    /// Requests `resource` for `task`, in place of its sub-request before.
-    fn request(&self, req: &Task, resource: &Resource, callback: impl FnMut(Response) + Send + 'static) {
-        let (request, responder) = Request::new(callback);
+    /// Requests `resource`, a range of an archive, for `task`, in place of
+    /// its sub-request before. The range comes from the archive if the
+    /// source keeps it, and an archive that comes whole with the response is
+    /// kept ([`State::keep`]).
+    fn request(self: &Arc<Self>, req: &Task, resource: &Resource, mut callback: impl FnMut(Response) + Send + 'static) {
+        let kept = self.whole.lock().get(&resource.url).cloned();
+        if let Some(archive) = kept {
+            let previous = req.lock().take();
+            drop(previous);
+            let mut response = Response::new();
+            match read_range(std::io::Cursor::new(archive.as_slice()), resource.data_range) {
+                Ok(data) => response.data = Some(Arc::new(data)),
+                Err(e) => response.error = Some(Box::new(error(Reason::Other, e.to_string()))),
+            }
+            callback(response);
+            return;
+        }
+        let whole = Whole::default();
+        let (this, url, sent) = (Arc::downgrade(self), resource.url.clone(), Arc::clone(&whole));
+        let (request, responder) = Request::new(move |response: Response| {
+            let whole = sent.lock().take();
+            if let (Some(whole), Some(this)) = (whole, this.upgrade()) {
+                this.keep(&url, whole);
+            }
+            callback(response);
+        });
         let previous = req.lock().replace(request);
         drop(previous);
-        self.file_source.load(resource, responder);
+        self.file_source.load(resource, responder.keeping(Some(whole)));
+    }
+
+    /// Keeps `whole`, which the server of the archive at `url` sent for a
+    /// range, unless the source keeps that archive already, or `whole` isn't
+    /// a PMTiles archive, as a server's error page isn't. Warns of each
+    /// archive it keeps.
+    fn keep(&self, url: &str, whole: Data) {
+        if deserialize_header(&whole[..whole.len().min(PMTILES_HEADER_LENGTH as usize)]).is_err() {
+            return;
+        }
+        let size = whole.len();
+        let mut kept = self.whole.lock();
+        if kept.contains_key(url) {
+            return;
+        }
+        kept.insert(url.to_owned(), whole);
+        drop(kept);
+        tracing::warn!(
+            target: log_target::HTTP_REQUEST,
+            url,
+            size,
+            "The server ignores range requests, so the PMTiles archive is kept in memory"
+        );
     }
 
     fn fetch_header(self: &Arc<Self>, url: &str, req: &Task, method: LoadingMethod, callback: AsyncCallback) {
@@ -767,6 +821,7 @@ impl PMTilesFileSource {
                 header_cache: Mutex::new(VecMap::new()),
                 metadata_cache: Mutex::new(VecMap::new()),
                 directory_cache: Mutex::new(VecMap::new()),
+                whole: Mutex::new(VecMap::new()),
             }),
             pool,
         }
@@ -833,12 +888,21 @@ mod tests {
 
         /// Answers the reads waiting from the archive, or with `error`.
         fn answer(&self, error: Option<Reason>) {
+            self.answer_with(error, None);
+        }
+
+        /// Answers the reads waiting as [`answer`](Self::answer) does, each
+        /// with `whole` as what the server sent for it, if there is one.
+        fn answer_with(&self, error: Option<Reason>, whole: Option<&[u8]>) {
             let held = std::mem::take(&mut *self.0.lock());
             for (resource, responder) in held {
                 let mut response = Response::new();
                 match error {
                     Some(reason) => response.error = Some(Box::new(ResourceError::new(reason, "down"))),
                     None => response.data = Some(Arc::new(read_file(&path(), resource.data_range).unwrap())),
+                }
+                if let Some(whole) = whole {
+                    *responder.whole().expect("a read keeps the archive").lock() = Some(Arc::new(whole.to_vec()));
                 }
                 responder.send(response);
             }
@@ -909,6 +973,44 @@ mod tests {
         let answers = answers.lock();
         assert!(answers[0].no_content, "a miss of the header");
         assert_eq!(answers[0].error.as_ref().map(|error| error.reason), Some(Reason::NotFound));
+    }
+
+    /// An archive that comes whole with any of its reads is kept, once, and
+    /// the reads started after come from it. What isn't a PMTiles archive
+    /// isn't kept.
+    #[test]
+    fn an_archive_that_comes_whole_answers_its_later_reads() {
+        let archive = std::fs::read(path()).unwrap();
+        for (whole, kept) in [(archive.as_slice(), true), (b"<html>The server's error page</html>".as_slice(), false)] {
+            let log = crate::tests::log_capture::LogCapture::new();
+            let (held, source) = source();
+            let (_task, _first, first) = request(&source, 0, 0, LoadingMethod::All);
+            // The header comes as its range alone, as from a cache.
+            held.answer(None);
+            let (_task, _second, second) = request(&source, 1, 0, LoadingMethod::All);
+            assert_eq!(2, held.waiting().len(), "both tiles' reads are in flight");
+            held.answer_with(None, Some(whole));
+            let (_task, _third, third) = request(&source, 0, 1, LoadingMethod::CacheOnly);
+            assert_eq!(usize::from(!kept), held.waiting().len(), "kept: {kept}");
+            held.answer(None);
+
+            let (plain_held, plain) = self::source();
+            let (_task, _request, expected) = request(&plain, 0, 1, LoadingMethod::All);
+            plain_held.answer(None);
+            plain_held.answer(None);
+            assert!(expected.lock()[0].data.is_some());
+            assert_eq!(expected.lock()[0], third.lock()[0], "kept: {kept}");
+            assert!(first.lock()[0].data.is_some() && second.lock()[0].data.is_some(), "kept: {kept}");
+
+            let warning = format!(
+                "The server ignores range requests, so the PMTiles archive is kept in memory url={FILE_PROTOCOL}{} \
+                 size={}",
+                path().display(),
+                archive.len()
+            );
+            assert_eq!(usize::from(kept), log.count(tracing::Level::WARN, log_target::HTTP_REQUEST, &warning));
+            assert_eq!(0, log.unchecked_count());
+        }
     }
 
     /// A directory stored again keeps its one place in the order, and the

@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
+use httpmock::MockServer;
 use mln_style::tileset::Scheme;
 
 use super::{answer, fixture};
 use crate::storage::constants::{FILE_PROTOCOL, PMTILES_PROTOCOL};
 use crate::storage::file_source::FileSource;
+use crate::storage::http_file_source::MAX_WHOLE_RESOURCE;
 use crate::storage::loader::Loader;
 use crate::storage::pmtiles_file_source::PMTilesFileSource;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileFormat};
@@ -80,5 +82,49 @@ fn an_archive_it_cannot_read_is_an_error() {
         let error = res.error.as_ref().unwrap_or_else(|| panic!("{}: {res:?}", resource.url));
         assert_eq!(reason, error.reason, "{}", resource.url);
         assert!(error.message.contains(message), "{}", error.message);
+    }
+}
+
+/// A server that ignores `Range` sends the whole archive for a read. Up to
+/// the size limit the source keeps it, so the archive's TileJSON and tiles
+/// cost the server one request; over it, the archive fails at its first read.
+#[test]
+fn an_archive_on_a_server_without_ranges_transfers_once() {
+    let archive = std::fs::read(fixture("storage/pmtiles/geography-class-png.pmtiles")).expect("the fixture");
+    let cases = [(archive, None), (vec![0; MAX_WHOLE_RESOURCE + 1], Some("The server ignored the request's range"))];
+    for (body, error) in cases {
+        let server = MockServer::start();
+        let served = server.mock(|when, then| {
+            when.method("GET").path("/archive.pmtiles");
+            then.status(200).body(body);
+        });
+        let url = format!("{PMTILES_PROTOCOL}{}", server.url("/archive.pmtiles"));
+        let tile = |x, y, z| Resource::tile(&url, 1.0, x, y, z, Scheme::Xyz, TileFormat::Image, LoadingMethod::All);
+
+        let fs = pmtiles_file_source();
+        let tilejson = answer(&fs, &Resource::new(Kind::Unknown, url.clone()));
+        if let Some(error) = error {
+            let message = tilejson.error.expect("an error").message;
+            assert!(message.starts_with(&format!("Error fetching PMTiles header: {error}")), "{message}");
+        } else {
+            assert_eq!(None, tilejson.error);
+            let local = pmtiles_file_source();
+            for (x, y, z) in [(0, 0, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)] {
+                let res = answer(&fs, &tile(x, y, z));
+                let file = Resource::tile(
+                    &fixture_url("geography-class-png.pmtiles"),
+                    1.0,
+                    x,
+                    y,
+                    z,
+                    Scheme::Xyz,
+                    TileFormat::Image,
+                    LoadingMethod::All,
+                );
+                assert!(res.data.is_some(), "{z}/{x}/{y}: {res:?}");
+                assert_eq!(answer(&local, &file).data, res.data, "{z}/{x}/{y}");
+            }
+        }
+        served.assert_calls(1);
     }
 }

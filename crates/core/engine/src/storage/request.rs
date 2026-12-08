@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::storage::response::Response;
+use crate::storage::response::{Data, Response};
 
 /// Receives a request's responses, on the thread that sends each one.
 pub type Callback = Box<dyn FnMut(Response) + Send + 'static>;
@@ -27,7 +27,14 @@ pub struct Request {
 #[derive(Clone)]
 pub struct Responder {
     shared: Arc<Shared>,
+    whole: Option<Whole>,
 }
+
+/// Where a ranged request's transfer leaves the whole resource, when a
+/// server ignored the range and sent it, for a requester that keeps the
+/// resource and reads its later ranges from it. The response's data is the
+/// range's bytes all the same.
+pub(crate) type Whole = Arc<Mutex<Option<Data>>>;
 
 struct Shared {
     cancelled: AtomicBool,
@@ -66,7 +73,7 @@ impl Request {
     /// each one.
     pub fn new(callback: impl FnMut(Response) + Send + 'static) -> (Request, Responder) {
         let shared = Shared::new(Box::new(callback), false);
-        (Request { shared: Arc::clone(&shared) }, Responder { shared })
+        (Request { shared: Arc::clone(&shared) }, Responder { shared, whole: None })
     }
 
     /// A request for one response, which `callback` receives on the thread
@@ -83,7 +90,7 @@ impl Request {
             }),
             true,
         );
-        (Request { shared: Arc::clone(&shared) }, Responder { shared })
+        (Request { shared: Arc::clone(&shared) }, Responder { shared, whole: None })
     }
 }
 
@@ -115,6 +122,22 @@ impl Responder {
         if let Some(callback) = callback.as_mut() {
             callback(response);
         }
+    }
+
+    /// The responder of a requester that keeps the whole resource, which it
+    /// takes from `whole`. A file source that passes the request on with a
+    /// responder of its own gives that one this responder's
+    /// [`whole`](Self::whole).
+    #[must_use]
+    pub(crate) fn keeping(mut self, whole: Option<Whole>) -> Self {
+        self.whole = whole;
+        self
+    }
+
+    /// Where the requester takes the whole resource from, if it keeps it.
+    #[must_use]
+    pub(crate) fn whole(&self) -> Option<&Whole> {
+        self.whole.as_ref()
     }
 
     /// Whether the requester cancelled the request.
