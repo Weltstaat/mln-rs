@@ -8,7 +8,7 @@ use crate::property::convert::{check_elevation, convert_property_value};
 use crate::property::table::{Kind, StyleProperty};
 use crate::property::value::{PropertyValue, StyleValue as _};
 use crate::subdivision_granularity::SubdivisionGranularitySetting;
-use crate::types::{ProjectionDefinition, ProjectionType, projection_type_from_name};
+use crate::types::{ProjectionDefinition, projection_type_from_name};
 
 /// The name of the built-in identity projection, which passes longitude and
 /// latitude straight through as CRS coordinates.
@@ -140,17 +140,60 @@ impl Projection {
     }
 
     /// How finely tiles are subdivided for this projection, for the life of
-    /// the style: anything that can render a globe at some zoom gets the
-    /// globe granularity, so the Mercator hand-off at high zoom reuses the
-    /// same tiles.
+    /// the style: anything that can draw the globe at some zoom gets the
+    /// globe granularity. The map lays out tiles that can only draw flat
+    /// without it ([`SubdivisionGranularitySetting::up_to_zoom`]), from the
+    /// [`globe_zoom_limit`](Self::globe_zoom_limit).
     #[must_use]
     pub fn subdivision_granularity(&self) -> SubdivisionGranularitySetting {
-        if self.kind.is_undefined()
-            || self.kind.as_constant().is_some_and(|t| *t == ProjectionDefinition::new(ProjectionType::Mercator))
-        {
+        if self.globe_zoom_limit() == f64::NEG_INFINITY {
             return SubdivisionGranularitySetting::none();
         }
         SubdivisionGranularitySetting::globe()
+    }
+
+    /// The zoom below which the map can draw the globe: from it up, `type`
+    /// is Mercator at every zoom. Infinite for a type that draws the globe
+    /// at any zoom, and negative infinity for one that never does, such as
+    /// Mercator or a registered projection.
+    #[must_use]
+    pub fn globe_zoom_limit(&self) -> f64 {
+        if self.kind.is_undefined() {
+            return f64::NEG_INFINITY;
+        }
+        // Between two of these zooms, the share of the globe moves one way
+        // from one value to the next, so it is either zero across the open
+        // range or nowhere in it: the type's zoom curve moves one way between
+        // its stops, and the globe preset hands over to Mercator from 11 to
+        // 12.
+        let mut zooms: Vec<f64> = self.kind.as_expression().map(|e| e.zoom_stops()).unwrap_or_default();
+        zooms.extend([11.0, 12.0]);
+        zooms.retain(|zoom| zoom.is_finite());
+        zooms.sort_by(f64::total_cmp);
+        zooms.dedup();
+        let draws_globe = |zoom: f64| self.evaluate(zoom).transition_state() > 0.0;
+        let (Some(&first), Some(&last)) = (zooms.first(), zooms.last()) else {
+            return f64::NEG_INFINITY;
+        };
+        if draws_globe(last + 1.0) {
+            return f64::INFINITY;
+        }
+        // From the highest zoom down, the first that draws the globe, or the
+        // first range that does, which ends at the zoom above it.
+        let mut above = last;
+        for &zoom in zooms.iter().rev() {
+            if zoom < above && draws_globe(zoom.midpoint(above)) {
+                return above;
+            }
+            if draws_globe(zoom) {
+                return zoom.next_up();
+            }
+            above = zoom;
+        }
+        if draws_globe(first - 1.0) {
+            return first;
+        }
+        f64::NEG_INFINITY
     }
 
     /// The definition at a zoom level and the style's global state, with

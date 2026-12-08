@@ -42,6 +42,10 @@ pub struct SubdivisionGranularitySetting {
     pub stencil: SubdivisionGranularityExpression,
     /// Circle vertices per axis: 1, 3, 5 or 7.
     pub(crate) circle: u8,
+    /// The finest overscaled zoom of the tiles that subdivide: those of
+    /// finer zooms never draw on the globe and lay out flat
+    /// ([`at_tile_zoom`](Self::at_tile_zoom)).
+    max_zoom: u8,
 }
 
 impl Default for SubdivisionGranularitySetting {
@@ -59,6 +63,7 @@ impl SubdivisionGranularitySetting {
             tile: SubdivisionGranularityExpression::new(0, 0),
             stencil: SubdivisionGranularityExpression::new(0, 0),
             circle: 1,
+            max_zoom: u8::MAX,
         }
     }
 
@@ -71,6 +76,27 @@ impl SubdivisionGranularitySetting {
             tile: SubdivisionGranularityExpression::new(128, 32),
             stencil: SubdivisionGranularityExpression::new(128, 1).with_surface_granularity(32),
             circle: 3,
+            max_zoom: u8::MAX,
         }
+    }
+
+    /// These granularities for tiles up to `max_zoom`, and none for finer
+    /// tiles.
+    #[must_use]
+    pub const fn up_to_zoom(self, max_zoom: u8) -> Self {
+        SubdivisionGranularitySetting { max_zoom, ..self }
+    }
+
+    /// The finest overscaled zoom of the tiles that subdivide.
+    #[must_use]
+    pub const fn max_zoom(&self) -> u8 {
+        self.max_zoom
+    }
+
+    /// The granularities that lay out a tile of the overscaled `zoom`: none
+    /// past [`max_zoom`](Self::max_zoom).
+    #[must_use]
+    pub const fn at_tile_zoom(&self, zoom: u8) -> Self {
+        if zoom > self.max_zoom { Self::none() } else { *self }
     }
 }

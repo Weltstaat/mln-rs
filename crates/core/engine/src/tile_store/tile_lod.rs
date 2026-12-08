@@ -92,6 +92,32 @@ impl TileZoomFunction {
     }
 }
 
+/// The finest zoom of the 512-pixel tiles that a view below `zoom` can draw,
+/// pitched up to `max_pitch` radians with a vertical field of view of `fov`
+/// radians, with the cover's zoom shifted by `zoom_shift`: the cover's own
+/// tiles, finer toward the camera of a pitched view ([`TileZoomFunction`]),
+/// and a child of one of them that stands in for it until it loads.
+/// `u8::MAX` where nothing bounds it, as for a camera that can pitch to the
+/// horizon.
+#[must_use]
+pub(crate) fn finest_tile_zoom_below(zoom: f64, zoom_shift: f64, max_pitch: f64, fov: f64) -> u8 {
+    // TileZoomFunction asks for a tile finer than the center's by at most
+    // the center's distance from the camera over the camera's height, over
+    // the cosine of half the field of view, which counts as at least 0.5:
+    // its terms for the tile's pitch and the tile budget only lower it.
+    if max_pitch >= std::f64::consts::FRAC_PI_2 {
+        return u8::MAX;
+    }
+    let finer = -max_pitch.max(0.0).cos().log2() - (fov / 2.0).cos().max(0.5).log2();
+    // The cover's zoom, past which no tile goes, and below which a negative
+    // shift stops at the map's minimum zoom; the stand-in child is one finer.
+    let finest = (zoom + zoom_shift.max(0.0) + finer).ceil();
+    if finest.is_nan() || finest >= f64::from(u8::MAX) {
+        return u8::MAX;
+    }
+    finest.max(0.0) as u8
+}
+
 /// Near the bottom of a steeply pitched view, tiles are culled with room for
 /// the tallest feature they might hold, so buildings do not vanish before
 /// their tile leaves the screen. `center_elevation` is the terrain height under
@@ -115,7 +141,7 @@ pub(crate) fn elevation_for_tile_culling(
 mod tests {
     use approx::assert_abs_diff_eq;
 
-    use super::{TileZoomFunction, elevation_for_tile_culling};
+    use super::{TileZoomFunction, elevation_for_tile_culling, finest_tile_zoom_below};
 
     /// The culling allowance is zero while the bottom of the view is well
     /// above the horizon, grows as it nears the horizon, and reaches the
@@ -135,6 +161,37 @@ mod tests {
         let at_70 = rising[2] / 500.0;
         assert_abs_diff_eq!(allowance(70.0, 0.0, 900.0), 900.0 * at_70, epsilon = 1e-9);
         assert_abs_diff_eq!(allowance(70.0, 1200.0, 800.0), 1200.0 + 800.0 * at_70, epsilon = 1e-9);
+    }
+
+    /// The finest tile a view below a zoom draws is the stand-in child of a
+    /// tile of the zoom itself unpitched, and finer with the pitch, the
+    /// field of view and the cover's shift; nothing bounds it for a camera
+    /// that pitches to the horizon or a projection that draws the globe at
+    /// any zoom.
+    #[test]
+    fn the_finest_tile_below_a_zoom_grows_with_pitch_fov_and_shift() {
+        let degrees = mln_style::math::deg2rad;
+        let fov = crate::camera::constants::DEFAULT_FOV;
+        for (zoom, shift, max_pitch, fov, expected) in [
+            (12.0, 0.0, 0.0, fov, 13),
+            (11.5, 0.0, 0.0, fov, 12),
+            (12.0, 0.0, degrees(60.0), fov, 14),
+            (12.0, 0.0, degrees(77.0), fov, 15),
+            (12.0, 0.0, degrees(85.0), fov, 16),
+            (12.0, 0.0, degrees(77.0), degrees(150.0), 16),
+            (12.0, 1.5, degrees(60.0), fov, 15),
+            (12.0, -3.0, degrees(60.0), fov, 14),
+            (12.0, 0.0, degrees(90.0), fov, u8::MAX),
+            (12.0, 0.0, degrees(180.0), fov, u8::MAX),
+            (f64::INFINITY, 0.0, 0.0, fov, u8::MAX),
+            (f64::NEG_INFINITY, 0.0, 0.0, fov, 0),
+        ] {
+            assert_eq!(
+                expected,
+                finest_tile_zoom_below(zoom, shift, max_pitch, fov),
+                "zoom {zoom}, shift {shift}, pitch {max_pitch}, fov {fov}"
+            );
+        }
     }
 
     #[test]

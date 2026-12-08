@@ -48,6 +48,7 @@ use crate::storage::{Loader, ResourceOptions};
 use crate::target::SurfaceOverlay;
 use crate::text::glyph::{FontFace, FontFaces};
 use crate::tile_store::TileLodMode;
+use crate::tile_store::tile_lod::finest_tile_zoom_below;
 use crate::{
     Registry, RendererEvent, RendererEvents, RenderingStats, UpdateParameters, UpdateReader, UpdateSlot, log_target,
 };
@@ -831,6 +832,24 @@ impl Map {
         self.changed();
     }
 
+    /// How finely the sources' tiles subdivide for the globe: none in tile
+    /// mode, which draws flat, and none for tiles too fine for any view on
+    /// the globe to draw, with the camera's pitch limit and field of view
+    /// and the cover's zoom shift.
+    fn subdivision_granularity(&self) -> SubdivisionGranularitySetting {
+        if self.mode == MapMode::Tile {
+            return SubdivisionGranularitySetting::none();
+        }
+        let projection = self.style.projection();
+        let max_zoom = finest_tile_zoom_below(
+            projection.globe_zoom_limit(),
+            self.tile.lod_zoom_shift,
+            self.transform.state().limits().max_pitch,
+            self.transform.view().fov(),
+        );
+        projection.subdivision_granularity().up_to_zoom(max_zoom)
+    }
+
     /// Publishes an update of the map's state for the renderer.
     fn on_update(&mut self) {
         // Each update request comes from a change, so the generation grows
@@ -891,11 +910,7 @@ impl Map {
             tile_lod_pitch_threshold: mln_style::math::deg2rad(self.tile.lod_pitch_threshold),
             tile_lod_zoom_shift: self.tile.lod_zoom_shift,
             tile_lod_mode: self.tile.lod_mode,
-            subdivision_granularity: if self.mode == MapMode::Tile {
-                SubdivisionGranularitySetting::none()
-            } else {
-                self.style.projection().subdivision_granularity()
-            },
+            subdivision_granularity: self.subdivision_granularity(),
             host_expression_epochs: Arc::clone(&self.host_expression_epochs),
         };
 

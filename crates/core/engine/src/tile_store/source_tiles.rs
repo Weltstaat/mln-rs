@@ -75,6 +75,19 @@ pub(crate) struct CoverUpdate<'a, 'p> {
     pub(crate) cover: Cover,
 }
 
+/// `granularity`, the 512-pixel tiles' of the source's cover, with the finest
+/// zoom that subdivides moved to that of tiles of `tile_size` pixels, whose
+/// zoom is finer for smaller tiles, and of a cover that rounds its zoom if
+/// `round_zoom`.
+fn for_tile_size(
+    granularity: SubdivisionGranularitySetting,
+    tile_size: u16,
+    round_zoom: bool,
+) -> SubdivisionGranularitySetting {
+    let finer = (constants::TILE_SIZE_D / f64::from(tile_size.max(1))).log2().ceil() as i8 + i8::from(round_zoom);
+    granularity.up_to_zoom(granularity.max_zoom().saturating_add_signed(finer))
+}
+
 pub(crate) struct Slot {
     pub(crate) tile: Tile,
     place: Place,
@@ -182,7 +195,9 @@ pub(crate) struct SourceTiles {
     masked_before: Vec<OverscaledTileID>,
     prev_lng: f32,
     cache_enabled: bool,
-    last_subdivision_granularity: SubdivisionGranularitySetting,
+    /// How finely the source's tiles subdivide for the globe, with the
+    /// finest zoom that subdivides moved for its tile size.
+    subdivision_granularity: SubdivisionGranularitySetting,
     /// The highest `symbol-height-offset` seen since the tiles were last
     /// cleared, in meters. It doesn't fall when the tile that held it
     /// unloads, or the tile could not come back while its symbols show.
@@ -419,7 +434,7 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         let params = LayoutParams {
             mode: parameters.mode,
             pixel_ratio: parameters.pixel_ratio,
-            subdivision_granularity: parameters.subdivision_granularity,
+            subdivision_granularity: self.source.subdivision_granularity,
             first_load: true,
         };
         // A flat map draws each world copy of a tile from a tile of its own,
@@ -456,6 +471,7 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         }
         let parameters = self.update.parameters;
         let (style, needs_relayout) = (self.style, self.needs_relayout);
+        let granularity = self.source.subdivision_granularity;
         self.source.update(key, self.ctx, |tile| {
             if first {
                 tile.set_necessity(necessity);
@@ -465,7 +481,7 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
             let pixel_ratio_changed =
                 tile.tile().pipeline.layout().is_some_and(|layout| layout.params.pixel_ratio != parameters.pixel_ratio);
             if needs_relayout || pixel_ratio_changed {
-                tile.set_style(style, parameters.pixel_ratio, parameters.subdivision_granularity);
+                tile.set_style(style, parameters.pixel_ratio, granularity);
             }
         });
     }
@@ -527,7 +543,7 @@ impl SourceTiles {
             masked_before: Vec::new(),
             prev_lng: 0.0,
             cache_enabled: true,
-            last_subdivision_granularity: SubdivisionGranularitySetting::none(),
+            subdivision_granularity: SubdivisionGranularitySetting::none(),
             max_content_elevation: 0.0,
             style: None,
             bounds_world_box: None,
@@ -774,9 +790,10 @@ impl SourceTiles {
 
     pub(crate) fn update_cover(&mut self, update: &CoverUpdate<'_, '_>, ctx: &mut StoreContext) {
         let parameters = update.parameters;
-        let subdivision_granularity = parameters.subdivision_granularity;
-        let relayout = update.needs_relayout || subdivision_granularity != self.last_subdivision_granularity;
-        self.last_subdivision_granularity = subdivision_granularity;
+        let subdivision_granularity =
+            for_tile_size(parameters.subdivision_granularity, update.cover.tile_size, update.cover.round_zoom);
+        let relayout = update.needs_relayout || subdivision_granularity != self.subdivision_granularity;
+        self.subdivision_granularity = subdivision_granularity;
         self.info.synchronous = update.cover.synchronous;
 
         if relayout {

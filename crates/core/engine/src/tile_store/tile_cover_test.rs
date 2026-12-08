@@ -1183,3 +1183,45 @@ fn the_globe_cover_keeps_the_sea_floor_under_the_camera() {
     assert_eq!(cover, terrain_cover_of(&transform, options, &ElevationRanges::default()));
     assert_ne!(Vec::<OverscaledTileID>::new(), cover);
 }
+
+/// The globe's cover picks no tile as fine as the finest that a view below
+/// its zoom can draw ([`finest_tile_zoom_below`]) leaves for a child that
+/// stands in for one of its tiles, at any pitch up to the camera's limit,
+/// for tiles of either size and fields of view of either width.
+#[test]
+fn the_globe_cover_stays_coarser_than_the_finest_tile_bound() {
+    use crate::tile_store::tile_lod::finest_tile_zoom_below;
+    // (pitch limit, field of view, view size, latitude, zoom, tile size)
+    let mut cases = Vec::new();
+    for (max_pitch, fov) in [(60.0, None), (85.0, None), (77.0, Some(60.0))] {
+        for (size, lat, zoom) in [512, 1024]
+            .into_iter()
+            .flat_map(|size| [0.0, 45.0, 70.0].map(|lat| (size, lat)))
+            .flat_map(|(size, lat)| [5.5, 8.95, 11.99, 14.6].map(|zoom| (size, lat, zoom)))
+        {
+            cases.extend([512u16, 256].map(|tile_size| (max_pitch, fov, size, lat, zoom, tile_size)));
+        }
+    }
+    for (max_pitch, fov, size, lat, zoom, tile_size) in cases {
+        for pitch in (0..=17).map(|step| f64::from(step) * 5.0).filter(|pitch| *pitch <= max_pitch) {
+            let mut transform = transform(size, size);
+            transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+            let limits = CameraLimits { max_pitch: mln_style::math::deg2rad(max_pitch), ..*transform.state().limits() };
+            transform.set_limits(limits).unwrap();
+            transform.jump_to(&CameraOptions { pitch: Some(pitch), fov, ..at(lat, 10.0, zoom) });
+            // As a source's tiles ask for them.
+            let covering_zoom = covering_zoom_level(zoom, false, tile_size) as u8;
+            let mut parameters = params(&transform);
+            parameters.requested_zoom = Some(zoom + (512.0 / f64::from(tile_size)).log2());
+            let tiles = tile_cover(&parameters, covering_zoom, Range::new(0, 22), Some(covering_zoom));
+            let max_pitch_radians = mln_style::math::deg2rad(max_pitch);
+            let finest = finest_tile_zoom_below(zoom.next_up(), 0.0, max_pitch_radians, transform.view().fov())
+                + u8::from(tile_size == 256);
+            let what = format!(
+                "size {size}, lat {lat}, pitch {pitch} of {max_pitch}, fov {fov:?}, zoom {zoom}, tiles of {tile_size}"
+            );
+            assert!(!tiles.is_empty(), "{what}");
+            assert!(tiles.iter().all(|tile| tile.overscaled_z < finest), "{what}: {tiles:?} reach {finest}");
+        }
+    }
+}

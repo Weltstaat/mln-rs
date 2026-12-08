@@ -67,7 +67,7 @@ impl LayoutInput<'_> {
             mode: self.params.mode,
             pixel_ratio: self.params.pixel_ratio,
             global_state: self.global_state.cloned(),
-            subdivision_granularity: self.params.subdivision_granularity,
+            subdivision_granularity: self.params.subdivision_granularity.at_tile_zoom(self.id.overscaled_z),
             world: self.world.clone(),
         }
     }

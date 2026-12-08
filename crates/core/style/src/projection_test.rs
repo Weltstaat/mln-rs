@@ -77,15 +77,47 @@ fn only_a_flat_projection_skips_subdivision() {
         ("{}", SubdivisionGranularitySetting::none()),
         (r#"{"type": "mercator"}"#, SubdivisionGranularitySetting::none()),
         (r#"{"type": "org.maplibre.planar"}"#, SubdivisionGranularitySetting::none()),
+        (r#"{"type": ["mercator", "vertical-perspective", 0]}"#, SubdivisionGranularitySetting::none()),
         (r#"{"type": "globe"}"#, SubdivisionGranularitySetting::globe()),
         (r#"{"type": "vertical-perspective"}"#, SubdivisionGranularitySetting::globe()),
-        (r#"{"type": ["mercator", "vertical-perspective", 0]}"#, SubdivisionGranularitySetting::globe()),
+        (r#"{"type": ["mercator", "vertical-perspective", 0.01]}"#, SubdivisionGranularitySetting::globe()),
         (
             r#"{"type": ["interpolate", ["linear"], ["zoom"], 10, "vertical-perspective", 12, "mercator"]}"#,
             SubdivisionGranularitySetting::globe(),
         ),
     ] {
         assert_eq!(expected, convert(json).unwrap().subdivision_granularity(), "{json}");
+    }
+}
+
+/// The zoom from which a projection draws Mercator at every zoom: where the
+/// last stop that shows any of the globe hands over to one that shows none,
+/// whether the globe preset, a custom transition or a step.
+#[test]
+fn the_globe_zoom_limit_is_where_the_type_last_leaves_the_globe() {
+    let interpolate = |stops: &str| format!(r#"{{"type": ["interpolate", ["linear"], ["zoom"], {stops}]}}"#);
+    let step = |stops: &str| format!(r#"{{"type": ["step", ["zoom"], {stops}]}}"#);
+    for (json, expected) in [
+        ("{}".to_owned(), f64::NEG_INFINITY),
+        (r#"{"type": "mercator"}"#.to_owned(), f64::NEG_INFINITY),
+        (r#"{"type": "org.maplibre.planar"}"#.to_owned(), f64::NEG_INFINITY),
+        (r#"{"type": ["mercator", "vertical-perspective", 0]}"#.to_owned(), f64::NEG_INFINITY),
+        (r#"{"type": "vertical-perspective"}"#.to_owned(), f64::INFINITY),
+        (r#"{"type": ["vertical-perspective", "mercator", 0.9]}"#.to_owned(), f64::INFINITY),
+        (r#"{"type": "globe"}"#.to_owned(), 12.0),
+        (interpolate(r#"10, "vertical-perspective", 12, "mercator""#), 12.0),
+        (interpolate(r#"14, "vertical-perspective", 16.5, "mercator""#), 16.5),
+        (interpolate(r#"3, "vertical-perspective", 5, "globe""#), 12.0),
+        (interpolate(r#"5, "globe", 15, "mercator""#), 12.0),
+        (interpolate(r#"5, "globe", 15, "vertical-perspective""#), f64::INFINITY),
+        (interpolate(r#"4, "mercator", 6, "vertical-perspective", 8, "mercator""#), 8.0),
+        (interpolate(r#"4, "mercator", 6, "vertical-perspective""#), f64::INFINITY),
+        (step(r#""vertical-perspective", 14, "mercator""#), 14.0),
+        (step(r#""mercator", 3, "vertical-perspective", 7, "mercator""#), 7.0),
+        (step(r#""vertical-perspective", 14, "mercator", 16, "globe""#), 14.0),
+        (step(r#""vertical-perspective", 14, "mercator", 16, "vertical-perspective""#), f64::INFINITY),
+    ] {
+        assert_eq!(expected, convert(&json).unwrap().globe_zoom_limit(), "{json}");
     }
 }
 
