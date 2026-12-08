@@ -67,7 +67,7 @@ static mln_status start_attach(
       .size = sizeof(mln_gpu_device_options),
       .fields = MLN_GPU_DEVICE_OPTION_BACKEND,
       .backend = MLN_RENDER_BACKEND_VULKAN,
-      .queue_lock = *queue_lock,
+      .queue_lock = queue_lock,
     };
     MLN_TEST_OK(mln_gpu_device_create(&device_options, &device, NULL));
   }
@@ -87,7 +87,7 @@ static void attach_with_lock(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, MLN_RENDER_DRIVER_CORE_WORKER, queue_lock, &completion, fixture
+    map, MLN_RENDER_DRIVER_KIND_CORE_WORKER, queue_lock, &completion, fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
   mln_test_completion_destroy(&completion);
@@ -117,8 +117,8 @@ static void wait_for_producer(mln_acquired_frame frame) {
   MLN_TEST_OK(
     mln_acquired_frame_get_producer_sync(frame, &sync, MLN_TEST_DIAGNOSTIC)
   );
-  if (sync.kind == MLN_GPU_SYNC_CPU_COMPLETE) return;
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_SYNC_FD, sync.kind);
+  if (sync.kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE) return;
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_SYNC_FD, sync.kind);
   const int fd = (int)(int64_t)sync.handle;
   if (fd < 0) return;
   struct pollfd waiting = {.fd = fd, .events = POLLIN};
@@ -213,19 +213,19 @@ static void expect_buffer_size(
   uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_android_hardware_buffer_frame buffer = frame_buffer(frame);
-  const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
+  mln_physical_size size = {0};
+  MLN_TEST_OK(mln_render_target_compute_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
-      .scale_factor = info.scale_factor,
+      .scale_factor = buffer.scale_factor,
     },
-    &width, &height, MLN_TEST_DIAGNOSTIC
+    &size, MLN_TEST_DIAGNOSTIC
   ));
-  TEST_ASSERT_EQUAL_UINT32(width, info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, info.height);
+  const uint32_t width = size.width;
+  const uint32_t height = size.height;
+  TEST_ASSERT_EQUAL_UINT32(width, buffer.width);
+  TEST_ASSERT_EQUAL_UINT32(height, buffer.height);
   AHardwareBuffer_Desc description = {0};
   functions->describe(buffer.buffer, &description);
   TEST_ASSERT_EQUAL_UINT32(width, description.width);
@@ -277,7 +277,7 @@ static void a_frame_renders_into_a_buffer_that_the_host_reads(void) {
     ));
     TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
     TEST_ASSERT_TRUE(
-      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION) !=
+      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION) !=
       0
     );
 
@@ -325,19 +325,18 @@ static void a_held_frame_keeps_its_buffer(void) {
     attach(map, &fixture);
     held = mln_test_render_and_acquire(&fixture, 1);
     const mln_android_hardware_buffer_frame first = frame_buffer(held);
-    const uint32_t first_slot = mln_test_frame_info(held).slot;
 
     for (uint64_t token = 2; token < 2 + buffer_count; ++token) {
       next = mln_test_render_and_acquire(&fixture, token);
       const mln_android_hardware_buffer_frame other = frame_buffer(next);
-      TEST_ASSERT_NOT_EQUAL_UINT32(first_slot, mln_test_frame_info(next).slot);
+      TEST_ASSERT_NOT_EQUAL_UINT32(first.slot, other.slot);
       TEST_ASSERT_TRUE(first.buffer != other.buffer);
       expect_red_buffer(&functions, next);
       release_frame(&next);
     }
 
     const mln_android_hardware_buffer_frame again = frame_buffer(held);
-    TEST_ASSERT_EQUAL_UINT32(first_slot, mln_test_frame_info(held).slot);
+    TEST_ASSERT_EQUAL_UINT32(first.slot, again.slot);
     TEST_ASSERT_TRUE(first.buffer == again.buffer);
     expect_red_buffer(&functions, held);
     release_frame(&held);
@@ -390,7 +389,7 @@ static void a_hardware_buffer_ring_rejects_the_callers_graphics_thread(void) {
     mln_test_completion completion = mln_test_completion_default(0);
     MLN_TEST_STATUS(
       MLN_STATUS_UNSUPPORTED, start_attach(
-                                map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+                                map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
                                 NULL, &completion, &fixture
                               )
     );
@@ -410,12 +409,10 @@ typedef struct counted_queue_lock {
 
 static counted_queue_lock host_lock;
 
-static void take_host_lock(void* user_data) {
-  atomic_fetch_add(&((counted_queue_lock*)user_data)->locks, 1);
-}
-
-static void give_host_lock(void* user_data) {
-  atomic_fetch_add(&((counted_queue_lock*)user_data)->unlocks, 1);
+static mln_status set_host_lock(void* user_data, bool locked) {
+  counted_queue_lock* lock = user_data;
+  atomic_fetch_add(locked ? &lock->locks : &lock->unlocks, 1);
+  return MLN_STATUS_OK;
 }
 
 // A host that submits to the device's queue itself gives the device its lock,
@@ -424,8 +421,8 @@ static void a_hardware_buffer_ring_takes_the_host_queue_lock(void) {
   atomic_store(&host_lock.locks, 0);
   atomic_store(&host_lock.unlocks, 0);
   const mln_queue_lock queue_lock = {
-    .lock = take_host_lock,
-    .unlock = give_host_lock,
+    .size = sizeof(mln_queue_lock),
+    .callback = set_host_lock,
     .user_data = &host_lock,
   };
   const mln_runtime runtime = mln_test_create_runtime();
