@@ -235,15 +235,15 @@ options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
 - A member with no sensible default, such as a width or a Vulkan device, is
   required instead. It has no bit and carries `MLN_BINDING("required=true")`.
 - A struct that updates state a handle keeps, such as the one
-  `mln_map_set_viewport_options` takes, changes only the settings whose bits are
-  set. The others keep their current values instead of returning to defaults,
-  and the function's comment says so.
-- A function that reads back the settings of such a struct reports a record that
-  holds every setting, without `size` or `fields`. The record is named for what
-  it holds, without `_options`: `mln_camera` for `mln_camera_options`. A
-  function that writes the record through a pointer wraps it in a struct that
-  begins with `size`, as `mln_map_projection_camera_result` wraps an
-  `mln_camera`.
+  `mln_map_set_options` takes, changes only the settings whose bits are set. The
+  others keep their current values instead of returning to defaults, and the
+  function's comment says so.
+- A function that reads back the settings of such a struct reports records that
+  hold every setting, without `size` or `fields`, as `mln_map_get_snapshot` does
+  for `mln_map_options`. A record is named for what it holds, without
+  `_options`: `mln_camera` for `mln_camera_options`. A function that writes the
+  record through a pointer wraps it in a struct that begins with `size`, as
+  `mln_map_projection_camera_result` wraps an `mln_camera`.
 
 ### Data in and out
 
