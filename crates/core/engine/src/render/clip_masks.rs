@@ -166,7 +166,9 @@ impl ClipMasks {
                 }
                 let mesh = if globe {
                     let (_, _, _, borders) = key;
-                    let mesh = tile_mesh(&tile.canonical, borders, SubdivisionGranularitySetting::globe().stencil);
+                    let granularity =
+                        SubdivisionGranularitySetting::globe().stencil.granularity_for_zoom_level(tile.canonical.z);
+                    let mesh = tile_mesh(&tile.canonical, borders, granularity);
                     Mesh::new(gpu, context, &mesh.vertices, mesh.triangles.as_flattened())
                 } else {
                     let indices = RenderStaticData::quad_triangle_indices();

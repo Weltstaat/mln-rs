@@ -1,6 +1,6 @@
 // The globe's depth, which hides 3D geometry behind the horizon: a draw of
 // each covering tile's mesh into depth only, before the layers' 3D draws.
-// Tiles of one zoom share a mesh, unless they touch a pole; the draws'
+// Tiles of one grid share a mesh, unless they touch a pole; the draws'
 // projections are entries of one storage buffer of the pass's.
 //
 // The planet draws a little farther from the camera than its surface
@@ -30,7 +30,7 @@ use crate::draw::indexes::DrawIndexes;
 use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
 use crate::draw::range::DrawRange;
 use crate::draw::vertex_attribute::Uniforms;
-use crate::render::globe::tile_mesh::tile_mesh;
+use crate::render::globe::tile_mesh::{grid_cells, grid_zoom, tile_mesh};
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::update_parameters::UpdateParameters;
 use crate::shaders::programs;
@@ -51,9 +51,9 @@ pub(crate) struct GlobeDepthPass {
     frame: Group,
 }
 
-/// What a tile's grid depends on: its zoom, and whether it touches the north
-/// and the south pole.
-type MeshKey = (u8, bool, bool);
+/// What a tile's grid depends on: its cells per axis ([`grid_cells`]), and
+/// whether it touches the north and the south pole.
+type MeshKey = (u32, bool, bool);
 
 /// How many meshes the pass keeps: those the frame draws, and as many of the
 /// others, those drawn most recently first, as fit.
@@ -98,11 +98,13 @@ impl GlobeDepthPass {
             None,
         );
 
+        let grid_zoom = grid_zoom(state);
         for tile_id in &tile_cover {
             let canonical = &tile_id.canonical;
-            let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1);
+            let cells = grid_cells(canonical.z, grid_zoom);
+            let key = (cells, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1);
             let (draw, last_drawn) =
-                self.meshes.entry(key).or_insert_with(|| (globe_depth_mesh(context, &shader, canonical), frame));
+                self.meshes.entry(key).or_insert_with(|| (globe_depth_mesh(context, &shader, canonical, cells), frame));
             *last_drawn = frame;
             let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
             let mut projection = state.projection_data(&tile_id.to_unwrapped());
@@ -143,9 +145,10 @@ impl GlobeDepthPass {
     }
 }
 
-/// The planet's depth mesh of the tiles with the key of `canonical`.
-fn globe_depth_mesh(context: &mut Context, shader: &ShaderKey, canonical: &CanonicalTileID) -> Mesh {
-    let mesh = tile_mesh(canonical, true, SubdivisionGranularitySetting::globe().tile);
+/// The planet's depth mesh of the tiles with the key of `canonical` and
+/// `cells` cells per axis.
+fn globe_depth_mesh(context: &mut Context, shader: &ShaderKey, canonical: &CanonicalTileID, cells: u32) -> Mesh {
+    let mesh = tile_mesh(canonical, true, cells);
     let vertex_count = mesh.vertices.len();
     let bytes = bytemuck::cast_slice(&mesh.vertices).to_vec();
     let indices = mesh.triangles.as_flattened().to_vec();

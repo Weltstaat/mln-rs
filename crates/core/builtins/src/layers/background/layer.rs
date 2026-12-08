@@ -1,7 +1,10 @@
-use mln_engine::draw::globe::tile_mesh;
+use std::collections::BTreeMap;
+
+use mln_engine::draw::globe::{grid_cells, grid_zoom, tile_mesh};
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Textures, Uniforms,
+    Depth, Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Textures,
+    Uniforms, VertexBuffer,
 };
 use mln_engine::layer::{
     EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, UpdateCx,
@@ -17,7 +20,7 @@ use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::layers::Background;
 use mln_style::range::Range;
-use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::tile_id::CanonicalTileID;
 
 use crate::layers::background::pattern_atlas::PatternAtlas;
 use crate::layers::background::programs;
@@ -26,11 +29,13 @@ use crate::layers::background::ubo::{
 };
 use crate::layers::quads::{QUAD_RANGE, positions, quad_triangle_indices, tile_vertices};
 
-/// What the layer keeps of a tile: its mesh, and the passes it was built
-/// for and whether with a pattern.
+/// What the layer keeps of a tile: its mesh, the passes it was built for
+/// and whether with a pattern, and its grid's cells per axis on the globe,
+/// 0 for the flat quad.
 pub(crate) struct BackgroundTile {
     mesh: Mesh,
     built_for: (Passes, bool),
+    cells: u32,
 }
 
 /// The block of a tile's draw, of the program with or without a pattern.
@@ -42,6 +47,51 @@ enum DrawableBlock {
 pub(crate) struct RenderBackgroundLayer {
     /// The patterns of `background-pattern`.
     patterns: PatternAtlas,
+    /// The buffers of the tiles' meshes, which the tiles of a grid share: by
+    /// the key of [`BackgroundGeometry::key`].
+    geometry: BTreeMap<(u32, bool, bool), BackgroundGeometry>,
+}
+
+/// The vertices and indexes of a tile's mesh: the flat quad, or a grid on
+/// the globe.
+#[derive(Clone)]
+struct BackgroundGeometry {
+    vertices: VertexBuffer,
+    vertex_count: usize,
+    indexes: IndexBuffer,
+    range: DrawRange,
+}
+
+impl BackgroundGeometry {
+    /// The key of the geometry of a tile `canonical` with `cells` cells per
+    /// axis on the globe, or 0 for the flat quad: the grid depends on
+    /// nothing else but whether it reaches each pole.
+    fn key(canonical: &CanonicalTileID, cells: u32) -> (u32, bool, bool) {
+        if cells == 0 {
+            return (0, false, false);
+        }
+        (cells, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1)
+    }
+
+    /// The geometry of the tile `canonical`, as [`key`](Self::key) says,
+    /// made through `res`.
+    fn new(res: &mut Resources<'_>, canonical: &CanonicalTileID, cells: u32) -> Self {
+        let (vertices, indexes, range) = if cells == 0 {
+            (tile_vertices(), quad_triangle_indices(), QUAD_RANGE)
+        } else {
+            // The background is not depth tested, so it needs no tile border.
+            let mesh = tile_mesh(canonical, false, cells);
+            let indexes = mesh.triangles.into_flattened();
+            let range = DrawRange::indexes(indexes.len());
+            (mesh.vertices, indexes, range)
+        };
+        BackgroundGeometry {
+            vertices: res.vertices(&vertices),
+            vertex_count: vertices.len(),
+            indexes: res.indexes(&indexes),
+            range,
+        }
+    }
 }
 
 impl RenderBackgroundLayer {
@@ -54,36 +104,24 @@ impl RenderBackgroundLayer {
         (layer.render_passes, has_pattern)
     }
 
-    /// The mesh of the draw of the tile `tile_id`, with `shader` and
-    /// `color_mode`, in the projection `variant`.
+    /// The mesh of a tile's draw of `geometry`, with `shader` and
+    /// `color_mode`.
     fn build_tile(
         res: &mut Resources<'_>,
-        tile_id: &OverscaledTileID,
+        geometry: &BackgroundGeometry,
         shader: ShaderKey,
         color_mode: ColorMode,
-        variant: ProjectionVariant,
     ) -> Mesh {
-        let (vertices, indexes, range) = if variant == ProjectionVariant::Globe {
-            // The background is not depth tested, so it needs no tile border.
-            let mesh = tile_mesh(&tile_id.canonical, false, SubdivisionGranularitySetting::globe().tile);
-            let indexes = mesh.triangles.into_flattened();
-            let range = DrawRange::indexes(indexes.len());
-            (mesh.vertices, indexes, range)
-        } else {
-            (tile_vertices(), quad_triangle_indices(), QUAD_RANGE)
-        };
-        let buffer = res.vertices(&vertices);
-        let indexes = res.indexes(&indexes);
         res.mesh(MeshDesc {
             shader,
             color_mode,
             cull_face_mode: CullFaceMode::disabled(),
             mode: DrawMode::Triangles(),
-            vertices: vec![positions(&buffer)],
-            vertex_count: vertices.len(),
+            vertices: vec![positions(&geometry.vertices)],
+            vertex_count: geometry.vertex_count,
             instances: None,
-            indexes,
-            ranges: vec![range],
+            indexes: geometry.indexes.clone(),
+            ranges: vec![geometry.range],
             textures: Textures::default(),
         })
     }
@@ -133,7 +171,7 @@ impl Layer for RenderBackgroundLayer {
     const PICKS_TILES: bool = true;
 
     fn new(_values: &LayerValues<Background>) -> Self {
-        RenderBackgroundLayer { patterns: PatternAtlas::new() }
+        RenderBackgroundLayer { patterns: PatternAtlas::new(), geometry: BTreeMap::new() }
     }
 
     /// Keeps a tile's draw built for the passes and pattern the layer draws
@@ -151,7 +189,7 @@ impl Layer for RenderBackgroundLayer {
         _tiles: &[FrameTile<'_, RenderBackgroundLayer>],
         out: &mut Draws,
     ) {
-        let RenderBackgroundLayer { patterns } = self;
+        let RenderBackgroundLayer { patterns, geometry } = self;
         let PrepareCx { base, values, tiles, picked, res, frame, .. } = cx;
         let layer = &*values.evaluated;
         let evaluated = &layer.paint;
@@ -187,7 +225,10 @@ impl Layer for RenderBackgroundLayer {
             );
         }
 
-        let variant = base.projection_variant;
+        let grid_zoom = (base.projection_variant == ProjectionVariant::Globe).then(|| grid_zoom(frame.view));
+        if grid_zoom.is_none() {
+            geometry.retain(|&(cells, _, _), _| cells == 0);
+        }
         let color_mode = if draw_passes == Passes::only(Pass::Translucent) {
             ColorMode::alpha_blended()
         } else {
@@ -195,9 +236,16 @@ impl Layer for RenderBackgroundLayer {
         };
         for &tile_id in *picked {
             let Some(entry) = tiles.entry(&tile_id) else { continue };
-            let cached = entry.value.get_or_insert_with(|| BackgroundTile {
-                mesh: Self::build_tile(res, &tile_id, shader.clone(), color_mode, variant),
-                built_for,
+            let canonical = &tile_id.canonical;
+            let cells = grid_zoom.map_or(0, |grid_zoom| grid_cells(canonical.z, grid_zoom));
+            if entry.value.as_ref().is_some_and(|tile| tile.cells != cells) {
+                *entry.value = None;
+            }
+            let cached = entry.value.get_or_insert_with(|| {
+                let geometry = geometry
+                    .entry(BackgroundGeometry::key(canonical, cells))
+                    .or_insert_with(|| BackgroundGeometry::new(res, canonical, cells));
+                BackgroundTile { mesh: Self::build_tile(res, geometry, shader.clone(), color_mode), built_for, cells }
             });
             if pattern_texture.is_some() {
                 cached.mesh.set_texture(

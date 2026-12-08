@@ -18,7 +18,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, RasterTile, TileCx, TileData, TileFade,
+    RasterLayoutVertex, RasterTile, TileCx, TileData, TileFade, UpdateCx,
 };
 use mln_engine::source::RasterTiles;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -284,7 +284,7 @@ fn new_mesh(
     let mut textures = Textures::default();
     textures[IMAGE0_SLOT] = Some(texture.clone());
     textures[IMAGE1_SLOT] = Some(parent.clone());
-    let TileGeometry { vertices, vertex_count, indexes, ranges } = geometry.clone();
+    let TileGeometry { vertices, vertex_count, indexes, ranges, .. } = geometry.clone();
     res.mesh(MeshDesc {
         shader: shader.clone(),
         color_mode: ColorMode::alpha_blended(),
@@ -307,6 +307,16 @@ impl Layer for RenderRasterLayer {
 
     fn new(_values: &LayerValues<Raster>) -> Self {
         RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: HashMap::default() }
+    }
+
+    /// Takes the frame's globe grid, which the tiles' grids follow.
+    fn update(&mut self, cx: UpdateCx<'_, '_, Self>, _tiles: &[FrameTile<'_, RenderRasterLayer>]) {
+        self.geometry.update(cx.parameters.view);
+    }
+
+    /// Keeps a tile's draw while its grid on the globe is the frame's.
+    fn keeps(&self, _values: &LayerValues<Raster>, tile: &ImageDraw) -> bool {
+        self.geometry.keeps(&tile.geometry)
     }
 
     fn tile_fade(values: &EvaluatedLayer<Raster>) -> Duration {
@@ -350,6 +360,7 @@ impl Layer for RenderRasterLayer {
                     vertex_count: mesh.vertices.count(),
                     indexes: mesh.indexes.clone(),
                     ranges: vec![mesh.range],
+                    grid_zoom: None,
                 }
             }
             RasterTile::Tile(raster) => {

@@ -4,14 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y, tile_mesh};
+use mln_engine::camera::View;
+use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y, grid_cells, grid_zoom, tile_mesh};
 use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexAttribute, VertexBinding, VertexBuffer};
 use mln_engine::layer::RasterLayoutVertex;
 use mln_gfx::AttributeDataType;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
-use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
@@ -122,15 +122,16 @@ struct GlobeMeshData {
     segments: Vec<SegmentBase>,
 }
 
-/// The globe grid of the parts of the tile `canonical` that `mask` keeps.
-fn globe_mesh_data(canonical: &CanonicalTileID, mask: &TileMask) -> GlobeMeshData {
+/// The globe grid of the parts of the tile `canonical` that `mask` keeps,
+/// which split them into the tiles of `grid_zoom` ([`grid_cells`]).
+fn globe_mesh_data(canonical: &CanonicalTileID, mask: &TileMask, grid_zoom: u8) -> GlobeMeshData {
     let mut vertices = Vec::new();
     let (mut indices, mut segments) = (Vec::new(), Vec::new());
     for part in mask {
         // The part's grid is the grid of the tile it stands in for.
         let z = canonical.z.wrapping_add(part.z);
         let stands_for = CanonicalTileID::new(z, (canonical.x << part.z) + part.x, (canonical.y << part.z) + part.y);
-        let mesh = tile_mesh(&stands_for, false, SubdivisionGranularitySetting::globe().tile);
+        let mesh = tile_mesh(&stands_for, false, grid_cells(z, grid_zoom));
         let first = vertices.len();
         let extent = EXTENT >> part.z;
         for &[x, y] in &mesh.vertices {
@@ -161,6 +162,9 @@ pub(crate) struct TileGeometry {
     pub(crate) vertex_count: usize,
     pub(crate) indexes: IndexBuffer,
     pub(crate) ranges: Vec<DrawRange>,
+    /// The zoom whose tiles the globe's grid of the geometry follows
+    /// ([`grid_zoom`]); `None` for flat geometry.
+    pub(crate) grid_zoom: Option<u8>,
 }
 
 impl TileGeometry {
@@ -177,6 +181,7 @@ impl TileGeometry {
             vertex_count: vertices.len(),
             indexes: res.indexes(indices),
             ranges: segments.iter().map(SegmentBase::range).collect(),
+            grid_zoom: None,
         }
     }
 }
@@ -186,25 +191,57 @@ impl TileGeometry {
 pub(crate) struct MaskedTileGeometry {
     quad: Option<(VertexBuffer, IndexBuffer)>,
     globe_meshes: GlobeTileMeshCache,
+    /// The zoom whose tiles the globe's grids follow in the frame
+    /// ([`grid_zoom`]); `None` off the globe.
+    grid_zoom: Option<u8>,
 }
 
 impl MaskedTileGeometry {
     #[must_use]
     pub(crate) fn new() -> Self {
-        MaskedTileGeometry { quad: None, globe_meshes: GlobeTileMeshCache::new() }
+        MaskedTileGeometry { quad: None, globe_meshes: GlobeTileMeshCache::new(), grid_zoom: None }
+    }
+
+    /// Takes the grid zoom of `view`, the frame's, in the layer's update,
+    /// before the frame makes its tiles' draws.
+    pub(crate) fn update(&mut self, view: &View) {
+        self.grid_zoom = view.is_globe().then(|| grid_zoom(view));
+    }
+
+    /// Whether `geometry` still draws its tile in the frame: flat geometry
+    /// does, and a globe grid of the frame's grid zoom
+    /// ([`update`](Self::update)), which a view that zooms in on the tile
+    /// makes finer.
+    #[must_use]
+    pub(crate) fn keeps(&self, geometry: &TileGeometry) -> bool {
+        self.keeps_grid(geometry.grid_zoom)
+    }
+
+    /// Whether geometry of `grid_zoom` ([`TileGeometry::grid_zoom`]) still
+    /// draws its tile in the frame, as [`keeps`](Self::keeps) says.
+    #[must_use]
+    pub(crate) fn keeps_grid(&self, grid_zoom: Option<u8>) -> bool {
+        grid_zoom.is_none() || grid_zoom == self.grid_zoom
     }
 
     /// The whole tile's quad, made through `res` the first time.
     pub(crate) fn quad(&mut self, res: &mut Resources<'_>) -> TileGeometry {
         let (vertices, indexes) =
             self.quad.get_or_insert_with(|| (res.vertices(&raster_vertices()), res.indexes(&quad_triangle_indices())));
-        TileGeometry { vertices: vertices.clone(), vertex_count: 4, indexes: indexes.clone(), ranges: vec![QUAD_RANGE] }
+        TileGeometry {
+            vertices: vertices.clone(),
+            vertex_count: 4,
+            indexes: indexes.clone(),
+            ranges: vec![QUAD_RANGE],
+            grid_zoom: None,
+        }
     }
 
     /// The geometry of the parts of the tile `canonical` that `mask` keeps,
-    /// made through `res`: on the globe, the pole-capped grid of them, and
-    /// otherwise the mask's quads, the whole tile's quad, or nothing for a
-    /// tile that better tiles cover.
+    /// made through `res`: on the globe, the pole-capped grid of them for
+    /// the frame's grid zoom ([`update`](Self::update)), and otherwise the
+    /// mask's quads, the whole tile's quad, or nothing for a tile that
+    /// better tiles cover.
     pub(crate) fn of_mask(
         &mut self,
         res: &mut Resources<'_>,
@@ -213,7 +250,10 @@ impl MaskedTileGeometry {
         mask: &TileMask,
     ) -> TileGeometry {
         if projection == ProjectionVariant::Globe {
-            return self.globe_meshes.get(res, canonical, mask).clone();
+            // A frame on the globe whose update saw none takes the finest
+            // grid.
+            let grid_zoom = self.grid_zoom.unwrap_or(u8::MAX);
+            return self.globe_meshes.get(res, canonical, mask, grid_zoom).clone();
         }
         if mask.is_empty() {
             return TileGeometry { vertex_count: 0, ranges: Vec::new(), ..self.quad(res) };
@@ -238,11 +278,11 @@ struct Entry {
     last_use: u64,
 }
 
-/// The grids a layer has built so far, one per zoom, pole row and mask: the
-/// mesh depends on nothing else.
+/// The grids a layer has built so far, one per zoom, pole row, mask and
+/// grid zoom: the mesh depends on nothing else.
 struct GlobeTileMeshCache {
     uses: u64,
-    meshes: BTreeMap<(u8, bool, bool, TileMask), Entry>,
+    meshes: BTreeMap<(u8, bool, bool, TileMask, u8), Entry>,
 }
 
 impl GlobeTileMeshCache {
@@ -255,9 +295,16 @@ impl GlobeTileMeshCache {
     }
 
     /// The globe grid of the parts of the tile `canonical` that `mask`
-    /// keeps, made through `res`.
-    fn get(&mut self, res: &mut Resources<'_>, canonical: &CanonicalTileID, mask: &TileMask) -> &TileGeometry {
-        let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1, mask.clone());
+    /// keeps, for `grid_zoom`, made through `res`.
+    fn get(
+        &mut self,
+        res: &mut Resources<'_>,
+        canonical: &CanonicalTileID,
+        mask: &TileMask,
+        grid_zoom: u8,
+    ) -> &TileGeometry {
+        let poles = (canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1);
+        let key = (canonical.z, poles.0, poles.1, mask.clone(), grid_zoom);
         // Tiles that are loading go through many masks; the one used longest
         // ago makes room, so the meshes every frame draws stay. The draws share
         // the meshes' buffers, so they keep theirs.
@@ -269,8 +316,9 @@ impl GlobeTileMeshCache {
         }
         self.uses += 1;
         let entry = self.meshes.entry(key).or_insert_with(|| {
-            let GlobeMeshData { vertices, indices, segments } = globe_mesh_data(canonical, mask);
-            Entry { mesh: TileGeometry::new(res, &vertices, &indices, &segments), last_use: 0 }
+            let GlobeMeshData { vertices, indices, segments } = globe_mesh_data(canonical, mask, grid_zoom);
+            let mesh = TileGeometry::new(res, &vertices, &indices, &segments);
+            Entry { mesh: TileGeometry { grid_zoom: Some(grid_zoom), ..mesh }, last_use: 0 }
         });
         entry.last_use = self.uses;
         &entry.mesh

@@ -10,7 +10,6 @@ use mln_style::feature::GeometryCoordinates;
 use mln_style::geo::LatLngBounds;
 use mln_style::geometry::Point;
 use mln_style::range::Range;
-use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::{Source, constants};
 
 use crate::camera::tile_coordinate::TileCoordinatePoint;
@@ -22,6 +21,7 @@ use crate::draw::vertices::VertexBuffer;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::log_target;
+use crate::render::globe::tile_mesh::{grid_cells, grid_zoom};
 use crate::render::tile::{RenderTile, TileContent};
 use crate::source::render_source::{RenderSource, RenderSourceBase, RenderTileParameters, TileOrder};
 use crate::source::{ImageOf, SourceImage};
@@ -578,8 +578,8 @@ impl RenderSource for RenderImageSource {
             slot => slot.insert(ImageTile::new(image)),
         };
 
-        // The globe bends the quad over the sphere with the tile mesh
-        // granularity of its tile. Two triangles draw a parallelogram's
+        // The globe bends the quad over the sphere on the grid of its tile
+        // for the view (`grid_cells`). Two triangles draw a parallelogram's
         // affine warp and a projective warp exactly; one blended towards the
         // bilinear warp is neither, and would bend along their diagonal, so
         // it draws on a grid. A concave quad's bilinear warp folds over
@@ -588,7 +588,7 @@ impl RenderSource for RenderImageSource {
         let warp = image_warp(&geom_coords);
         let concave = concave_corner(&geom_coords);
         let cells = if view.is_globe() {
-            SubdivisionGranularitySetting::globe().tile.granularity_for_zoom_level(self.tile_ids[0].canonical.z)
+            grid_cells(self.tile_ids[0].canonical.z, grid_zoom(view))
         } else if warp.blend > 0.0 && !is_parallelogram(&geom_coords) && concave.is_none() {
             BLENDED_WARP_CELLS
         } else {

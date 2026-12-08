@@ -100,7 +100,7 @@ pub use crate::render::tile::RenderTile;
 /// The grid of a tile on the globe, which a layer that draws whole tiles
 /// draws there, and the rows of the poles' vertices.
 pub mod globe {
-    pub use crate::render::globe::tile_mesh::{TileMesh, tile_mesh};
+    pub use crate::render::globe::tile_mesh::{TileMesh, grid_cells, grid_zoom, tile_mesh};
     pub use crate::render::globe::{NORTH_POLE_Y, SOUTH_POLE_Y};
 }
 

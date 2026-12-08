@@ -19,7 +19,7 @@ use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
 use mln_engine::layer::{
     DemContents, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, TileCx, TileData,
+    RasterLayoutVertex, TileCx, TileData, UpdateCx,
 };
 use mln_engine::source::DemTiles;
 use mln_engine::tile::dem::DemUnpack;
@@ -54,6 +54,9 @@ pub(crate) struct ReliefTile {
     mesh: Mesh,
     tile_props: ColorReliefTilePropsUBO,
     dem: DemTexture,
+    /// The zoom whose tiles the mesh's grid on the globe follows; `None`
+    /// for a flat mesh.
+    grid_zoom: Option<u8>,
 }
 
 /// The texture of the heights of a DEM's current, possibly backfilled,
@@ -328,6 +331,16 @@ impl Layer for RenderColorReliefLayer {
     type Tile = ReliefTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
+    /// Takes the frame's globe grid, which the tiles' grids follow.
+    fn update(&mut self, cx: UpdateCx<'_, '_, Self>, _tiles: &[FrameTile<'_, RenderColorReliefLayer>]) {
+        self.geometry.update(cx.parameters.view);
+    }
+
+    /// Keeps a tile's draw while its grid on the globe is the frame's.
+    fn keeps(&self, _values: &LayerValues<ColorRelief>, tile: &ReliefTile) -> bool {
+        self.geometry.keeps_grid(tile.grid_zoom)
+    }
+
     fn new(values: &LayerValues<ColorRelief>) -> Self {
         // Initialize color ramp data with RGBA format (4 floats per stop)
         let color_ramp_size = 256;
@@ -399,7 +412,7 @@ impl Layer for RenderColorReliefLayer {
         };
         let dem_texture = dem_texture(previous.map(|previous| previous.dem), res, dem);
 
-        let TileGeometry { vertices, vertex_count, indexes, ranges } =
+        let TileGeometry { vertices, vertex_count, indexes, ranges, grid_zoom } =
             geometry.of_mask(res, cx.base.projection_variant, &tile_id.canonical, dem.masking.mask());
         let mut draw_textures = Textures::default();
         draw_textures[IMAGE_SLOT] = Some(dem_texture.texture.clone());
@@ -417,7 +430,7 @@ impl Layer for RenderColorReliefLayer {
             ranges,
             textures: draw_textures,
         });
-        Some(ReliefTile { mesh, tile_props, dem: dem_texture })
+        Some(ReliefTile { mesh, tile_props, dem: dem_texture, grid_zoom })
     }
 
     /// Pushes the frame's draws of the layer, one of each of its tiles.

@@ -53,6 +53,9 @@ const IMAGE_SLOT: TextureSlot = programs::HILLSHADE.texture_slot("image");
 pub(crate) struct HillshadeTile {
     mesh: Mesh,
     dem: DemTarget,
+    /// The zoom whose tiles the mesh's grid on the globe follows; `None`
+    /// for a flat mesh.
+    grid_zoom: Option<u8>,
 }
 
 /// What the layer keeps of a tile's DEM: the target its slopes are
@@ -307,8 +310,9 @@ impl Layer for RenderHillshadeLayer {
         let target = dem_target(previous, res, dem, &tile_id.to_unwrapped(), *maxzoom, *log2_world_width, geometry);
 
         let geometry = geometry.of_mask(res, projection, &tile_id.canonical, dem.masking.mask());
+        let grid_zoom = geometry.grid_zoom;
         let mesh = hillshade_mesh(res, hillshade_shader, ColorMode::alpha_blended(), geometry, target.target.texture());
-        Some(HillshadeTile { mesh, dem: target })
+        Some(HillshadeTile { mesh, dem: target, grid_zoom })
     }
 
     /// Pushes the draw that prepares the slopes into each target of the
@@ -339,7 +343,7 @@ impl Layer for RenderHillshadeLayer {
                 cx.tiles.drop_value(&tile.id());
                 continue;
             }
-            let Some(HillshadeTile { mesh: kept, dem: target }) = cx.tiles.get_mut(&tile.id()) else {
+            let Some(HillshadeTile { mesh: kept, dem: target, .. }) = cx.tiles.get_mut(&tile.id()) else {
                 continue;
             };
             if !target.target.holds(&cx.res) {
@@ -370,7 +374,7 @@ impl Layer for RenderHillshadeLayer {
     /// Keeps a tile's value whose slopes are prepared for the width of the
     /// world the map draws in.
     fn keeps(&self, _values: &LayerValues<Hillshade>, tile: &HillshadeTile) -> bool {
-        tile.dem.log2_world_width == self.log2_world_width
+        tile.dem.log2_world_width == self.log2_world_width && self.geometry.keeps_grid(tile.grid_zoom)
     }
 
     /// Keeps the source's maximum zoom, which the DEMs' preparation reads,
@@ -381,6 +385,7 @@ impl Layer for RenderHillshadeLayer {
             self.maxzoom = max_zoom;
         }
         self.log2_world_width = log2_world_width(cx.parameters.view.world());
+        self.geometry.update(cx.parameters.view);
     }
 }
 

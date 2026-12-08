@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::{MAX_MESHES, MeshKey, evict_meshes};
 
 fn key(index: usize) -> MeshKey {
-    (index as u8, false, false)
+    (index as u32, false, false)
 }
 
 #[test]
