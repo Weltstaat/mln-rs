@@ -529,6 +529,12 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(
     mln_map_projection,
     mln_lat_lng,
+    *mut f64,
+    *mut mln_diagnostic,
+) -> mln_status = crate::projection::mln_map_projection_get_meters_per_pixel;
+const _: unsafe extern "C" fn(
+    mln_map_projection,
+    mln_lat_lng,
     *mut mln_map_projection_terrain_elevation_result,
     *mut mln_diagnostic,
 ) -> mln_status = crate::projection::mln_map_projection_get_terrain_elevation;
@@ -564,12 +570,6 @@ const _: unsafe extern "C" fn(
     *mut mln_lat_lng,
     *mut mln_diagnostic,
 ) -> mln_status = crate::projection::mln_map_projection_lat_lngs_for_pixels_unwrapped;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    f64,
-    *mut f64,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_meters_per_pixel_at_latitude;
 const _: unsafe extern "C" fn(
     mln_map_projection,
     mln_lat_lng,
