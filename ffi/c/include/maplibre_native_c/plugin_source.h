@@ -35,15 +35,6 @@ typedef enum mln_plugin_source_kind : uint32_t {
   MLN_PLUGIN_SOURCE_KIND_RASTER_DEM = 3,
 } mln_plugin_source_kind;
 
-/**
- * Whether a plugin source counts tile rows from the north (XYZ) or the south
- * (TMS).
- */
-typedef enum mln_plugin_tile_scheme : uint32_t {
-  MLN_PLUGIN_TILE_SCHEME_XYZ = 0,
-  MLN_PLUGIN_TILE_SCHEME_TMS = 1,
-} mln_plugin_tile_scheme;
-
 /** How urgently the map needs a tile. */
 typedef enum mln_plugin_tile_necessity : uint32_t {
   MLN_PLUGIN_TILE_NECESSITY_REQUIRED = 0,
@@ -194,8 +185,8 @@ typedef struct mln_plugin_source_type_options {
    */
   uint32_t tile_size
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE");
-  /** Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ). */
-  mln_plugin_tile_scheme scheme
+  /** Default tile row scheme (default MLN_STYLE_TILE_SCHEME_XYZ). */
+  mln_style_tile_scheme scheme
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME");
   /** Default geographic bounds covering this source's tiles. */
   mln_lat_lng_bounds bounds
@@ -244,8 +235,8 @@ typedef struct mln_plugin_tile_cancel_info {
  * Asks a plugin source to load a tile.
  *
  * Answer `request` now or later from any thread with
- * mln_tile_request_deliver(). Releasing `request` without an answer fails the
- * tile load.
+ * mln_tile_request_deliver(). Disposing of `request` without an answer fails
+ * the tile load.
  *
  * Lifetimes:
  * `info` and the views it holds stay valid until the callback returns. The
@@ -304,7 +295,7 @@ typedef struct mln_plugin_source_handler {
  * and the library never calls `handler->release_user_data`. Otherwise the
  * library calls `release_user_data` once after the builder (if unbuilt) or
  * every registry, runtime, source, and pending request using this source type
- * has been released.
+ * has been released or disposed of.
  */
 MLN_API mln_status mln_registry_builder_register_source_type(
   mln_registry_builder builder, const mln_plugin_source_type_options* options,
@@ -393,11 +384,6 @@ MLN_API mln_status mln_tile_request_deliver(
   mln_tile_request request, const mln_plugin_tile_response* response,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/**
- * Releases a tile request without answering it, failing the tile load.
- */
-MLN_API void mln_tile_request_release(mln_tile_request request) MLN_NOEXCEPT;
 
 /**
  * Makes a plugin source ask for a tile again when the map needs it.

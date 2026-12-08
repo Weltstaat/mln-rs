@@ -1,6 +1,6 @@
 /**
  * @file maplibre_native_c/projection.h
- * Convert between coordinates, screen points, and projected meters.
+ * Convert between coordinates and screen points.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_PROJECTION_H
@@ -55,11 +55,6 @@ MLN_API mln_status mln_map_projection_create(
   mln_map map, const mln_map_view* view MLN_BINDING("nullable=true"),
   mln_map_projection* out_projection MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Releases a projection. */
-MLN_API void mln_map_projection_release(
-  mln_map_projection projection
 ) MLN_NOEXCEPT;
 
 /** A projection's camera, as mln_map_projection_get_camera() reports it. */
@@ -211,20 +206,6 @@ MLN_API mln_status mln_map_projection_get_terrain_elevation(
 MLN_API mln_status mln_map_projection_get_meters_per_pixel(
   mln_map_projection projection, mln_lat_lng coordinate,
   double* out_meters_per_pixel MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Converts a coordinate to meters in the Web Mercator projection. */
-MLN_API mln_status mln_projected_meters_for_lat_lng(
-  mln_lat_lng coordinate,
-  mln_projected_meters* out_meters MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Converts meters in the Web Mercator projection to a coordinate. */
-MLN_API mln_status mln_lat_lng_for_projected_meters(
-  mln_projected_meters meters,
-  mln_lat_lng* out_coordinate MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
