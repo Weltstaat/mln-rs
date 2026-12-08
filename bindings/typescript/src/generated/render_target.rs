@@ -169,23 +169,6 @@ pub(crate) fn decode_web_gl_context_descriptor(
     Ok(api::render_target::WebGlContextDescriptor { context: field_context })
 }
 
-/// `value`, a `OpenGlContextDescriptor`, by its `kind`.
-pub(crate) fn decode_open_gl_context_descriptor(
-    cx: &mut Cx,
-    value: &Value,
-    name: Name<'_>,
-) -> JsResult<api::render_target::OpenGlContextDescriptor> {
-    let kind = runtime::value::kind(cx, value, name, "a OpenGlContextDescriptor")?;
-    match kind.as_str() {
-        "wgl" => decode_wgl_context_descriptor(cx, value, name).map(api::render_target::OpenGlContextDescriptor::Wgl),
-        "egl" => decode_egl_context_descriptor(cx, value, name).map(api::render_target::OpenGlContextDescriptor::Egl),
-        "web-gl" => {
-            decode_web_gl_context_descriptor(cx, value, name).map(api::render_target::OpenGlContextDescriptor::WebGl)
-        }
-        _ => Err(runtime::value::type_error(cx, name, "a OpenGlContextDescriptor")),
-    }
-}
-
 /// Each `GpuExportKind`'s string, by its ABI value.
 pub(crate) const GPU_EXPORT_KIND_NAMES: &[(&str, u32)] = &[
     ("none", 0),

@@ -318,6 +318,10 @@ final class GestureDragDecision implements GestureInput {
   final int id;
   final GestureDragAction dragAction;
 }
+final class GestureConfirmTap implements GestureInput {
+  const GestureConfirmTap({required int id});
+  final int id;
+}
 sealed class GestureInput {
 }
 final class PointerMoveGestureInput implements GestureInput {
@@ -409,18 +413,14 @@ final class GestureRecognizer implements ffi.Finalizable {
 }
 final class GpuDevice implements ffi.Finalizable {
   factory GpuDevice.create({RenderBackend? backend, int? adapterIndex, List<int> adapterUuid = const [], List<int> adapterLuid = const [], OpenGlClientApi? openGlClientApi, bool? openGlSingleContext});
-  factory GpuDevice.wrapVulkan(VulkanDeviceDescriptor descriptor, {List<String> enabledExtensions = const []});
-  factory GpuDevice.wrapMetal(MetalDeviceDescriptor descriptor);
-  factory GpuDevice.wrapD3d12(D3d12DeviceDescriptor descriptor);
-  factory GpuDevice.wrapOpenGl(OpenGlContextDescriptor descriptor);
-  factory GpuDevice.wrapWebGpu(WebGpuDeviceDescriptor descriptor);
+  factory GpuDevice.wrap(GpuDeviceDescriptor descriptor);
   void release();
   GpuDeviceCapabilities capabilities();
-  VulkanDeviceDescriptor vulkanContext();
-  D3d12DeviceDescriptor d3d12Context();
+  VulkanDeviceContext vulkanContext();
+  D3d12DeviceContext d3d12Context();
 }
-final class VulkanDeviceDescriptor {
-  const VulkanDeviceDescriptor({required ffi.Pointer<ffi.Void> instance, required ffi.Pointer<ffi.Void> physicalDevice, required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> graphicsQueue, required int graphicsQueueFamilyIndex, ffi.Pointer<ffi.Void>? getInstanceProcAddr, ffi.Pointer<ffi.Void>? getDeviceProcAddr});
+final class VulkanContextDescriptor {
+  const VulkanContextDescriptor({required ffi.Pointer<ffi.Void> instance, required ffi.Pointer<ffi.Void> physicalDevice, required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> graphicsQueue, required int graphicsQueueFamilyIndex, ffi.Pointer<ffi.Void>? getInstanceProcAddr, ffi.Pointer<ffi.Void>? getDeviceProcAddr});
   final ffi.Pointer<ffi.Void> instance;
   final ffi.Pointer<ffi.Void> physicalDevice;
   final ffi.Pointer<ffi.Void> device;
@@ -429,17 +429,33 @@ final class VulkanDeviceDescriptor {
   final ffi.Pointer<ffi.Void>? getInstanceProcAddr;
   final ffi.Pointer<ffi.Void>? getDeviceProcAddr;
 }
-final class WebGpuDeviceDescriptor {
-  const WebGpuDeviceDescriptor({required WebObject device});
-  final WebObject device;
+final class VulkanDeviceDescriptor implements GpuDeviceDescriptor {
+  const VulkanDeviceDescriptor({required VulkanContextDescriptor context, required List<String> enabledExtensions});
+  final VulkanContextDescriptor context;
+  final List<String> enabledExtensions;
 }
-final class MetalDeviceDescriptor {
+final class MetalDeviceDescriptor implements GpuDeviceDescriptor {
   const MetalDeviceDescriptor({required ffi.Pointer<ffi.Void> device, ffi.Pointer<ffi.Void>? commandQueue});
   final ffi.Pointer<ffi.Void> device;
   final ffi.Pointer<ffi.Void>? commandQueue;
 }
-final class D3d12DeviceDescriptor {
+final class D3d12DeviceDescriptor implements GpuDeviceDescriptor {
   const D3d12DeviceDescriptor({required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> commandQueue});
+  final ffi.Pointer<ffi.Void> device;
+  final ffi.Pointer<ffi.Void> commandQueue;
+}
+final class WebGpuContextDescriptor implements GpuDeviceDescriptor {
+  const WebGpuContextDescriptor({required WebObject device});
+  final WebObject device;
+}
+sealed class GpuDeviceDescriptor {
+}
+final class VulkanDeviceContext {
+  const VulkanDeviceContext({required VulkanContextDescriptor context});
+  final VulkanContextDescriptor context;
+}
+final class D3d12DeviceContext {
+  const D3d12DeviceContext({required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> commandQueue});
   final ffi.Pointer<ffi.Void> device;
   final ffi.Pointer<ffi.Void> commandQueue;
 }
@@ -1032,6 +1048,7 @@ final class PluginWebModule implements PluginModule {
   final List<int> config;
 }
 const int frameDemandTokenStillImage = 0xFFFFFFFFFFFFFFFF;
+const int frameDemandTokenPaced = 0xFFFFFFFFFFFFFFFE;
 final class RenderSession implements ffi.Finalizable {
   Future<void> detach();
   Future<void> release();
@@ -1133,6 +1150,7 @@ final class AcquiredFrame implements ffi.Finalizable {
   void release(GpuSync consumerCompletion);
   void discard();
   AcquiredFrameView viewBegin();
+  AcquiredFrameInfo info();
   MetalTextureFrame metalTexture();
   VulkanTextureFrame vulkanTexture();
   OpenGlTextureFrame openGlTexture();
@@ -1289,24 +1307,22 @@ extension type const OpenGlContextProviders(int bits) implements Object {
   bool contains(OpenGlContextProviders other);
   bool get isEmpty;
 }
-final class WglContextDescriptor implements OpenGlContextDescriptor {
+final class WglContextDescriptor implements GpuDeviceDescriptor {
   const WglContextDescriptor({required ffi.Pointer<ffi.Void> deviceContext, required ffi.Pointer<ffi.Void> shareContext, ffi.Pointer<ffi.Void>? getProcAddress});
   final ffi.Pointer<ffi.Void> deviceContext;
   final ffi.Pointer<ffi.Void> shareContext;
   final ffi.Pointer<ffi.Void>? getProcAddress;
 }
-final class EglContextDescriptor implements OpenGlContextDescriptor {
+final class EglContextDescriptor implements GpuDeviceDescriptor {
   const EglContextDescriptor({required ffi.Pointer<ffi.Void> display, required ffi.Pointer<ffi.Void> config, required ffi.Pointer<ffi.Void> shareContext, ffi.Pointer<ffi.Void>? getProcAddress});
   final ffi.Pointer<ffi.Void> display;
   final ffi.Pointer<ffi.Void> config;
   final ffi.Pointer<ffi.Void> shareContext;
   final ffi.Pointer<ffi.Void>? getProcAddress;
 }
-final class WebGlContextDescriptor implements OpenGlContextDescriptor {
+final class WebGlContextDescriptor implements GpuDeviceDescriptor {
   const WebGlContextDescriptor({required WebObject context});
   final WebObject context;
-}
-sealed class OpenGlContextDescriptor {
 }
 extension type const GpuExportKind._(int raw) implements Object {
   static const GpuExportKind none = GpuExportKind._(0);
@@ -1636,6 +1652,13 @@ extension type const NetworkStatus._(int raw) implements Object {
   static const List<NetworkStatus> values;
   String get name;
 }
+extension type const NetworkMode._(int raw) implements Object {
+  static const NetworkMode automatic = NetworkMode._(1);
+  static const NetworkMode online = NetworkMode._(2);
+  static const NetworkMode offline = NetworkMode._(3);
+  static const List<NetworkMode> values;
+  String get name;
+}
 extension type const OfflineRegionId(int value) implements Object {}
 extension type const OfflineRegionDownloadState._(int raw) implements Object {
   static const OfflineRegionDownloadState inactive = OfflineRegionDownloadState._(0);
@@ -1922,9 +1945,10 @@ final class Runtime implements ffi.Finalizable {
   Future<void> setOfflineRegionDownloadState(OfflineRegionId regionId, OfflineRegionDownloadState state);
   Future<void> invalidateOfflineRegion(OfflineRegionId regionId);
   Future<void> deleteOfflineRegion(OfflineRegionId regionId);
-  Started<MapLibreMap> createMap({required LogicalExtent initialExtent, required MapMode mapMode, RuntimeEvents? eventMask, bool? tileCacheEnabled, Object? fallbackFontFaces, bool? systemFontsEnabled, bool? localIdeographsEnabled, TerrainSkirtLength? terrainSkirtLength, int? terrainDrapeMemoryLimit});
+  Started<MapLibreMap> createMap({required LogicalExtent initialExtent, required MapMode mapMode, RuntimeEvents? eventMask, bool? tileCacheEnabled, Object? fallbackFontFaces, bool? systemFontsEnabled, bool? localIdeographsEnabled, TerrainSkirtLength? terrainSkirtLength, int? terrainDrapeMemoryLimit, String? textLanguage});
   static NetworkStatus networkStatus();
-  static void setNetworkStatus(NetworkStatus status);
+  static NetworkMode networkMode();
+  static void setNetworkMode(NetworkMode mode);
 }
 final class CanonicalTileId {
   const CanonicalTileId({required int z, required int x, required int y});
@@ -2104,12 +2128,15 @@ final class StyleExpression implements ffi.Finalizable {
   StyleExpressionInfo info();
   Object? evaluate({double? zoom, double? colorRampParameter, Object? feature, Object? featureState, Object? globalState, CanonicalTileId? canonicalTileId, List<String> availableImages = const [], StyleExpressionCamera? camera});
 }
-final class MetalTextureFrame {
-  const MetalTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> texture, required ffi.Pointer<ffi.Void> device, required int pixelFormat, ffi.Pointer<ffi.Void>? depthTexture, required int depthPixelFormat});
+final class AcquiredFrameInfo {
+  const AcquiredFrameInfo({required int width, required int height, required double scaleFactor, required int slot});
   final int width;
   final int height;
   final double scaleFactor;
   final int slot;
+}
+final class MetalTextureFrame {
+  const MetalTextureFrame({required ffi.Pointer<ffi.Void> texture, required ffi.Pointer<ffi.Void> device, required int pixelFormat, ffi.Pointer<ffi.Void>? depthTexture, required int depthPixelFormat});
   final ffi.Pointer<ffi.Void> texture;
   final ffi.Pointer<ffi.Void> device;
   final int pixelFormat;
@@ -2117,11 +2144,7 @@ final class MetalTextureFrame {
   final int depthPixelFormat;
 }
 final class VulkanTextureFrame {
-  const VulkanTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required VulkanNonDispatchableHandle image, required VulkanNonDispatchableHandle imageView, required ffi.Pointer<ffi.Void> device, required int format, required int layout, VulkanNonDispatchableHandle? depthImage, VulkanNonDispatchableHandle? depthImageView, required int depthFormat, required int depthLayout});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const VulkanTextureFrame({required VulkanNonDispatchableHandle image, required VulkanNonDispatchableHandle imageView, required ffi.Pointer<ffi.Void> device, required int format, required int layout, VulkanNonDispatchableHandle? depthImage, VulkanNonDispatchableHandle? depthImageView, required int depthFormat, required int depthLayout});
   final VulkanNonDispatchableHandle image;
   final VulkanNonDispatchableHandle imageView;
   final ffi.Pointer<ffi.Void> device;
@@ -2133,11 +2156,7 @@ final class VulkanTextureFrame {
   final int depthLayout;
 }
 final class WebGpuTextureFrame {
-  const WebGpuTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required WebObject texture, required WebObject device, required String format, WebObject? depthTexture, String? depthFormat});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const WebGpuTextureFrame({required WebObject texture, required WebObject device, required String format, WebObject? depthTexture, String? depthFormat});
   final WebObject texture;
   final WebObject device;
   final String format;
@@ -2145,32 +2164,20 @@ final class WebGpuTextureFrame {
   final String? depthFormat;
 }
 final class OpenGlTextureFrame {
-  const OpenGlTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required int texture, required int target, int? depthTexture, required int depthInternalFormat});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const OpenGlTextureFrame({required int texture, required int target, int? depthTexture, required int depthInternalFormat});
   final int texture;
   final int target;
   final int? depthTexture;
   final int depthInternalFormat;
 }
 final class WebGlTextureFrame {
-  const WebGlTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required WebObject texture, required int target, WebObject? depthTexture});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const WebGlTextureFrame({required WebObject texture, required int target, WebObject? depthTexture});
   final WebObject texture;
   final int target;
   final WebObject? depthTexture;
 }
 final class IoSurfaceFrame {
-  const IoSurfaceFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> surface});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const IoSurfaceFrame({required ffi.Pointer<ffi.Void> surface});
   final ffi.Pointer<ffi.Void> surface;
 }
 final class DmaBufPlane {
@@ -2180,29 +2187,17 @@ final class DmaBufPlane {
   final int stride;
 }
 final class DmaBufFrame {
-  const DmaBufFrame({required int width, required int height, required double scaleFactor, required int slot, required int fourcc, required int modifier, required List<DmaBufPlane> planes});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const DmaBufFrame({required int fourcc, required int modifier, required List<DmaBufPlane> planes});
   final int fourcc;
   final int modifier;
   final List<DmaBufPlane> planes;
 }
 final class AndroidHardwareBufferFrame {
-  const AndroidHardwareBufferFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> buffer});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const AndroidHardwareBufferFrame({required ffi.Pointer<ffi.Void> buffer});
   final ffi.Pointer<ffi.Void> buffer;
 }
 final class D3d12TextureFrame {
-  const D3d12TextureFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> resource, required ffi.Pointer<ffi.Void> device, required int format, required int state, ffi.Pointer<ffi.Void>? depthResource, required int depthFormat, required int depthState});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const D3d12TextureFrame({required ffi.Pointer<ffi.Void> resource, required ffi.Pointer<ffi.Void> device, required int format, required int state, ffi.Pointer<ffi.Void>? depthResource, required int depthFormat, required int depthState});
   final ffi.Pointer<ffi.Void> resource;
   final ffi.Pointer<ffi.Void> device;
   final int format;
@@ -2212,20 +2207,12 @@ final class D3d12TextureFrame {
   final int depthState;
 }
 final class DxgiSharedTextureFrame {
-  const DxgiSharedTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required int format, required ffi.Pointer<ffi.Void> handle});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const DxgiSharedTextureFrame({required int format, required ffi.Pointer<ffi.Void> handle});
   final int format;
   final ffi.Pointer<ffi.Void> handle;
 }
 final class OpaqueFdFrame {
-  const OpaqueFdFrame({required int width, required int height, required double scaleFactor, required int slot, required int fd, required int allocationSize, required bool dedicated, required int format, OpaqueFdDepth? depth});
-  final int width;
-  final int height;
-  final double scaleFactor;
-  final int slot;
+  const OpaqueFdFrame({required int fd, required int allocationSize, required bool dedicated, required int format, OpaqueFdDepth? depth});
   final int fd;
   final int allocationSize;
   final bool dedicated;
@@ -2242,4 +2229,4 @@ final class OpaqueFdDepth {
 
 // Left out: the model's items that this binding has no form for yet, and why.
 // gpu_device_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none
-// vulkan_device_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none
+// gpu_device_wrap_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none

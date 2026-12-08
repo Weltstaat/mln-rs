@@ -8,6 +8,7 @@ use jni::EnvUnowned;
 use jni::objects::{JByteArray, JClass, JObjectArray};
 use jni::sys::jbyteArray;
 use mln_ffi_runtime::api;
+use mln_style::error::Error;
 
 use crate::runtime::wire::{Decode, Encode, Reader, Writer};
 use crate::runtime::{self, Failure};
@@ -38,13 +39,7 @@ impl Decode for api::gpu_device::GpuDeviceOptions {
     }
 }
 
-impl Decode for api::gpu_device::VulkanDeviceOptions {
-    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
-        Ok(Self { enabled_extensions: reader.read()?, queue_lock: reader.read()? })
-    }
-}
-
-impl Decode for api::gpu_device::VulkanDeviceDescriptor {
+impl Decode for api::gpu_device::VulkanContextDescriptor {
     fn decode(reader: &mut Reader) -> Result<Self, Failure> {
         Ok(Self {
             instance: reader.read()?,
@@ -58,7 +53,7 @@ impl Decode for api::gpu_device::VulkanDeviceDescriptor {
     }
 }
 
-impl Encode for api::gpu_device::VulkanDeviceDescriptor {
+impl Encode for api::gpu_device::VulkanContextDescriptor {
     fn encode(&self, writer: &mut Writer) {
         writer.write(&self.instance);
         writer.write(&self.physical_device);
@@ -70,9 +65,9 @@ impl Encode for api::gpu_device::VulkanDeviceDescriptor {
     }
 }
 
-impl Decode for api::gpu_device::WebGpuDeviceDescriptor {
+impl Decode for api::gpu_device::VulkanDeviceDescriptor {
     fn decode(reader: &mut Reader) -> Result<Self, Failure> {
-        Ok(Self { device: reader.read()? })
+        Ok(Self { context: reader.read()?, enabled_extensions: reader.read()? })
     }
 }
 
@@ -88,7 +83,40 @@ impl Decode for api::gpu_device::D3d12DeviceDescriptor {
     }
 }
 
-impl Encode for api::gpu_device::D3d12DeviceDescriptor {
+impl Decode for api::gpu_device::WebGpuContextDescriptor {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        Ok(Self { device: reader.read()? })
+    }
+}
+
+impl Decode for api::gpu_device::GpuDeviceDescriptor {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        match reader.variant()? {
+            0 => Ok(Self::Vulkan(reader.read()?)),
+            1 => Ok(Self::Metal(reader.read()?)),
+            2 => Ok(Self::D3d12(reader.read()?)),
+            3 => Ok(Self::Wgl(reader.read()?)),
+            4 => Ok(Self::Egl(reader.read()?)),
+            5 => Ok(Self::WebGl(reader.read()?)),
+            6 => Ok(Self::WebGpu(reader.read()?)),
+            variant => Err(Error::invalid_argument(format!("{variant} is no variant of `GpuDeviceDescriptor`")).into()),
+        }
+    }
+}
+
+impl Decode for api::gpu_device::GpuDeviceWrapOptions {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        Ok(Self { queue_lock: reader.read()? })
+    }
+}
+
+impl Encode for api::gpu_device::VulkanDeviceContext {
+    fn encode(&self, writer: &mut Writer) {
+        writer.write(&self.context);
+    }
+}
+
+impl Encode for api::gpu_device::D3d12DeviceContext {
     fn encode(&self, writer: &mut Writer) {
         writer.write(&self.device);
         writer.write(&self.command_queue);
@@ -123,86 +151,18 @@ extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceCreate<'local>(
     })
 }
 
-/// `NativeApi.gpuDeviceWrapVulkan`.
+/// `NativeApi.gpuDeviceWrap`.
 #[unsafe(no_mangle)]
-extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceWrapVulkan<'local>(
+extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceWrap<'local>(
     env: EnvUnowned<'local>,
     _: JClass<'local>,
     args: JByteArray<'local>,
     refs: JObjectArray<'local>,
 ) -> jbyteArray {
     runtime::export(env, &args, &refs, |args| {
-        let descriptor: api::gpu_device::VulkanDeviceDescriptor = args.read()?;
-        let options: api::gpu_device::VulkanDeviceOptions = args.read()?;
-        let created = api::gpu_device::GpuDevice::wrap_vulkan(descriptor, options)?;
-        let mut result = Writer::new();
-        result.owned_object(&created, "gpu device");
-        Ok(Some(result))
-    })
-}
-
-/// `NativeApi.gpuDeviceWrapMetal`.
-#[unsafe(no_mangle)]
-extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceWrapMetal<'local>(
-    env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    args: JByteArray<'local>,
-    refs: JObjectArray<'local>,
-) -> jbyteArray {
-    runtime::export(env, &args, &refs, |args| {
-        let descriptor: api::gpu_device::MetalDeviceDescriptor = args.read()?;
-        let created = api::gpu_device::GpuDevice::wrap_metal(descriptor)?;
-        let mut result = Writer::new();
-        result.owned_object(&created, "gpu device");
-        Ok(Some(result))
-    })
-}
-
-/// `NativeApi.gpuDeviceWrapD3d12`.
-#[unsafe(no_mangle)]
-extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceWrapD3d12<'local>(
-    env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    args: JByteArray<'local>,
-    refs: JObjectArray<'local>,
-) -> jbyteArray {
-    runtime::export(env, &args, &refs, |args| {
-        let descriptor: api::gpu_device::D3d12DeviceDescriptor = args.read()?;
-        let created = api::gpu_device::GpuDevice::wrap_d3d12(descriptor)?;
-        let mut result = Writer::new();
-        result.owned_object(&created, "gpu device");
-        Ok(Some(result))
-    })
-}
-
-/// `NativeApi.gpuDeviceWrapOpenGL`.
-#[unsafe(no_mangle)]
-extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceWrapOpenGL<'local>(
-    env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    args: JByteArray<'local>,
-    refs: JObjectArray<'local>,
-) -> jbyteArray {
-    runtime::export(env, &args, &refs, |args| {
-        let descriptor: api::render_target::OpenGlContextDescriptor = args.read()?;
-        let created = api::gpu_device::GpuDevice::wrap_open_gl(descriptor)?;
-        let mut result = Writer::new();
-        result.owned_object(&created, "gpu device");
-        Ok(Some(result))
-    })
-}
-
-/// `NativeApi.gpuDeviceWrapWebGpu`.
-#[unsafe(no_mangle)]
-extern "system" fn Java_org_maplibre_mln_Jni_gpuDeviceWrapWebGpu<'local>(
-    env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    args: JByteArray<'local>,
-    refs: JObjectArray<'local>,
-) -> jbyteArray {
-    runtime::export(env, &args, &refs, |args| {
-        let descriptor: api::gpu_device::WebGpuDeviceDescriptor = args.read()?;
-        let created = api::gpu_device::GpuDevice::wrap_web_gpu(descriptor)?;
+        let descriptor: api::gpu_device::GpuDeviceDescriptor = args.read()?;
+        let options: api::gpu_device::GpuDeviceWrapOptions = args.read()?;
+        let created = api::gpu_device::GpuDevice::wrap(descriptor, options)?;
         let mut result = Writer::new();
         result.owned_object(&created, "gpu device");
         Ok(Some(result))

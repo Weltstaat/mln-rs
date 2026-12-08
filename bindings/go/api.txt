@@ -287,6 +287,9 @@ type GestureDragDecision struct {
 	ID uint32
 	DragAction GestureDragAction
 }
+type GestureConfirmTap struct {
+	ID uint32
+}
 type GestureInput interface {
 	isGestureInput()
 }
@@ -304,6 +307,7 @@ func (GestureDelta) isGestureInput()
 func (GestureDeltaEnd) isGestureInput()
 func (GestureInputDeltaCancel) isGestureInput()
 func (GestureDragDecision) isGestureInput()
+func (GestureConfirmTap) isGestureInput()
 type GestureTap struct {
 	ID uint32
 	Position ScreenPoint
@@ -361,14 +365,10 @@ func (gr *GestureRecognizer) Close()
 
 type GPUDevice struct { /* unexported fields */ }
 func NewGPUDevice(options GPUDeviceOptions) (*GPUDevice, error)
-func WrapVulkanGPUDevice(descriptor VulkanDeviceDescriptor, options VulkanDeviceOptions) (*GPUDevice, error)
-func WrapMetalGPUDevice(descriptor MetalDeviceDescriptor) (*GPUDevice, error)
-func WrapD3D12GPUDevice(descriptor D3D12DeviceDescriptor) (*GPUDevice, error)
-func WrapOpenGLGPUDevice(descriptor OpenGLContextDescriptor) (*GPUDevice, error)
-func WrapWebGPUGPUDevice(descriptor WebGPUDeviceDescriptor) (*GPUDevice, error)
+func WrapGPUDevice(descriptor GPUDeviceDescriptor, options GPUDeviceWrapOptions) (*GPUDevice, error)
 func (gd *GPUDevice) Capabilities() GPUDeviceCapabilities
-func (gd *GPUDevice) VulkanContext() (VulkanDeviceDescriptor, error)
-func (gd *GPUDevice) D3D12Context() (D3D12DeviceDescriptor, error)
+func (gd *GPUDevice) VulkanContext() (VulkanDeviceContext, error)
+func (gd *GPUDevice) D3D12Context() (D3D12DeviceContext, error)
 func (gd *GPUDevice) Close()
 type GPUDeviceOptions struct {
 	Backend *RenderBackend
@@ -379,11 +379,7 @@ type GPUDeviceOptions struct {
 	OpenGLSingleContext *bool
 	QueueLock *QueueLock
 }
-type VulkanDeviceOptions struct {
-	EnabledExtensions []string
-	QueueLock *QueueLock
-}
-type VulkanDeviceDescriptor struct {
+type VulkanContextDescriptor struct {
 	Instance unsafe.Pointer
 	PhysicalDevice unsafe.Pointer
 	Device unsafe.Pointer
@@ -392,14 +388,38 @@ type VulkanDeviceDescriptor struct {
 	GetInstanceProcAddr unsafe.Pointer
 	GetDeviceProcAddr unsafe.Pointer
 }
-type WebGPUDeviceDescriptor struct {
-	Device WebObject
+type VulkanDeviceDescriptor struct {
+	Context VulkanContextDescriptor
+	EnabledExtensions []string
 }
 type MetalDeviceDescriptor struct {
 	Device unsafe.Pointer
 	CommandQueue unsafe.Pointer
 }
 type D3D12DeviceDescriptor struct {
+	Device unsafe.Pointer
+	CommandQueue unsafe.Pointer
+}
+type WebGPUContextDescriptor struct {
+	Device WebObject
+}
+type GPUDeviceDescriptor interface {
+	isGPUDeviceDescriptor()
+}
+func (VulkanDeviceDescriptor) isGPUDeviceDescriptor()
+func (MetalDeviceDescriptor) isGPUDeviceDescriptor()
+func (D3D12DeviceDescriptor) isGPUDeviceDescriptor()
+func (WglContextDescriptor) isGPUDeviceDescriptor()
+func (EGLContextDescriptor) isGPUDeviceDescriptor()
+func (WebGLContextDescriptor) isGPUDeviceDescriptor()
+func (WebGPUContextDescriptor) isGPUDeviceDescriptor()
+type GPUDeviceWrapOptions struct {
+	QueueLock *QueueLock
+}
+type VulkanDeviceContext struct {
+	Context VulkanContextDescriptor
+}
+type D3D12DeviceContext struct {
 	Device unsafe.Pointer
 	CommandQueue unsafe.Pointer
 }
@@ -641,6 +661,7 @@ type MapOptions struct {
 	LocalIdeographsEnabled *bool
 	TerrainSkirtLength *TerrainSkirtLength
 	TerrainDrapeMemoryLimit *uint64
+	TextLanguage *string
 }
 type MapUpdate struct {
 	Generation uint64
@@ -958,6 +979,7 @@ type PluginWebModule struct {
 // render_session_gen.go
 
 const FrameDemandTokenStillImage uint64 = 18446744073709551615
+const FrameDemandTokenPaced uint64 = 18446744073709551614
 type RenderSessionAttachOptions struct {
 	Driver RenderDriverKind
 	ProducerSyncKinds GPUSyncKinds
@@ -1053,6 +1075,7 @@ func (af *AcquiredFrame) ProducerSync() (GPUSync, error)
 func (af *AcquiredFrame) Release(consumerCompletion GPUSync) error
 func (af *AcquiredFrame) Discard() error
 func (af *AcquiredFrame) ViewBegin() (*AcquiredFrameView, error)
+func (af *AcquiredFrame) Info() (AcquiredFrameInfo, error)
 func (af *AcquiredFrame) MetalTexture() (MetalTextureFrame, error)
 func (af *AcquiredFrame) VulkanTexture() (VulkanTextureFrame, error)
 func (af *AcquiredFrame) OpenGLTexture() (OpenGLTextureFrame, error)
@@ -1175,12 +1198,6 @@ type EGLContextDescriptor struct {
 type WebGLContextDescriptor struct {
 	Context WebObject
 }
-type OpenGLContextDescriptor interface {
-	isOpenGLContextDescriptor()
-}
-func (WglContextDescriptor) isOpenGLContextDescriptor()
-func (EGLContextDescriptor) isOpenGLContextDescriptor()
-func (WebGLContextDescriptor) isOpenGLContextDescriptor()
 type GPUExportKind uint32
 const GPUExportKindNone GPUExportKind = 0
 const GPUExportKindIOSurface GPUExportKind = 1
@@ -1475,6 +1492,11 @@ type NetworkStatus uint32
 const NetworkStatusOnline NetworkStatus = 1
 const NetworkStatusOffline NetworkStatus = 2
 func (ns NetworkStatus) String() string
+type NetworkMode uint32
+const NetworkModeAutomatic NetworkMode = 1
+const NetworkModeOnline NetworkMode = 2
+const NetworkModeOffline NetworkMode = 3
+func (nm NetworkMode) String() string
 type OfflineRegionID int64
 type OfflineRegionDownloadState uint32
 const OfflineRegionDownloadStateInactive OfflineRegionDownloadState = 0
@@ -1720,7 +1742,8 @@ func (r *Runtime) InvalidateOfflineRegion(ctx context.Context, regionID OfflineR
 func (r *Runtime) DeleteOfflineRegion(ctx context.Context, regionID OfflineRegionID) error
 func (r *Runtime) CreateMap(options MapOptions) (*Started[*Map], error)
 func RuntimeNetworkStatus() NetworkStatus
-func RuntimeSetNetworkStatus(status NetworkStatus)
+func RuntimeNetworkMode() NetworkMode
+func RuntimeSetNetworkMode(mode NetworkMode)
 
 // style_gen.go
 
@@ -1916,11 +1939,13 @@ func (se *StyleExpression) Close()
 
 // texture_gen.go
 
-type MetalTextureFrame struct {
+type AcquiredFrameInfo struct {
 	Width uint32
 	Height uint32
 	ScaleFactor float64
 	Slot uint32
+}
+type MetalTextureFrame struct {
 	Texture unsafe.Pointer
 	Device unsafe.Pointer
 	PixelFormat uint64
@@ -1928,10 +1953,6 @@ type MetalTextureFrame struct {
 	DepthPixelFormat uint64
 }
 type VulkanTextureFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Image VulkanNonDispatchableHandle
 	ImageView VulkanNonDispatchableHandle
 	Device unsafe.Pointer
@@ -1943,10 +1964,6 @@ type VulkanTextureFrame struct {
 	DepthLayout uint32
 }
 type WebGPUTextureFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Texture WebObject
 	Device WebObject
 	Format string
@@ -1954,29 +1971,17 @@ type WebGPUTextureFrame struct {
 	DepthFormat *string
 }
 type OpenGLTextureFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Texture uint32
 	Target uint32
 	DepthTexture uint32
 	DepthInternalFormat uint32
 }
 type WebGLTextureFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Texture WebObject
 	Target uint32
 	DepthTexture WebObject
 }
 type IOSurfaceFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Surface unsafe.Pointer
 }
 type DMABufPlane struct {
@@ -1985,26 +1990,14 @@ type DMABufPlane struct {
 	Stride uint32
 }
 type DMABufFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Fourcc uint32
 	Modifier uint64
 	Planes []DMABufPlane
 }
 type AndroidHardwareBufferFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Buffer unsafe.Pointer
 }
 type D3D12TextureFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Resource unsafe.Pointer
 	Device unsafe.Pointer
 	Format uint32
@@ -2014,18 +2007,10 @@ type D3D12TextureFrame struct {
 	DepthState uint32
 }
 type DXGISharedTextureFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Format uint32
 	Handle unsafe.Pointer
 }
 type OpaqueFdFrame struct {
-	Width uint32
-	Height uint32
-	ScaleFactor float64
-	Slot uint32
 	Fd int32
 	AllocationSize uint64
 	Dedicated bool

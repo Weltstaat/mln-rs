@@ -2252,8 +2252,9 @@ impl PyMap {
     ///     file descriptor shares it across APIs when
     ///     :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_export_kinds` has the ring's kind.
     ///     Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth
-    ///     in the textures that you give it instead, and the other targets keep none, so an attach to
-    ///     them with :meth:`keep_depth <mln.maps.Map.attach>` fails as unsupported.
+    ///     in the textures that you give it instead, a DXGI exported ring on OpenGL keeps none, and the
+    ///     other targets keep none, so an attach to them with :meth:`keep_depth <mln.maps.Map.attach>`
+    ///     fails as unsupported.
     /// :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of its kind, such as a
     ///     borrowed ring with depth textures, but not one for each of its textures, or when its size at
     ///     the map's scale factor is too large.

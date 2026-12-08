@@ -6,31 +6,31 @@
 use core::ffi::c_char;
 
 use crate::generated::types::{
-    mln_acquired_frame, mln_acquired_frame_view, mln_android_hardware_buffer_frame, mln_animation_options,
-    mln_bound_options, mln_buffer_view, mln_cache_database_operation, mln_camera, mln_camera_delta,
-    mln_camera_fit_options, mln_camera_options, mln_camera_update_mode, mln_canonical_tile_id, mln_completion,
-    mln_d3d12_device_descriptor, mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame,
+    mln_acquired_frame, mln_acquired_frame_info, mln_acquired_frame_view, mln_android_hardware_buffer_frame,
+    mln_animation_options, mln_bound_options, mln_buffer_view, mln_cache_database_operation, mln_camera,
+    mln_camera_delta, mln_camera_fit_options, mln_camera_options, mln_camera_update_mode, mln_canonical_tile_id,
+    mln_completion, mln_d3d12_device_context, mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame,
     mln_dxgi_shared_texture_frame, mln_feature_state_selector, mln_frame_demand, mln_frame_pacing_options,
     mln_free_camera_options, mln_geo_json_source_options, mln_gesture_input, mln_gesture_options,
-    mln_gesture_recognizer, mln_gesture_result, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options,
-    mln_gpu_sync, mln_http_header, mln_http_header_transform, mln_http_header_transform_callback_response,
-    mln_io_surface_frame, mln_lat_lng, mln_lat_lng_bounds, mln_log_handler, mln_log_severity_flags, mln_logical_extent,
-    mln_logical_size, mln_map, mln_map_options, mln_map_projection, mln_map_snapshot, mln_map_tile_options,
-    mln_map_view, mln_map_viewport_options, mln_metal_device_descriptor, mln_metal_texture_frame, mln_network_status,
-    mln_offline_region_definition, mln_offline_region_download_state, mln_offline_region_id, mln_opaque_fd_frame,
-    mln_open_gl_context_descriptor, mln_open_gl_context_provider_flags, mln_open_gl_texture_frame, mln_physical_size,
-    mln_plugin_module, mln_plugin_source_handler, mln_plugin_source_type_options, mln_plugin_tile_response,
-    mln_premultiplied_rgba8_image, mln_projected_meters, mln_projection_mode_options, mln_registry,
-    mln_registry_builder, mln_render_abandon_result, mln_render_backend_flags, mln_render_frame_result,
-    mln_render_frame_result_list, mln_render_session, mln_render_session_attach_options,
-    mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
+    mln_gesture_recognizer, mln_gesture_result, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_descriptor,
+    mln_gpu_device_options, mln_gpu_device_wrap_options, mln_gpu_sync, mln_http_header, mln_http_header_transform,
+    mln_http_header_transform_callback_response, mln_io_surface_frame, mln_lat_lng, mln_lat_lng_bounds,
+    mln_log_handler, mln_log_severity_flags, mln_logical_extent, mln_logical_size, mln_map, mln_map_options,
+    mln_map_projection, mln_map_snapshot, mln_map_tile_options, mln_map_view, mln_map_viewport_options,
+    mln_metal_texture_frame, mln_network_mode, mln_network_status, mln_offline_region_definition,
+    mln_offline_region_download_state, mln_offline_region_id, mln_opaque_fd_frame, mln_open_gl_context_provider_flags,
+    mln_open_gl_texture_frame, mln_physical_size, mln_plugin_module, mln_plugin_source_handler,
+    mln_plugin_source_type_options, mln_plugin_tile_response, mln_premultiplied_rgba8_image, mln_projected_meters,
+    mln_projection_mode_options, mln_registry, mln_registry_builder, mln_render_abandon_result,
+    mln_render_backend_flags, mln_render_frame_result, mln_render_frame_result_list, mln_render_session,
+    mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
     mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_resource_provider, mln_resource_request,
     mln_resource_response, mln_resource_transform, mln_resource_transform_callback_response, mln_runtime,
     mln_runtime_event_flags, mln_runtime_event_handler, mln_runtime_options, mln_screen_point,
     mln_source_feature_query_options, mln_status, mln_style_expression, mln_style_expression_info,
     mln_style_expression_inputs, mln_style_expression_options, mln_style_image_options, mln_style_transition_options,
-    mln_tile_request, mln_vulkan_device_descriptor, mln_vulkan_device_options, mln_vulkan_texture_frame,
-    mln_web_gl_texture_frame, mln_web_gpu_device_descriptor, mln_web_gpu_texture_frame,
+    mln_tile_request, mln_vulkan_device_context, mln_vulkan_texture_frame, mln_web_gl_texture_frame,
+    mln_web_gpu_texture_frame,
 };
 
 const _: unsafe extern "C" fn(mln_map, *const mln_completion, *mut mln_diagnostic) -> mln_status =
@@ -169,37 +169,17 @@ const _: unsafe extern "C" fn(mln_gesture_recognizer) = super::gesture::mln_gest
 const _: unsafe extern "C" fn(*const mln_gpu_device_options, *mut mln_gpu_device, *mut mln_diagnostic) -> mln_status =
     super::gpu_device::mln_gpu_device_create;
 const _: unsafe extern "C" fn(
-    *const mln_vulkan_device_descriptor,
-    *const mln_vulkan_device_options,
+    *const mln_gpu_device_descriptor,
+    *const mln_gpu_device_wrap_options,
     *mut mln_gpu_device,
     *mut mln_diagnostic,
-) -> mln_status = super::gpu_device::mln_gpu_device_wrap_vulkan;
-const _: unsafe extern "C" fn(
-    *const mln_metal_device_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = super::gpu_device::mln_gpu_device_wrap_metal;
-const _: unsafe extern "C" fn(
-    *const mln_d3d12_device_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = super::gpu_device::mln_gpu_device_wrap_d3d12;
-const _: unsafe extern "C" fn(
-    *const mln_open_gl_context_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = super::gpu_device::mln_gpu_device_wrap_open_gl;
-const _: unsafe extern "C" fn(
-    *const mln_web_gpu_device_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = super::gpu_device::mln_gpu_device_wrap_web_gpu;
+) -> mln_status = super::gpu_device::mln_gpu_device_wrap;
 const _: unsafe extern "C" fn(mln_gpu_device) = super::gpu_device::mln_gpu_device_release;
 const _: unsafe extern "C" fn(mln_gpu_device, *mut mln_gpu_device_capabilities, *mut mln_diagnostic) -> mln_status =
     super::gpu_device::mln_gpu_device_get_capabilities;
-const _: unsafe extern "C" fn(mln_gpu_device, *mut mln_vulkan_device_descriptor, *mut mln_diagnostic) -> mln_status =
+const _: unsafe extern "C" fn(mln_gpu_device, *mut mln_vulkan_device_context, *mut mln_diagnostic) -> mln_status =
     super::gpu_device::mln_gpu_device_get_vulkan_context;
-const _: unsafe extern "C" fn(mln_gpu_device, *mut mln_d3d12_device_descriptor, *mut mln_diagnostic) -> mln_status =
+const _: unsafe extern "C" fn(mln_gpu_device, *mut mln_d3d12_device_context, *mut mln_diagnostic) -> mln_status =
     super::gpu_device::mln_gpu_device_get_d3d12_context;
 const _: unsafe extern "C" fn(*const mln_log_handler, *mut mln_diagnostic) -> mln_status =
     super::logging::mln_log_set_callback;
@@ -555,8 +535,9 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = super::runtime::mln_runtime_set_event_handler;
 const _: unsafe extern "C" fn() -> mln_network_status = super::runtime::mln_network_get_status;
-const _: unsafe extern "C" fn(mln_network_status, *mut mln_diagnostic) -> mln_status =
-    super::runtime::mln_network_set_status;
+const _: unsafe extern "C" fn() -> mln_network_mode = super::runtime::mln_network_get_mode;
+const _: unsafe extern "C" fn(mln_network_mode, *mut mln_diagnostic) -> mln_status =
+    super::runtime::mln_network_set_mode;
 const _: unsafe extern "C" fn(mln_resource_request, *const mln_resource_response, *mut mln_diagnostic) -> mln_status =
     super::runtime::mln_resource_request_complete;
 const _: unsafe extern "C" fn(mln_resource_request, *mut mln_diagnostic) -> mln_status =
@@ -788,6 +769,8 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = super::style_expression::mln_style_expression_evaluate;
 const _: unsafe extern "C" fn(mln_render_session, *const mln_completion, *mut mln_diagnostic) -> mln_status =
     super::texture::mln_render_session_read_texture;
+const _: unsafe extern "C" fn(mln_acquired_frame, *mut mln_acquired_frame_info, *mut mln_diagnostic) -> mln_status =
+    super::texture::mln_acquired_frame_get_info;
 const _: unsafe extern "C" fn(mln_acquired_frame, *mut mln_metal_texture_frame, *mut mln_diagnostic) -> mln_status =
     super::texture::mln_acquired_frame_get_metal_texture;
 const _: unsafe extern "C" fn(mln_acquired_frame, *mut mln_vulkan_texture_frame, *mut mln_diagnostic) -> mln_status =

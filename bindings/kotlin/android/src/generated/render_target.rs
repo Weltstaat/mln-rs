@@ -262,19 +262,6 @@ impl Decode for api::render_target::WebGlContextDescriptor {
     }
 }
 
-impl Decode for api::render_target::OpenGlContextDescriptor {
-    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
-        match reader.variant()? {
-            0 => Ok(Self::Wgl(reader.read()?)),
-            1 => Ok(Self::Egl(reader.read()?)),
-            2 => Ok(Self::WebGl(reader.read()?)),
-            variant => {
-                Err(Error::invalid_argument(format!("{variant} is no variant of `OpenGLContextDescriptor`")).into())
-            }
-        }
-    }
-}
-
 impl Decode for api::render_target::GpuExportKind {
     fn decode(reader: &mut Reader) -> Result<Self, Failure> {
         reader.enumeration()

@@ -316,6 +316,12 @@ pub(crate) fn network_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
     CLASS.import(py, "mln.runtime", "NetworkStatus")
 }
 
+/// The class `mln.runtime.NetworkMode`.
+pub(crate) fn network_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "NetworkMode")
+}
+
 /// `value` as a `OfflineRegionId`.
 pub(crate) fn decode_offline_region_id(
     value: &Bound<'_, PyAny>,
@@ -1364,6 +1370,12 @@ impl PyRuntime {
     /// :param terrain_drape_memory_limit: The most GPU memory, in bytes, for the layers drawn over the
     ///     terrain. Past it, the terrain farthest from the center of the view looks blurrier. Without
     ///     it, there's no limit.
+    /// :param text_language: The language of the map's text, a BCP 47 tag such as ``sr`` or
+    ///     ``zh-Hant``. Fonts that draw some letters in forms of their own for a language, such as
+    ///     Serbian Cyrillic's or Traditional Chinese's, draw the text in that language's forms. It
+    ///     applies to the text that the map shapes with font files: a style's ``font-faces``, the
+    ///     :meth:`fallback font faces <mln.runtime.Runtime.create_map>` and the system's fonts. Without
+    ///     it, each font's default forms.
     /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`initial extent
     ///     <mln.runtime.Runtime.create_map>` has no area or a scale factor that isn't finite and
     ///     positive, or the :meth:`fallback font faces <mln.runtime.Runtime.create_map>` aren't a list
@@ -1379,7 +1391,8 @@ impl PyRuntime {
             system_fonts_enabled = None,
             local_ideographs_enabled = None,
             terrain_skirt_length = None,
-            terrain_drape_memory_limit = None
+            terrain_drape_memory_limit = None,
+            text_language = None
         )
     )]
     #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
@@ -1395,6 +1408,7 @@ impl PyRuntime {
         local_ideographs_enabled: Option<&Bound<'py, PyAny>>,
         terrain_skirt_length: Option<&Bound<'py, PyAny>>,
         terrain_drape_memory_limit: Option<&Bound<'py, PyAny>>,
+        text_language: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let initial_extent = crate::generated::map::decode_logical_extent(initial_extent, Name::Arg("initial_extent"))?;
         let map_mode = runtime::value::enumeration(map_mode, Name::Arg("map_mode"))?;
@@ -1418,6 +1432,9 @@ impl PyRuntime {
         let terrain_drape_memory_limit = runtime::value::optional_arg(terrain_drape_memory_limit, |value| {
             runtime::value::extract(value, Name::Arg("terrain_drape_memory_limit"))
         })?;
+        let text_language = runtime::value::optional_arg(text_language, |value| {
+            runtime::value::text(value, Name::Arg("text_language"))
+        })?;
         let param_options = api::map::MapOptions {
             initial_extent,
             map_mode,
@@ -1428,6 +1445,7 @@ impl PyRuntime {
             local_ideographs_enabled,
             terrain_skirt_length,
             terrain_drape_memory_limit,
+            text_language,
         };
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.create_map(param_options))?;
@@ -1459,7 +1477,10 @@ impl PyRuntime {
     }
 }
 
-/// Reads whether the library may use the network.
+/// Reads whether the library may currently use the network.
+///
+/// In :attr:`~mln.runtime.NetworkMode.AUTOMATIC`, it's the operating system's latest reachability
+/// while a runtime is alive, and :attr:`~mln.runtime.NetworkStatus.ONLINE` otherwise.
 #[pyfunction]
 #[pyo3(signature = ())]
 fn get_network_status(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
@@ -1467,18 +1488,26 @@ fn get_network_status(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     runtime::value::encode_enumeration(network_status_class(py)?, result)
 }
 
-/// Tells the library whether it may use the network.
-///
-/// While the status is :attr:`~mln.runtime.NetworkStatus.OFFLINE`, the library starts no network
-/// requests. The requests that wait start when the status returns to
-/// :attr:`~mln.runtime.NetworkStatus.ONLINE`. The status starts as online and applies to every
-/// runtime in the process.
+/// Reads how the library decides whether it may use the network.
 #[pyfunction]
-#[pyo3(signature = (status))]
-fn set_network_status<'py>(py: Python<'py>, status: &Bound<'py, PyAny>) -> PyResult<()> {
-    let status = runtime::value::enumeration(status, Name::Arg("status"))?;
+#[pyo3(signature = ())]
+fn get_network_mode(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    let result = runtime::call(py, move || Ok(api::runtime::get_network_mode()))?;
+    runtime::value::encode_enumeration(network_mode_class(py)?, result)
+}
+
+/// Sets how the library decides whether it may use the network.
+///
+/// The mode starts as :attr:`~mln.runtime.NetworkMode.AUTOMATIC` and applies to every runtime in
+/// the process. While the status is :attr:`~mln.runtime.NetworkStatus.OFFLINE`, the library starts
+/// no network requests. The requests that wait retry when the status returns to
+/// :attr:`~mln.runtime.NetworkStatus.ONLINE` or the active network path changes.
+#[pyfunction]
+#[pyo3(signature = (mode))]
+fn set_network_mode<'py>(py: Python<'py>, mode: &Bound<'py, PyAny>) -> PyResult<()> {
+    let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
     runtime::call(py, move || {
-        api::runtime::set_network_status(status);
+        api::runtime::set_network_mode(mode);
         Ok(())
     })
 }
@@ -1489,6 +1518,7 @@ pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyResourceRequest>()?;
     module.add_class::<PyRuntime>()?;
     module.add_function(wrap_pyfunction!(get_network_status, &module)?)?;
-    module.add_function(wrap_pyfunction!(set_network_status, &module)?)?;
+    module.add_function(wrap_pyfunction!(get_network_mode, &module)?)?;
+    module.add_function(wrap_pyfunction!(set_network_mode, &module)?)?;
     parent.add("runtime", module)
 }

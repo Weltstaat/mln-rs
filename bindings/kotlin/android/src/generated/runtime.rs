@@ -252,6 +252,18 @@ impl Encode for api::runtime::NetworkStatus {
     }
 }
 
+impl Decode for api::runtime::NetworkMode {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        reader.enumeration()
+    }
+}
+
+impl Encode for api::runtime::NetworkMode {
+    fn encode(&self, writer: &mut Writer) {
+        writer.enumeration(*self);
+    }
+}
+
 impl Decode for api::runtime::OfflineRegionId {
     fn decode(reader: &mut Reader) -> Result<Self, Failure> {
         reader.read().map(Self)
@@ -637,17 +649,31 @@ extern "system" fn Java_org_maplibre_mln_Jni_runtimeGetNetworkStatus<'local>(
     })
 }
 
-/// `NativeApi.runtimeSetNetworkStatus`.
+/// `NativeApi.runtimeGetNetworkMode`.
 #[unsafe(no_mangle)]
-extern "system" fn Java_org_maplibre_mln_Jni_runtimeSetNetworkStatus<'local>(
+extern "system" fn Java_org_maplibre_mln_Jni_runtimeGetNetworkMode<'local>(
+    env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    args: JByteArray<'local>,
+    refs: JObjectArray<'local>,
+) -> jbyteArray {
+    runtime::export(env, &args, &refs, |_| {
+        let value = api::runtime::get_network_mode();
+        Ok(Some(Writer::of(&value)))
+    })
+}
+
+/// `NativeApi.runtimeSetNetworkMode`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_maplibre_mln_Jni_runtimeSetNetworkMode<'local>(
     env: EnvUnowned<'local>,
     _: JClass<'local>,
     args: JByteArray<'local>,
     refs: JObjectArray<'local>,
 ) -> jbyteArray {
     runtime::export(env, &args, &refs, |args| {
-        let status: api::runtime::NetworkStatus = args.read()?;
-        api::runtime::set_network_status(status);
+        let mode: api::runtime::NetworkMode = args.read()?;
+        api::runtime::set_network_mode(mode);
         Ok(None)
     })
 }

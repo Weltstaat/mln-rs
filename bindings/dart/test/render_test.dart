@@ -230,21 +230,15 @@ void main() {
       final first = session.acquireFrame()!;
       expect(first.result().token, 1);
       expect(first.producerSync().kind, GpuSyncKind.cpuComplete);
-      final (width, height, scaleFactor) = switch (session
-          .capabilities()
-          .exportKind) {
-        GpuExportKind.ioSurface => () {
-          final surface = first.ioSurface();
-          expect(surface.surface.address, isNot(0));
-          return (surface.width, surface.height, surface.scaleFactor);
-        }(),
-        GpuExportKind.opaqueFd => () {
-          final memory = first.opaqueFd();
-          expect(memory.fd, greaterThanOrEqualTo(0));
-          return (memory.width, memory.height, memory.scaleFactor);
-        }(),
-        final kind => fail('the ring exports $kind'),
-      };
+      final kind = session.capabilities().exportKind;
+      if (kind == GpuExportKind.ioSurface) {
+        expect(first.ioSurface().surface.address, isNot(0));
+      } else if (kind == GpuExportKind.opaqueFd) {
+        expect(first.opaqueFd().fd, greaterThanOrEqualTo(0));
+      } else {
+        fail('the ring exports $kind');
+      }
+      final AcquiredFrameInfo(:width, :height, :scaleFactor) = first.info();
       final size = RenderTarget.computePhysicalSize(
         LogicalExtent(width: 64, height: 32, scaleFactor: scaleFactor),
       );

@@ -123,7 +123,9 @@ impl RegistrySteps {
 /// tile worker's Web Worker's end, with a registry that `registry_steps`
 /// builds: the `registrySteps` of the map side's message, each
 /// `{kind: "builtins"}` or `{kind: "plugin", module, config}`, or the
-/// default registry without them.
+/// default registry without them. `data_cache_bytes`, the `dataCacheBytes`
+/// of the message, bounds the port's data caches, or a default bounds them
+/// without it.
 ///
 /// The port's tile workers keep the registry, and the instances of its
 /// plugins' modules, until the map side disconnects.
@@ -133,7 +135,11 @@ impl RegistrySteps {
 /// What building the registry failed with, after the port got
 /// `{setupError: message}`, which tells the map side not to start this Web
 /// Worker again, and closed.
-pub fn serve_tile_worker(port: &web_sys::MessagePort, registry_steps: Option<&js_sys::Array>) -> Result<(), Error> {
+pub fn serve_tile_worker(
+    port: &web_sys::MessagePort,
+    registry_steps: Option<&js_sys::Array>,
+    data_cache_bytes: Option<u32>,
+) -> Result<(), Error> {
     let registry = match registry_steps {
         None => crate::api::registry::Registry::default(),
         Some(steps) => match replay(steps) {
@@ -152,7 +158,12 @@ pub fn serve_tile_worker(port: &web_sys::MessagePort, registry_steps: Option<&js
         },
     };
     let keep_alive: Arc<dyn core::any::Any + Send + Sync> = Arc::new(registry.clone());
-    mln_runtime::web::tile_worker::serve_with_keep_alive(port, Arc::clone(registry.registry()), Some(keep_alive));
+    mln_runtime::web::tile_worker::serve_with_cache_bytes(
+        port,
+        Arc::clone(registry.registry()),
+        Some(keep_alive),
+        data_cache_bytes,
+    );
     Ok(())
 }
 

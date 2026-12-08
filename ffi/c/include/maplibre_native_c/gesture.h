@@ -802,6 +802,17 @@ typedef struct mln_gesture_drag_decision {
   mln_gesture_drag_action drag_action;
 } mln_gesture_drag_decision;
 
+/**
+ * Confirms the pending tap of pointer `id` as a
+ * MLN_GESTURE_EVENT_KIND_SINGLE_TAP now, so that later presses don't pair with
+ * it into a double tap or a double-tap drag. Confirmations match by pointer ID,
+ * so don't reuse an ID across taps while an earlier tap's confirmation may
+ * still arrive.
+ */
+typedef struct mln_gesture_confirm_tap {
+  uint32_t id;
+} mln_gesture_confirm_tap;
+
 /** The kind of a mln_gesture_input. */
 typedef enum mln_gesture_input_kind : uint32_t {
   /** A pointer went down. */
@@ -833,6 +844,12 @@ typedef enum mln_gesture_input_kind : uint32_t {
    * waiting on a decision.
    */
   MLN_GESTURE_INPUT_KIND_DRAG_DECISION = 9,
+  /**
+   * Confirms a pending tap at once, reporting MLN_GESTURE_EVENT_KIND_SINGLE_TAP
+   * now instead of waiting for the double-tap interval, and keeping a later
+   * press from pairing with it. Ignored when that tap is no longer pending.
+   */
+  MLN_GESTURE_INPUT_KIND_CONFIRM_TAP = 10,
 } mln_gesture_input_kind;
 
 /** The data of a mln_gesture_input, which its kind selects. */
@@ -845,6 +862,7 @@ typedef union mln_gesture_input_data {
   mln_gesture_delta delta;
   mln_gesture_delta_end delta_end;
   mln_gesture_drag_decision drag_decision;
+  mln_gesture_confirm_tap confirm_tap;
 } mln_gesture_input_data;
 
 /**
@@ -918,7 +936,8 @@ typedef enum mln_gesture_event_kind : uint32_t {
   /**
    * A tap confirmed not to be the first tap of a double tap or double-tap drag,
    * once the double-tap interval elapses, or immediately on lift when that
-   * interval is zero, or when a later press can't pair with it.
+   * interval is zero, when the host sends MLN_GESTURE_INPUT_KIND_CONFIRM_TAP,
+   * or when a later press can't pair with it.
    */
   MLN_GESTURE_EVENT_KIND_SINGLE_TAP = 6,
   /**
@@ -958,8 +977,8 @@ typedef enum mln_gesture_next_tick : uint32_t {
    */
   MLN_GESTURE_NEXT_TICK_FRAME = 1,
   /**
-   * At the time, on the inputs' clock: when a press becomes a long press, or
-   * idle deltas end.
+   * At the time, on the inputs' clock: when a press becomes a long press, a
+   * pending tap confirms as a single tap, or idle deltas end.
    */
   MLN_GESTURE_NEXT_TICK_AT = 2,
 } mln_gesture_next_tick;
@@ -1050,10 +1069,11 @@ MLN_API mln_status mln_gesture_recognizer_handle_input(
 ) MLN_NOEXCEPT;
 
 /**
- * Times long presses, steps the eases of discrete deltas, ends deltas once they
- * idle, and samples the camera for notches, at `time_ms` on the inputs' clock.
- * Call it when the last result's next tick says: on the next display frame, or
- * at its time with a frame or a timer. A tick at any other time does no harm.
+ * Times long presses and single-tap confirmations, steps the eases of discrete
+ * deltas, ends deltas once they idle, and samples the camera for notches, at
+ * `time_ms` on the inputs' clock. Call it when the last result's next tick
+ * says: on the next display frame, or at its time with a frame or a timer. A
+ * tick at any other time does no harm.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the time isn't finite.

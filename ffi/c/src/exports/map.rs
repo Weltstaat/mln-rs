@@ -87,6 +87,8 @@ unsafe fn read_map_options(options: *const mln_map_options) -> Result<MapOptions
     let terrain_drape_memory_limit = unsafe {
         fields.read(MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, &raw const (*options).terrain_drape_memory_limit)
     };
+    // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
+    let text_language = unsafe { buffer::text((*options).text_language, "mln_map_options.text_language") }?;
     Ok(MapOptions {
         initial_extent: decode_logical_extent(initial_extent),
         map_mode,
@@ -101,6 +103,7 @@ unsafe fn read_map_options(options: *const mln_map_options) -> Result<MapOptions
             .map(|value| abi::enumeration(value, "mln_map_options.terrain_skirt_length"))
             .transpose()?,
         terrain_drape_memory_limit,
+        text_language: (!text_language.is_empty()).then(|| text_language.to_owned()),
     })
 }
 

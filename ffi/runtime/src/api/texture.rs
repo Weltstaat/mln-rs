@@ -13,7 +13,7 @@ use crate::api::render_session::RenderSessionAttachOptions;
 use crate::api::render_session::{AcquiredFrame, RenderSession};
 use crate::api::render_target::VulkanNonDispatchableHandle;
 #[cfg(doc)]
-use crate::api::render_target::{DepthStencilFormats, GpuExportKind};
+use crate::api::render_target::{DepthStencilFormats, GpuExportKind, VulkanImageOwner};
 #[cfg(doc)]
 use crate::api::render_target::{MetalBorrowedTexturesTarget, WebGlBorrowedTexturesTarget};
 use crate::api::style::PremultipliedRgba8Image;
@@ -50,6 +50,49 @@ fn packed_image(image: PremultipliedImage) -> PremultipliedRgba8Image {
     PremultipliedRgba8Image { width, height: image.size.height, stride: width.saturating_mul(4), pixels: image.data }
 }
 
+/// The texture of an acquired frame, whatever its render backend.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AcquiredFrameInfo {
+    /// The texture's width in pixels.
+    pub width: u32,
+    /// The texture's height in pixels.
+    pub height: u32,
+    /// The map's scale factor in the frame.
+    pub scale_factor: f64,
+    /// The texture's index in its ring: in a borrowed ring's descriptor's
+    /// `textures`, or among an exported ring's textures.
+    pub slot: u32,
+}
+
+#[ffi::export]
+impl AcquiredFrame {
+    /// Reads the size, scale factor, and ring slot of the frame's texture.
+    ///
+    /// It succeeds until you release or discard the frame, whatever the
+    /// session's state.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Unsupported`] when the frame has no texture.
+    #[ffi(c_result = "info")]
+    pub fn get_info(&self) -> Result<AcquiredFrameInfo, Error> {
+        let initial_scale_factor = self.initial_scale_factor();
+        self.with(|frame| {
+            let texture = frame_texture(frame)?;
+            let scale_factor = frame.result().view.as_ref().map_or(initial_scale_factor, |view| {
+                crate::map::exact_scale_factor(initial_scale_factor, view.extent.scale_factor)
+            });
+            Ok(AcquiredFrameInfo {
+                width: texture.size.width,
+                height: texture.size.height,
+                scale_factor,
+                slot: u32::try_from(frame.slot()).unwrap_or(u32::MAX),
+            })
+        })
+    }
+}
+
 /// The Metal texture of an acquired frame.
 ///
 /// The depth members are set when the frame has a depth texture: one of a
@@ -60,11 +103,6 @@ fn packed_image(image: PremultipliedImage) -> PremultipliedRgba8Image {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MetalTextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The `MTLTexture`.
     pub texture: NativePointer,
     /// The texture's `MTLDevice`.
@@ -84,11 +122,6 @@ pub struct MetalTextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VulkanTextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The image's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The `VkImage`.
     pub image: VulkanNonDispatchableHandle,
     /// The `VkImageView`.
@@ -116,11 +149,6 @@ pub struct VulkanTextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebGpuTextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The `GPUTexture`.
     pub texture: WebObject,
     /// The texture's `GPUDevice`.
@@ -140,11 +168,6 @@ pub struct WebGpuTextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OpenGlTextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     pub texture: NativeId<u32>,
     pub target: u32,
     /// The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil.
@@ -162,11 +185,6 @@ pub struct OpenGlTextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WebGlTextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The `WebGLTexture`.
     pub texture: WebObject,
     /// The texture's target (`GL_TEXTURE_2D`).
@@ -179,11 +197,6 @@ pub struct WebGlTextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IoSurfaceFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The surface's index in the ring.
-    pub slot: u32,
     /// The `IOSurfaceRef`.
     pub surface: NativePointer,
 }
@@ -205,11 +218,6 @@ pub struct DmaBufPlane {
 #[ffi::record(sized)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DmaBufFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The buffer's index in the ring.
-    pub slot: u32,
     pub fourcc: u32,
     pub modifier: u64,
     /// The buffer's planes, in the order that its fourcc and modifier
@@ -223,11 +231,6 @@ pub struct DmaBufFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AndroidHardwareBufferFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The buffer's index in the ring.
-    pub slot: u32,
     /// The `AHardwareBuffer*`.
     pub buffer: NativePointer,
 }
@@ -239,11 +242,6 @@ pub struct AndroidHardwareBufferFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct D3d12TextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`, or in the ring.
-    pub slot: u32,
     /// The `ID3D12Resource`.
     pub resource: NativePointer,
     /// The resource's `ID3D12Device`.
@@ -264,11 +262,6 @@ pub struct D3d12TextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DxgiSharedTextureFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the ring.
-    pub slot: u32,
     /// The texture's `DXGI_FORMAT`.
     pub format: u32,
     /// The texture's shared NT `HANDLE`.
@@ -289,11 +282,6 @@ pub struct DxgiSharedTextureFrame {
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OpaqueFdFrame {
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the ring.
-    pub slot: u32,
     /// The file descriptor of the image's memory.
     pub fd: i32,
     /// The size of the memory in bytes.
@@ -357,7 +345,7 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(ios, macos, tvos, visionos), c_result = "frame")]
     pub fn get_metal_texture(&self) -> Result<MetalTextureFrame, Error> {
-        self.texture(|texture, meta| {
+        self.texture(|texture| {
             let Some(&FrameTextureKind::Metal { texture: object, device, pixel_format }) = texture.native_kind() else {
                 return Err(different_backend());
             };
@@ -368,10 +356,6 @@ impl AcquiredFrame {
                 _ => (None, 0),
             };
             Ok(MetalTextureFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
                 texture: native_pointer(object, "texture")?,
                 device: native_pointer(device, "device")?,
                 pixel_format,
@@ -385,10 +369,14 @@ impl AcquiredFrame {
     ///
     /// It gets a borrowed ring's image, or an exported ring's on a Vulkan
     /// device: the image whose memory the ring shares, and the frame's depth
-    /// image with [`RenderSessionAttachOptions::keep_depth`]. An exported
-    /// ring's frame releases them to `VK_QUEUE_FAMILY_EXTERNAL`, so acquire
-    /// them from there. Wait for
-    /// [`get_producer_sync`](Self::get_producer_sync) before you use them.
+    /// image with [`RenderSessionAttachOptions::keep_depth`]. A borrowed
+    /// ring's frame leaves them with the queue family that its
+    /// [`VulkanImageOwner`] names. An exported ring's frame releases them to
+    /// `VK_QUEUE_FAMILY_FOREIGN_EXT` for Android hardware buffers, and for
+    /// dmabufs on a device with `VK_EXT_queue_family_foreign`, and to
+    /// `VK_QUEUE_FAMILY_EXTERNAL` otherwise. Acquire them from that queue
+    /// family. Wait for [`get_producer_sync`](Self::get_producer_sync) before
+    /// you use them.
     ///
     /// The image, view, and device stay valid until you release or discard
     /// the frame, or the session is abandoned or disposed. A view from
@@ -402,7 +390,7 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(android, freebsd, linux, macos, ohos, windows), c_result = "frame")]
     pub fn get_vulkan_texture(&self) -> Result<VulkanTextureFrame, Error> {
-        self.texture(|texture, meta| {
+        self.texture(|texture| {
             let Some(&FrameTextureKind::Vulkan { image, view, device, format, layout }) = texture.native_kind() else {
                 return Err(different_backend());
             };
@@ -415,10 +403,6 @@ impl AcquiredFrame {
             };
             let required = |raw, name| handle(raw).ok_or_else(|| null(name));
             Ok(VulkanTextureFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
                 image: required(image, "image")?,
                 image_view: required(view, "image view")?,
                 device: native_pointer(device, "device")?,
@@ -435,12 +419,12 @@ impl AcquiredFrame {
     /// Gets the OpenGL texture of the frame.
     ///
     /// It gets a borrowed ring's texture, or an exported ring's on an OpenGL
-    /// device: the texture of the dmabuf that [`get_dma_buf`](Self::get_dma_buf)
-    /// gets, and the frame's depth texture with
-    /// [`RenderSessionAttachOptions::keep_depth`], in the device's share
-    /// group. An exported ring's textures hold the frame upside down from
-    /// OpenGL's rows, top row first, as a dmabuf's readers take it, so negate
-    /// clip y to draw into them. Wait for
+    /// device whose shared memory stays bound as an OpenGL texture while
+    /// acquired (a dmabuf or an Android hardware buffer), and the frame's
+    /// depth texture with [`RenderSessionAttachOptions::keep_depth`], in the
+    /// device's share group. An exported ring's textures hold the frame upside
+    /// down from OpenGL's rows, top row first, as the exported buffer's readers
+    /// take it, so negate clip y to draw into them. Wait for
     /// [`get_producer_sync`](Self::get_producer_sync) before you use them.
     ///
     /// The textures stay valid until you release or discard the frame, or the
@@ -450,12 +434,14 @@ impl AcquiredFrame {
     /// # Errors
     ///
     /// - [`ErrorKind::Unsupported`] when the frame's texture is of a
-    ///   different render backend.
+    ///   different render backend, or for a DXGI exported ring on Windows:
+    ///   read it with [`get_dxgi_shared_texture`](Self::get_dxgi_shared_texture)
+    ///   instead.
     /// - [`ErrorKind::TargetLost`] when the session failed, or you detached,
     ///   abandoned, or disposed it.
     #[ffi(c_result = "frame")]
     pub fn get_open_gl_texture(&self) -> Result<OpenGlTextureFrame, Error> {
-        self.texture(|texture, meta| {
+        self.texture(|texture| {
             let Some(&FrameTextureKind::OpenGl { texture: name, target }) = texture.native_kind() else {
                 return Err(different_backend());
             };
@@ -466,10 +452,6 @@ impl AcquiredFrame {
                 _ => (None, 0),
             };
             Ok(OpenGlTextureFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
                 texture: NativeId::new(name).ok_or_else(|| null("texture"))?,
                 target,
                 depth_texture,
@@ -492,25 +474,17 @@ impl AcquiredFrame {
     #[ffi(platforms(web), c_result = "frame")]
     pub fn get_web_gl_texture(&self) -> Result<WebGlTextureFrame, Error> {
         let [color, depth_texture] = self.web_gl_textures();
-        self.texture(|texture, meta| {
+        self.texture(|texture| {
             #[cfg(all(target_family = "wasm", feature = "gl"))]
             {
                 let Some(&FrameTextureKind::WebGl { target, .. }) = texture.native_kind() else {
                     return Err(different_backend());
                 };
-                Ok(WebGlTextureFrame {
-                    width: meta.width,
-                    height: meta.height,
-                    scale_factor: meta.scale_factor,
-                    slot: meta.slot,
-                    texture: color.ok_or_else(|| null("texture"))?,
-                    target,
-                    depth_texture,
-                })
+                Ok(WebGlTextureFrame { texture: color.ok_or_else(|| null("texture"))?, target, depth_texture })
             }
             #[cfg(not(all(target_family = "wasm", feature = "gl")))]
             {
-                let _ = (texture, meta, color, depth_texture);
+                let _ = (texture, color, depth_texture);
                 Err(different_backend())
             }
         })
@@ -526,7 +500,7 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(web), c_result = "frame")]
     pub fn get_web_gpu_texture(&self) -> Result<WebGpuTextureFrame, Error> {
-        self.texture(|_, _| Err(different_backend()))
+        self.texture(|_| Err(different_backend()))
     }
 
     /// Gets the IOSurface of an exported ring's frame.
@@ -551,17 +525,11 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(ios, macos, tvos, visionos), c_result = "frame")]
     pub fn get_io_surface(&self) -> Result<IoSurfaceFrame, Error> {
-        self.exported(|image, _, meta| {
+        self.exported(|image, _| {
             let &ExportedImage::IoSurface { surface } = image else {
                 return Err(other_export());
             };
-            Ok(IoSurfaceFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
-                surface: native_pointer(surface, "surface")?,
-            })
+            Ok(IoSurfaceFrame { surface: native_pointer(surface, "surface")? })
         })
     }
 
@@ -589,15 +557,11 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(freebsd, linux), c_result = "frame")]
     pub fn get_dma_buf(&self) -> Result<DmaBufFrame, Error> {
-        self.exported(|image, _, meta| {
+        self.exported(|image, _| {
             let ExportedImage::DmaBuf { fourcc, modifier, planes } = image else {
                 return Err(other_export());
             };
             Ok(DmaBufFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
                 fourcc: *fourcc,
                 modifier: *modifier,
                 planes: planes
@@ -628,17 +592,11 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(android), c_result = "frame")]
     pub fn get_android_hardware_buffer(&self) -> Result<AndroidHardwareBufferFrame, Error> {
-        self.exported(|image, _, meta| {
+        self.exported(|image, _| {
             let &ExportedImage::AndroidHardwareBuffer { buffer } = image else {
                 return Err(other_export());
             };
-            Ok(AndroidHardwareBufferFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
-                buffer: native_pointer(buffer, "buffer")?,
-            })
+            Ok(AndroidHardwareBufferFrame { buffer: native_pointer(buffer, "buffer")? })
         })
     }
 
@@ -660,7 +618,7 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(windows), c_result = "frame")]
     pub fn get_d3d12_texture(&self) -> Result<D3d12TextureFrame, Error> {
-        self.texture(|texture, meta| {
+        self.texture(|texture| {
             let Some(&FrameTextureKind::D3d12 { resource, device, format, state }) = texture.native_kind() else {
                 return Err(different_backend());
             };
@@ -671,10 +629,6 @@ impl AcquiredFrame {
                 _ => (None, 0, 0),
             };
             Ok(D3d12TextureFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
                 resource: native_pointer(resource, "resource")?,
                 device: native_pointer(device, "device")?,
                 format,
@@ -709,18 +663,11 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(windows), c_result = "frame")]
     pub fn get_dxgi_shared_texture(&self) -> Result<DxgiSharedTextureFrame, Error> {
-        self.exported(|image, _, meta| {
+        self.exported(|image, _| {
             let &ExportedImage::DxgiSharedTexture { handle, format } = image else {
                 return Err(other_export());
             };
-            Ok(DxgiSharedTextureFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
-                format,
-                handle: native_pointer(handle, "handle")?,
-            })
+            Ok(DxgiSharedTextureFrame { format, handle: native_pointer(handle, "handle")? })
         })
     }
 
@@ -746,7 +693,7 @@ impl AcquiredFrame {
     ///   abandoned, or disposed it.
     #[ffi(platforms(android, freebsd, linux, ohos), c_result = "frame")]
     pub fn get_opaque_fd(&self) -> Result<OpaqueFdFrame, Error> {
-        self.exported(|image, depth, meta| {
+        self.exported(|image, depth| {
             let &ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format } = image else {
                 return Err(other_export());
             };
@@ -762,62 +709,36 @@ impl AcquiredFrame {
                 }),
                 _ => None,
             };
-            Ok(OpaqueFdFrame {
-                width: meta.width,
-                height: meta.height,
-                scale_factor: meta.scale_factor,
-                slot: meta.slot,
-                fd,
-                allocation_size,
-                dedicated,
-                format,
-                depth,
-            })
+            Ok(OpaqueFdFrame { fd, allocation_size, dedicated, format, depth })
         })
     }
 }
 
-/// What every frame's texture record starts with.
-struct FrameMeta {
-    width: u32,
-    height: u32,
-    scale_factor: f64,
-    slot: u32,
-}
-
 impl AcquiredFrame {
-    /// Runs `read` on the frame's texture and its [`FrameMeta`], while its
-    /// session can still render.
-    fn texture<T>(&self, read: impl FnOnce(&FrameTexture, FrameMeta) -> Result<T, Error>) -> Result<T, Error> {
-        let initial_scale_factor = self.initial_scale_factor();
-        self.with_live(|frame| {
-            let texture = frame.texture().ok_or_else(|| Error::unsupported("the frame has no texture"))?;
-            let scale_factor = frame.result().view.as_ref().map_or(initial_scale_factor, |view| {
-                crate::map::exact_scale_factor(initial_scale_factor, view.extent.scale_factor)
-            });
-            let meta = FrameMeta {
-                width: texture.size.width,
-                height: texture.size.height,
-                scale_factor,
-                slot: u32::try_from(frame.slot()).unwrap_or(u32::MAX),
-            };
-            read(texture, meta)
-        })
+    /// Runs `read` on the frame's texture, while its session can still
+    /// render.
+    fn texture<T>(&self, read: impl FnOnce(&FrameTexture) -> Result<T, Error>) -> Result<T, Error> {
+        self.with_live(|frame| read(frame_texture(frame)?))
     }
 
     /// As [`texture`](Self::texture), for an exported ring's image and its
     /// depth.
     fn exported<T>(
         &self,
-        read: impl FnOnce(&ExportedImage, Option<&FrameDepth>, FrameMeta) -> Result<T, Error>,
+        read: impl FnOnce(&ExportedImage, Option<&FrameDepth>) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.texture(|texture, meta| {
+        self.texture(|texture| {
             let FrameTextureKind::Exported(image) = &texture.kind else {
                 return Err(Error::unsupported("the frame's texture isn't of an exported ring"));
             };
-            read(image, texture.depth.as_ref(), meta)
+            read(image, texture.depth.as_ref())
         })
     }
+}
+
+/// The texture of `frame`.
+fn frame_texture(frame: &mln_runtime::AcquiredFrame) -> Result<&FrameTexture, Error> {
+    frame.texture().ok_or_else(|| Error::unsupported("the frame has no texture"))
 }
 
 fn different_backend() -> Error {

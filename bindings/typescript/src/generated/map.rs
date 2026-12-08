@@ -739,6 +739,10 @@ pub(crate) fn decode_map_options(cx: &mut Cx, value: &Value, name: Name<'_>) -> 
     let field_terrain_drape_memory_limit = runtime::value::optional(cx, &field, |cx, value| {
         runtime::value::decode(cx, value, name.field("terrainDrapeMemoryLimit"))
     })?;
+    let field = runtime::value::field(cx, value, "textLanguage")?;
+    let field_text_language = runtime::value::optional(cx, &field, |cx, value| {
+        runtime::value::decode(cx, value, name.field("textLanguage"))
+    })?;
     Ok(api::map::MapOptions {
         initial_extent: field_initial_extent,
         map_mode: field_map_mode,
@@ -749,6 +753,7 @@ pub(crate) fn decode_map_options(cx: &mut Cx, value: &Value, name: Name<'_>) -> 
         local_ideographs_enabled: field_local_ideographs_enabled,
         terrain_skirt_length: field_terrain_skirt_length,
         terrain_drape_memory_limit: field_terrain_drape_memory_limit,
+        text_language: field_text_language,
     })
 }
 

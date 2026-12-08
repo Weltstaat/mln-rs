@@ -133,29 +133,24 @@ TEST_CASE("an exported ring lends its frames until a release or discard") {
   CHECK(first.get_result().token == 1);
   CHECK(first.get_producer_sync().kind == mln::GpuSyncKind::cpu_complete);
   // The texture has the ring's size in pixels.
-  std::uint32_t width = 0;
-  std::uint32_t height = 0;
-  double scale_factor = 0;
   switch (capabilities.export_kind) {
     case mln::GpuExportKind::io_surface: {
       const mln::IoSurfaceFrame surface = first.get_io_surface();
       CHECK(surface.surface != nullptr);
-      width = surface.width;
-      height = surface.height;
-      scale_factor = surface.scale_factor;
       break;
     }
     case mln::GpuExportKind::opaque_fd: {
       const mln::OpaqueFdFrame memory = first.get_opaque_fd();
       CHECK(memory.fd >= 0);
-      width = memory.width;
-      height = memory.height;
-      scale_factor = memory.scale_factor;
       break;
     }
     default:
       FAIL("the ring exports a kind that it wasn't asked for");
   }
+  const mln::AcquiredFrameInfo info = first.get_info();
+  const std::uint32_t width = info.width;
+  const std::uint32_t height = info.height;
+  const double scale_factor = info.scale_factor;
   const mln::PhysicalSize size = mln::render_target::compute_physical_size(
     {.width = 64, .height = 32, .scale_factor = scale_factor}
   );

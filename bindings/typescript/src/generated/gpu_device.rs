@@ -27,44 +27,13 @@ pub(crate) fn gpu_device_create(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     encode_gpu_device(cx, result)
 }
 
-/// `GpuDevice.wrapVulkan`.
-pub(crate) fn gpu_device_wrap_vulkan(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let param_descriptor: api::gpu_device::VulkanDeviceDescriptor =
-        decode_vulkan_device_descriptor(cx, &args.get(0), Name::Arg("descriptor"))?;
-    let param_options = decode_vulkan_device_options(cx, &args.get(1), Name::Arg("options"))?;
-    let result = runtime::call(cx, move || api::gpu_device::GpuDevice::wrap_vulkan(param_descriptor, param_options))?;
-    encode_gpu_device(cx, result)
-}
-
-/// `GpuDevice.wrapMetal`.
-pub(crate) fn gpu_device_wrap_metal(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let param_descriptor: api::gpu_device::MetalDeviceDescriptor =
-        decode_metal_device_descriptor(cx, &args.get(0), Name::Arg("descriptor"))?;
-    let result = runtime::call(cx, move || api::gpu_device::GpuDevice::wrap_metal(param_descriptor))?;
-    encode_gpu_device(cx, result)
-}
-
-/// `GpuDevice.wrapD3d12`.
-pub(crate) fn gpu_device_wrap_d3d12(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let param_descriptor: api::gpu_device::D3d12DeviceDescriptor =
-        decode_d3d12_device_descriptor(cx, &args.get(0), Name::Arg("descriptor"))?;
-    let result = runtime::call(cx, move || api::gpu_device::GpuDevice::wrap_d3d12(param_descriptor))?;
-    encode_gpu_device(cx, result)
-}
-
-/// `GpuDevice.wrapOpenGl`.
-pub(crate) fn gpu_device_wrap_open_gl(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let param_descriptor: api::render_target::OpenGlContextDescriptor =
-        crate::generated::render_target::decode_open_gl_context_descriptor(cx, &args.get(0), Name::Arg("descriptor"))?;
-    let result = runtime::call(cx, move || api::gpu_device::GpuDevice::wrap_open_gl(param_descriptor))?;
-    encode_gpu_device(cx, result)
-}
-
-/// `GpuDevice.wrapWebGpu`.
-pub(crate) fn gpu_device_wrap_web_gpu(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let param_descriptor: api::gpu_device::WebGpuDeviceDescriptor =
-        decode_web_gpu_device_descriptor(cx, &args.get(0), Name::Arg("descriptor"))?;
-    let result = runtime::call(cx, move || api::gpu_device::GpuDevice::wrap_web_gpu(param_descriptor))?;
+/// `GpuDevice.wrap`.
+pub(crate) fn gpu_device_wrap(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let param_descriptor: api::gpu_device::GpuDeviceDescriptor =
+        decode_gpu_device_descriptor(cx, &args.get(0), Name::Arg("descriptor"))?;
+    let undefined = runtime::value::undefined(cx)?;
+    let param_options = decode_gpu_device_wrap_options(cx, &undefined, Name::Arg("options"))?;
+    let result = runtime::call(cx, move || api::gpu_device::GpuDevice::wrap(param_descriptor, param_options))?;
     encode_gpu_device(cx, result)
 }
 
@@ -81,7 +50,7 @@ pub(crate) fn gpu_device_get_vulkan_context(cx: &mut Cx, args: &Args) -> JsResul
     let handle = GPU_DEVICE_OBJECTS.handle(cx, &args.get(0), Name::Arg("this"))?;
     let object = handle.get(cx)?;
     let result = runtime::call(cx, move || object.get_vulkan_context())?;
-    encode_vulkan_device_descriptor(cx, result)
+    encode_vulkan_device_context(cx, result)
 }
 
 /// `GpuDevice.getD3d12Context`.
@@ -89,7 +58,7 @@ pub(crate) fn gpu_device_get_d3d12_context(cx: &mut Cx, args: &Args) -> JsResult
     let handle = GPU_DEVICE_OBJECTS.handle(cx, &args.get(0), Name::Arg("this"))?;
     let object = handle.get(cx)?;
     let result = runtime::call(cx, move || object.get_d3d12_context())?;
-    encode_d3d12_device_descriptor(cx, result)
+    encode_d3d12_device_context(cx, result)
 }
 
 /// `value`, a `GpuDeviceOptions`, whose fields may be left out.
@@ -143,27 +112,13 @@ pub(crate) fn decode_gpu_device_options(
     })
 }
 
-/// `value`, a `VulkanDeviceOptions`, whose fields may be left out.
-pub(crate) fn decode_vulkan_device_options(
+/// `value`, a `VulkanContextDescriptor`.
+pub(crate) fn decode_vulkan_context_descriptor(
     cx: &mut Cx,
     value: &Value,
     name: Name<'_>,
-) -> JsResult<api::gpu_device::VulkanDeviceOptions> {
-    let field = runtime::value::field(cx, value, "enabledExtensions")?;
-    let field_enabled_extensions = runtime::value::optional(cx, &field, |cx, value| {
-        runtime::value::list(cx, value, name.field("enabledExtensions"), runtime::value::decode)
-    })
-    .map(Option::unwrap_or_default)?;
-    Ok(api::gpu_device::VulkanDeviceOptions { enabled_extensions: field_enabled_extensions, queue_lock: None })
-}
-
-/// `value`, a `VulkanDeviceDescriptor`.
-pub(crate) fn decode_vulkan_device_descriptor(
-    cx: &mut Cx,
-    value: &Value,
-    name: Name<'_>,
-) -> JsResult<api::gpu_device::VulkanDeviceDescriptor> {
-    runtime::value::object(cx, value, name, "a VulkanDeviceDescriptor")?;
+) -> JsResult<api::gpu_device::VulkanContextDescriptor> {
+    runtime::value::object(cx, value, name, "a VulkanContextDescriptor")?;
     let field = runtime::value::field(cx, value, "instance")?;
     let field_instance = runtime::value::decode(cx, &field, name.field("instance"))?;
     let field = runtime::value::field(cx, value, "physicalDevice")?;
@@ -182,7 +137,7 @@ pub(crate) fn decode_vulkan_device_descriptor(
     let field_get_device_proc_addr = runtime::value::optional(cx, &field, |cx, value| {
         runtime::value::decode(cx, value, name.field("getDeviceProcAddr"))
     })?;
-    Ok(api::gpu_device::VulkanDeviceDescriptor {
+    Ok(api::gpu_device::VulkanContextDescriptor {
         instance: field_instance,
         physical_device: field_physical_device,
         device: field_device,
@@ -193,10 +148,10 @@ pub(crate) fn decode_vulkan_device_descriptor(
     })
 }
 
-/// `value` as a `VulkanDeviceDescriptor`.
-pub(crate) fn encode_vulkan_device_descriptor(
+/// `value` as a `VulkanContextDescriptor`.
+pub(crate) fn encode_vulkan_context_descriptor(
     cx: &mut Cx,
-    value: api::gpu_device::VulkanDeviceDescriptor,
+    value: api::gpu_device::VulkanContextDescriptor,
 ) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
     let field = runtime::value::encode(cx, value.instance)?;
@@ -216,16 +171,19 @@ pub(crate) fn encode_vulkan_device_descriptor(
     Ok(object)
 }
 
-/// `value`, a `WebGpuDeviceDescriptor`.
-pub(crate) fn decode_web_gpu_device_descriptor(
+/// `value`, a `VulkanDeviceDescriptor`.
+pub(crate) fn decode_vulkan_device_descriptor(
     cx: &mut Cx,
     value: &Value,
     name: Name<'_>,
-) -> JsResult<api::gpu_device::WebGpuDeviceDescriptor> {
-    runtime::value::object(cx, value, name, "a WebGpuDeviceDescriptor")?;
-    let field = runtime::value::field(cx, value, "device")?;
-    let field_device = runtime::value::decode(cx, &field, name.field("device"))?;
-    Ok(api::gpu_device::WebGpuDeviceDescriptor { device: field_device })
+) -> JsResult<api::gpu_device::VulkanDeviceDescriptor> {
+    runtime::value::object(cx, value, name, "a VulkanDeviceDescriptor")?;
+    let field = runtime::value::field(cx, value, "context")?;
+    let field_context = decode_vulkan_context_descriptor(cx, &field, name.field("context"))?;
+    let field = runtime::value::field(cx, value, "enabledExtensions")?;
+    let field_enabled_extensions =
+        runtime::value::list(cx, &field, name.field("enabledExtensions"), runtime::value::decode)?;
+    Ok(api::gpu_device::VulkanDeviceDescriptor { context: field_context, enabled_extensions: field_enabled_extensions })
 }
 
 /// `value`, a `MetalDeviceDescriptor`.
@@ -258,11 +216,66 @@ pub(crate) fn decode_d3d12_device_descriptor(
     Ok(api::gpu_device::D3d12DeviceDescriptor { device: field_device, command_queue: field_command_queue })
 }
 
-/// `value` as a `D3d12DeviceDescriptor`.
-pub(crate) fn encode_d3d12_device_descriptor(
+/// `value`, a `WebGpuContextDescriptor`.
+pub(crate) fn decode_web_gpu_context_descriptor(
     cx: &mut Cx,
-    value: api::gpu_device::D3d12DeviceDescriptor,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::gpu_device::WebGpuContextDescriptor> {
+    runtime::value::object(cx, value, name, "a WebGpuContextDescriptor")?;
+    let field = runtime::value::field(cx, value, "device")?;
+    let field_device = runtime::value::decode(cx, &field, name.field("device"))?;
+    Ok(api::gpu_device::WebGpuContextDescriptor { device: field_device })
+}
+
+/// `value`, a `GpuDeviceDescriptor`, by its `kind`.
+pub(crate) fn decode_gpu_device_descriptor(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::gpu_device::GpuDeviceDescriptor> {
+    let kind = runtime::value::kind(cx, value, name, "a GpuDeviceDescriptor")?;
+    match kind.as_str() {
+        "vulkan" => decode_vulkan_device_descriptor(cx, value, name).map(api::gpu_device::GpuDeviceDescriptor::Vulkan),
+        "metal" => decode_metal_device_descriptor(cx, value, name).map(api::gpu_device::GpuDeviceDescriptor::Metal),
+        "d3d12" => decode_d3d12_device_descriptor(cx, value, name).map(api::gpu_device::GpuDeviceDescriptor::D3d12),
+        "wgl" => crate::generated::render_target::decode_wgl_context_descriptor(cx, value, name)
+            .map(api::gpu_device::GpuDeviceDescriptor::Wgl),
+        "egl" => crate::generated::render_target::decode_egl_context_descriptor(cx, value, name)
+            .map(api::gpu_device::GpuDeviceDescriptor::Egl),
+        "web-gl" => crate::generated::render_target::decode_web_gl_context_descriptor(cx, value, name)
+            .map(api::gpu_device::GpuDeviceDescriptor::WebGl),
+        "web-gpu" => {
+            decode_web_gpu_context_descriptor(cx, value, name).map(api::gpu_device::GpuDeviceDescriptor::WebGpu)
+        }
+        _ => Err(runtime::value::type_error(cx, name, "a GpuDeviceDescriptor")),
+    }
+}
+
+/// `value`, a `GpuDeviceWrapOptions`, whose fields may be left out.
+#[expect(clippy::unnecessary_wraps, reason = "the callers of every decoder take a result")]
+pub(crate) fn decode_gpu_device_wrap_options(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::gpu_device::GpuDeviceWrapOptions> {
+    let _ = (cx, value, name);
+    Ok(api::gpu_device::GpuDeviceWrapOptions { queue_lock: None })
+}
+
+/// `value` as a `VulkanDeviceContext`.
+pub(crate) fn encode_vulkan_device_context(
+    cx: &mut Cx,
+    value: api::gpu_device::VulkanDeviceContext,
 ) -> JsResult<Value> {
+    let object = runtime::value::new_object(cx)?;
+    let field = encode_vulkan_context_descriptor(cx, value.context)?;
+    runtime::value::set_value(cx, &object, "context", field)?;
+    Ok(object)
+}
+
+/// `value` as a `D3d12DeviceContext`.
+pub(crate) fn encode_d3d12_device_context(cx: &mut Cx, value: api::gpu_device::D3d12DeviceContext) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
     let field = runtime::value::encode(cx, value.device)?;
     runtime::value::set_value(cx, &object, "device", field)?;
@@ -296,11 +309,7 @@ pub(crate) fn encode_gpu_device_capabilities(
 /// The module's functions, by their names in the native table.
 pub(crate) const FUNCTIONS: &[Export] = &[
     ("gpu_device_create", gpu_device_create),
-    ("gpu_device_wrap_vulkan", gpu_device_wrap_vulkan),
-    ("gpu_device_wrap_metal", gpu_device_wrap_metal),
-    ("gpu_device_wrap_d3d12", gpu_device_wrap_d3d12),
-    ("gpu_device_wrap_open_gl", gpu_device_wrap_open_gl),
-    ("gpu_device_wrap_web_gpu", gpu_device_wrap_web_gpu),
+    ("gpu_device_wrap", gpu_device_wrap),
     ("gpu_device_get_capabilities", gpu_device_get_capabilities),
     ("gpu_device_get_vulkan_context", gpu_device_get_vulkan_context),
     ("gpu_device_get_d3d12_context", gpu_device_get_d3d12_context),

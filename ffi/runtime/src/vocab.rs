@@ -141,15 +141,18 @@ impl WebObject {
 /// work it announces ([`Wake::queued`]), so that the host isn't woken for
 /// work it already took.
 #[derive(Clone, Default)]
-pub struct Wake {
-    notify: Option<mln_runtime::Wake>,
-    withdraw: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+pub struct Wake(Option<Arc<WakeCalls>>);
+
+/// What a wake that calls something calls.
+struct WakeCalls {
+    notify: Box<dyn Fn() + Send + Sync>,
+    withdraw: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Wake {
     /// The wake that calls `wake`, which returns quickly and doesn't block.
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { notify: Some(Arc::new(wake)), withdraw: None }
+        Self(Some(Arc::new(WakeCalls { notify: Box::new(wake), withdraw: None })))
     }
 
     /// The wake that calls `wake`, which queues a call of the host's, and
@@ -160,43 +163,65 @@ impl Wake {
         wake: impl Fn() + Send + Sync + 'static,
         withdraw: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
-        Self { notify: Some(Arc::new(wake)), withdraw: Some(Arc::new(withdraw)) }
+        Self(Some(Arc::new(WakeCalls { notify: Box::new(wake), withdraw: Some(Box::new(withdraw)) })))
     }
 
     /// The wake that calls nothing.
     #[must_use]
     pub const fn off() -> Self {
-        Self { notify: None, withdraw: None }
+        Self(None)
     }
 
     /// Whether the wake calls nothing.
     #[must_use]
     pub const fn is_off(&self) -> bool {
-        self.notify.is_none()
+        self.0.is_none()
     }
 
     /// The runtime's form of the wake, or none for a wake that calls
-    /// nothing.
+    /// nothing. The host's calls live as long as the runtime keeps it, or a
+    /// clone of this wake lives.
     pub(crate) fn runtime(&self) -> Option<mln_runtime::Wake> {
-        self.notify.clone()
+        let calls = Arc::clone(self.0.as_ref()?);
+        Some(Arc::new(move || (calls.notify)()))
+    }
+
+    /// The wake, without keeping the host's calls alive: it calls them while
+    /// the runtime, or a clone of this wake, keeps them.
+    pub(crate) fn downgrade(&self) -> WeakWake {
+        WeakWake(self.0.as_ref().map(Arc::downgrade))
     }
 
     /// Tells the host that work is ready.
     pub fn notify(&self) {
-        if let Some(wake) = &self.notify {
-            wake();
+        if let Some(calls) = &self.0 {
+            (calls.notify)();
         }
     }
+}
 
+/// A [`Wake`] that doesn't keep the host's calls alive, from
+/// [`Wake::downgrade`], so that the runtime's retirement of the wake lets
+/// them go.
+#[derive(Default)]
+pub(crate) struct WeakWake(Option<std::sync::Weak<WakeCalls>>);
+
+impl WeakWake {
     /// Runs `take`, which takes the work that the wake announces, with the
     /// wake's queued call withdrawn first, so that the call doesn't wake the
     /// host for work it already took: work that comes after the withdraw
-    /// queues it again. A `take` that fails leaves the call as it was.
+    /// queues it again. A `take` that fails leaves the call as it was. A
+    /// wake that the runtime retired withdraws nothing.
     pub(crate) fn answer<T>(&self, take: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let withdrawn = self.withdraw.as_ref().is_some_and(|withdraw| withdraw());
+        let calls = self.0.as_ref().and_then(std::sync::Weak::upgrade);
+        let withdrawn = calls.as_ref().and_then(|calls| calls.withdraw.as_ref()).is_some_and(|withdraw| withdraw());
+        drop(calls);
         let taken = take();
-        if taken.is_err() && withdrawn {
-            self.notify();
+        if taken.is_err()
+            && withdrawn
+            && let Some(calls) = self.0.as_ref().and_then(std::sync::Weak::upgrade)
+        {
+            (calls.notify)();
         }
         taken
     }

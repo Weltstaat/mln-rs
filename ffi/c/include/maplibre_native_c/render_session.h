@@ -32,6 +32,13 @@ extern "C" {
  */
 #define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE UINT64_C(0xFFFFFFFFFFFFFFFF)
 
+/**
+ * The token of the frame results of the demands of a session's frame pacing,
+ * which mln_render_session_set_frame_pacing() sets. Your own demands can't use
+ * it.
+ */
+#define MLN_FRAME_DEMAND_TOKEN_PACED UINT64_C(0xFFFFFFFFFFFFFFFE)
+
 /** Options for attaching a render session to a map. */
 typedef struct mln_render_session_attach_options {
   uint32_t size;
@@ -92,9 +99,9 @@ typedef struct mln_render_session_attach_options {
    * and its opaque file descriptor shares it across APIs when
    * mln_gpu_device_capabilities.depth_export_kinds has the ring's kind. Keeping
    * depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring
-   * keeps depth in the textures that you give it instead, and the other targets
-   * keep none, so an attach to them with
-   * mln_render_session_attach_options.keep_depth fails as unsupported.
+   * keeps depth in the textures that you give it instead, a DXGI exported ring
+   * on OpenGL keeps none, and the other targets keep none, so an attach to them
+   * with mln_render_session_attach_options.keep_depth fails as unsupported.
    */
   bool keep_depth;
 } mln_render_session_attach_options;
@@ -153,7 +160,10 @@ typedef uint32_t mln_frame_demand_flags;
 typedef struct mln_frame_demand {
   uint32_t size;
   mln_frame_demand_flags flags;
-  /** A value of your choice that the demand's frame result carries. */
+  /**
+   * A value of your choice that the demand's frame result carries, other than
+   * MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.
+   */
   uint64_t token;
 } mln_frame_demand;
 
@@ -238,6 +248,11 @@ typedef struct mln_render_frame_result {
   uint32_t size;
   mln_render_frame_result_fields fields;
   mln_render_result disposition;
+  /**
+   * The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
+   * session's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the
+   * session's demand of a still image.
+   */
   uint64_t token;
   /**
    * The map update that a rendered frame shows. The frame includes a command's
@@ -397,18 +412,19 @@ MLN_API mln_status mln_render_session_dispose(
 ) MLN_NOEXCEPT;
 
 /**
- * Gives the session a window, surface, or borrowed ring to render to in place
- * of its target, and resizes the map to it.
+ * Gives the session a window, surface, or ring to render to in place of its
+ * target, and resizes the map to it.
  *
  * Use it to give the session a target again after
  * mln_render_session_release_target(), to move it to another window or surface,
- * or to give a borrowed ring new textures, such as of a new size. The session
- * renders to `target` with the device that it attached with. Once the
- * replacement completes, the session no longer uses the old target. A borrowed
- * ring takes only a ring of the kind it attached with, with as many textures,
- * with depth textures only when it attached with them, and with the same
- * formats, final layouts, and owner. Release every acquired frame of a borrowed
- * ring first.
+ * or to give a ring new textures, such as of a new size. The session renders to
+ * `target` with the device that it attached with. Once the replacement
+ * completes, the session no longer uses the old target. A borrowed ring takes
+ * only a ring of the kind it attached with, with as many textures, with depth
+ * textures only when it attached with them, and with the same formats, final
+ * layouts, and owner. An exported ring takes only an exported ring of the kind
+ * it attached with, with as many textures, and allocates new ones of `target`'s
+ * size. Release every acquired frame of a ring first.
  *
  * For a borrowed ring, the replacement completes with a mln_gpu_sync: wait for
  * it before you reuse or destroy the textures that the new ring doesn't have,
@@ -420,16 +436,16 @@ MLN_API mln_status mln_render_session_dispose(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the target breaks a rule of its kind, when
- *   its size at the session's scale factor is too large, or when a borrowed
- *   ring gets more or fewer textures than it attached with, or depth textures
- *   but not one for each texture.
+ *   its size at the session's scale factor is too large, when a ring gets more
+ *   or fewer textures than it attached with, when a borrowed ring gets depth
+ *   textures but not one for each texture, or when an exported ring gets export
+ *   kinds without its own.
  * - MLN_STATUS_INVALID_STATE when a window is minimized or has no client area,
- *   or while you hold one of a borrowed ring's acquired frames.
- * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring, when `target` is offscreen or an exported ring, when a
- *   session that presents gets a borrowed ring or a borrowed ring gets anything
- *   else, or when no backend of this build renders to the target's kind. An
- *   exported ring takes a new size from mln_render_session_resize() instead.
+ *   or while you hold one of a ring's acquired frames.
+ * - MLN_STATUS_UNSUPPORTED when the session renders offscreen, when `target` is
+ *   offscreen, when a session that presents gets a ring, a borrowed ring gets
+ *   anything else, or an exported ring gets anything else, or when no backend
+ *   of this build renders to the target's kind.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client area
@@ -549,8 +565,8 @@ MLN_API mln_status mln_render_session_get_failure(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the token is
- *   MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE, or the flags both force and wait for an
- *   update.
+ *   MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE or MLN_FRAME_DEMAND_TOKEN_PACED, or the
+ *   flags both force and wait for an update.
  * - MLN_STATUS_TARGET_LOST when the session failed because it lost its target.
  * - MLN_STATUS_NATIVE_ERROR when the session failed for another reason.
  * - MLN_STATUS_INVALID_STATE when you detached, abandoned, released, or
@@ -564,9 +580,10 @@ MLN_API mln_status mln_render_session_demand_frame(
 /**
  * Paces the session's frames to the display.
  *
- * At the first display refresh after the session has something new to draw, the
- * library demands a frame without flags and with token 0, unless you demanded
- * one first. Each call replaces the session's pacing, which
+ * At the first display refresh after the session has something new to draw (or
+ * immediately when an update lands just after an active follow-up refresh), the
+ * library demands a frame without flags and with MLN_FRAME_DEMAND_TOKEN_PACED,
+ * unless you demanded one first. Each call replaces the session's pacing, which
  * mln_render_session_stop_frame_pacing() stops. You can call it once the attach
  * call returns.
  *
@@ -692,8 +709,7 @@ MLN_API mln_status mln_render_session_resize(
  * returns.
  *
  * Returns:
- * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring.
+ * - MLN_STATUS_UNSUPPORTED when the session renders offscreen.
  *
  * Completes with:
  * - MLN_STATUS_TARGET_LOST when the session loses its target before the release

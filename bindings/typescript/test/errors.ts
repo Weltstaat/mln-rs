@@ -55,7 +55,7 @@ test("each error kind that a call reports is a MapLibreError of it", async () =>
         await released.release();
       },
     ],
-    ["unsupported", () => GpuDevice.wrapWebGpu({ device: {} })],
+    ["unsupported", () => GpuDevice.wrap({ kind: "web-gpu", device: {} })],
     ["failed", async () => native.testingFailed("no luck")],
     [
       "cancelled",

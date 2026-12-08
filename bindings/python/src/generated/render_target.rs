@@ -221,27 +221,6 @@ pub(crate) fn decode_web_gl_context_descriptor(
     })
 }
 
-/// `value`, an instance of one of `OpenGlContextDescriptor`'s classes.
-pub(crate) fn decode_open_gl_context_descriptor(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::render_target::OpenGlContextDescriptor> {
-    let py = value.py();
-    if value.is_instance(wgl_context_descriptor_class(py)?)? {
-        return Ok(api::render_target::OpenGlContextDescriptor::Wgl(decode_wgl_context_descriptor(value, name)?));
-    }
-
-    if value.is_instance(egl_context_descriptor_class(py)?)? {
-        return Ok(api::render_target::OpenGlContextDescriptor::Egl(decode_egl_context_descriptor(value, name)?));
-    }
-
-    if value.is_instance(web_gl_context_descriptor_class(py)?)? {
-        return Ok(api::render_target::OpenGlContextDescriptor::WebGl(decode_web_gl_context_descriptor(value, name)?));
-    }
-
-    Err(runtime::value::type_error(value, name, "a OpenGlContextDescriptor"))
-}
-
 /// The class `mln.render_target.GpuExportKind`.
 pub(crate) fn gpu_export_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();

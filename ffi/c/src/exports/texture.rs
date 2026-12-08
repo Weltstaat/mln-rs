@@ -8,19 +8,19 @@ use core::ptr::null_mut;
 use mln_ffi_runtime::api::render_session::{AcquiredFrame, RenderSession};
 use mln_ffi_runtime::api::style::PremultipliedRgba8Image;
 use mln_ffi_runtime::api::texture::{
-    AndroidHardwareBufferFrame, D3d12TextureFrame, DmaBufFrame, DmaBufPlane, DxgiSharedTextureFrame, IoSurfaceFrame,
-    MetalTextureFrame, OpaqueFdDepth, OpaqueFdFrame, OpenGlTextureFrame, VulkanTextureFrame, WebGlTextureFrame,
-    WebGpuTextureFrame,
+    AcquiredFrameInfo, AndroidHardwareBufferFrame, D3d12TextureFrame, DmaBufFrame, DmaBufPlane, DxgiSharedTextureFrame,
+    IoSurfaceFrame, MetalTextureFrame, OpaqueFdDepth, OpaqueFdFrame, OpenGlTextureFrame, VulkanTextureFrame,
+    WebGlTextureFrame, WebGpuTextureFrame,
 };
 
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_OPAQUE_FD_FRAME_DEPTH, mln_acquired_frame, mln_android_hardware_buffer_frame, mln_completion,
-    mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame,
-    mln_io_surface_frame, mln_metal_texture_frame, mln_opaque_fd_depth, mln_opaque_fd_frame, mln_open_gl_texture_frame,
-    mln_premultiplied_rgba8_image, mln_render_session, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame,
-    mln_web_gpu_texture_frame,
+    MLN_OPAQUE_FD_FRAME_DEPTH, mln_acquired_frame, mln_acquired_frame_info, mln_android_hardware_buffer_frame,
+    mln_completion, mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane,
+    mln_dxgi_shared_texture_frame, mln_io_surface_frame, mln_metal_texture_frame, mln_opaque_fd_depth,
+    mln_opaque_fd_frame, mln_open_gl_texture_frame, mln_premultiplied_rgba8_image, mln_render_session, mln_status,
+    mln_vulkan_texture_frame, mln_web_gl_texture_frame, mln_web_gpu_texture_frame,
 };
 use crate::lend::{self, Memory};
 use crate::{abi, handles};
@@ -36,15 +36,23 @@ pub(crate) fn encode_premultiplied_rgba8_image(
     mln_premultiplied_rgba8_image { size: 0, width, height, stride, pixels, byte_length }
 }
 
-/// Encodes a `mln_metal_texture_frame` for the caller. Its `size` stays the caller's, as
+/// Encodes a `mln_acquired_frame_info` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-pub(crate) fn encode_metal_texture_frame(value: MetalTextureFrame) -> mln_metal_texture_frame {
-    mln_metal_texture_frame {
+pub(crate) fn encode_acquired_frame_info(value: AcquiredFrameInfo) -> mln_acquired_frame_info {
+    mln_acquired_frame_info {
         size: 0,
         width: value.width,
         height: value.height,
         scale_factor: value.scale_factor,
         slot: value.slot,
+    }
+}
+
+/// Encodes a `mln_metal_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_metal_texture_frame(value: MetalTextureFrame) -> mln_metal_texture_frame {
+    mln_metal_texture_frame {
+        size: 0,
         texture: value.texture.as_ptr(),
         device: value.device.as_ptr(),
         pixel_format: value.pixel_format,
@@ -58,10 +66,6 @@ pub(crate) fn encode_metal_texture_frame(value: MetalTextureFrame) -> mln_metal_
 pub(crate) fn encode_vulkan_texture_frame(value: VulkanTextureFrame) -> mln_vulkan_texture_frame {
     mln_vulkan_texture_frame {
         size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         image: value.image.0.get(),
         image_view: value.image_view.0.get(),
         device: value.device.as_ptr(),
@@ -79,10 +83,6 @@ pub(crate) fn encode_vulkan_texture_frame(value: VulkanTextureFrame) -> mln_vulk
 pub(crate) fn encode_open_gl_texture_frame(value: OpenGlTextureFrame) -> mln_open_gl_texture_frame {
     mln_open_gl_texture_frame {
         size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         texture: value.texture.get(),
         target: value.target,
         depth_texture: if let Some(value) = value.depth_texture { value.get() } else { 0 },
@@ -95,10 +95,6 @@ pub(crate) fn encode_open_gl_texture_frame(value: OpenGlTextureFrame) -> mln_ope
 pub(crate) fn encode_web_gl_texture_frame(value: WebGlTextureFrame) -> mln_web_gl_texture_frame {
     mln_web_gl_texture_frame {
         size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         texture: value.texture.get(),
         target: value.target,
         depth_texture: if let Some(value) = value.depth_texture { value.get() } else { 0 },
@@ -111,14 +107,9 @@ pub(crate) fn encode_web_gpu_texture_frame(
     value: WebGpuTextureFrame,
     memory: &mut Memory,
 ) -> mln_web_gpu_texture_frame {
-    let WebGpuTextureFrame { width, height, scale_factor, slot, texture, device, format, depth_texture, depth_format } =
-        value;
+    let WebGpuTextureFrame { texture, device, format, depth_texture, depth_format } = value;
     mln_web_gpu_texture_frame {
         size: 0,
-        width,
-        height,
-        scale_factor,
-        slot,
         texture: texture.get(),
         device: device.get(),
         format: memory.text(&format),
@@ -130,22 +121,15 @@ pub(crate) fn encode_web_gpu_texture_frame(
 /// Encodes a `mln_io_surface_frame` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
 pub(crate) fn encode_io_surface_frame(value: IoSurfaceFrame) -> mln_io_surface_frame {
-    mln_io_surface_frame {
-        size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
-        surface: value.surface.as_ptr(),
-    }
+    mln_io_surface_frame { size: 0, surface: value.surface.as_ptr() }
 }
 
 /// Encodes a `mln_dma_buf_frame` for the caller, copying what it points to into `memory`. Its
 /// `size` stays the caller's, as `abi::write_sized` writes it.
 pub(crate) fn encode_dma_buf_frame(value: DmaBufFrame, memory: &mut Memory) -> mln_dma_buf_frame {
-    let DmaBufFrame { width, height, scale_factor, slot, fourcc, modifier, planes } = value;
+    let DmaBufFrame { fourcc, modifier, planes } = value;
     let (planes, plane_count) = memory.list(planes, |value, _| encode_dma_buf_plane(value));
-    mln_dma_buf_frame { size: 0, width, height, scale_factor, slot, fourcc, modifier, planes, plane_count }
+    mln_dma_buf_frame { size: 0, fourcc, modifier, planes, plane_count }
 }
 
 /// Encodes a `mln_android_hardware_buffer_frame` for the caller. Its `size` stays the caller's, as
@@ -153,14 +137,7 @@ pub(crate) fn encode_dma_buf_frame(value: DmaBufFrame, memory: &mut Memory) -> m
 pub(crate) fn encode_android_hardware_buffer_frame(
     value: AndroidHardwareBufferFrame,
 ) -> mln_android_hardware_buffer_frame {
-    mln_android_hardware_buffer_frame {
-        size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
-        buffer: value.buffer.as_ptr(),
-    }
+    mln_android_hardware_buffer_frame { size: 0, buffer: value.buffer.as_ptr() }
 }
 
 /// Encodes a `mln_d3d12_texture_frame` for the caller. Its `size` stays the caller's, as
@@ -168,10 +145,6 @@ pub(crate) fn encode_android_hardware_buffer_frame(
 pub(crate) fn encode_d3d12_texture_frame(value: D3d12TextureFrame) -> mln_d3d12_texture_frame {
     mln_d3d12_texture_frame {
         size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         resource: value.resource.as_ptr(),
         device: value.device.as_ptr(),
         format: value.format,
@@ -185,15 +158,7 @@ pub(crate) fn encode_d3d12_texture_frame(value: D3d12TextureFrame) -> mln_d3d12_
 /// Encodes a `mln_dxgi_shared_texture_frame` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
 pub(crate) fn encode_dxgi_shared_texture_frame(value: DxgiSharedTextureFrame) -> mln_dxgi_shared_texture_frame {
-    mln_dxgi_shared_texture_frame {
-        size: 0,
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
-        format: value.format,
-        handle: value.handle.as_ptr(),
-    }
+    mln_dxgi_shared_texture_frame { size: 0, format: value.format, handle: value.handle.as_ptr() }
 }
 
 /// Encodes a `mln_opaque_fd_frame` for the caller. Its `size` stays the caller's, as
@@ -202,10 +167,6 @@ pub(crate) fn encode_opaque_fd_frame(value: OpaqueFdFrame) -> mln_opaque_fd_fram
     mln_opaque_fd_frame {
         size: 0,
         fields: if value.depth.is_some() { MLN_OPAQUE_FD_FRAME_DEPTH } else { 0 },
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         fd: value.fd,
         allocation_size: value.allocation_size,
         dedicated: value.dedicated,
@@ -263,6 +224,30 @@ pub(crate) unsafe extern "C" fn mln_render_session_read_texture(
     })
 }
 
+/// Reads the size, scale factor, and ring slot of the frame's texture.
+///
+/// It succeeds until you release or discard the frame, whatever the session's state.
+///
+/// # Safety
+///
+/// `out_info` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_info(
+    frame: mln_acquired_frame,
+    out_info: *mut mln_acquired_frame_info,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_info) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let info = frame.get_info()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_info, &encode_acquired_frame_info(info)) }?;
+        Ok(())
+    })
+}
+
 /// Gets the Metal texture of the frame.
 ///
 /// It gets a borrowed ring's texture, or an exported ring's on a Metal device: the texture of the
@@ -298,9 +283,11 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_metal_texture(
 ///
 /// It gets a borrowed ring's image, or an exported ring's on a Vulkan device: the image whose
 /// memory the ring shares, and the frame's depth image with
-/// `mln_render_session_attach_options.keep_depth`. An exported ring's frame releases them to
-/// `VK_QUEUE_FAMILY_EXTERNAL`, so acquire them from there. Wait for
-/// `mln_acquired_frame_get_producer_sync()` before you use them.
+/// `mln_render_session_attach_options.keep_depth`. A borrowed ring's frame leaves them with the
+/// queue family that its `mln_vulkan_image_owner` names. An exported ring's frame releases them to
+/// `VK_QUEUE_FAMILY_FOREIGN_EXT` for Android hardware buffers, and for dmabufs on a device with
+/// `VK_EXT_queue_family_foreign`, and to `VK_QUEUE_FAMILY_EXTERNAL` otherwise. Acquire them from
+/// that queue family. Wait for `mln_acquired_frame_get_producer_sync()` before you use them.
 ///
 /// The image, view, and device stay valid until you release or discard the frame, or the session is
 /// abandoned or disposed. A view from `mln_acquired_frame_view_begin()` keeps them valid until it
@@ -328,12 +315,12 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_vulkan_texture(
 
 /// Gets the OpenGL texture of the frame.
 ///
-/// It gets a borrowed ring's texture, or an exported ring's on an OpenGL device: the texture of the
-/// dmabuf that `mln_acquired_frame_get_dma_buf()` gets, and the frame's depth texture with
-/// `mln_render_session_attach_options.keep_depth`, in the device's share group. An exported ring's
-/// textures hold the frame upside down from OpenGL's rows, top row first, as a dmabuf's readers
-/// take it, so negate clip y to draw into them. Wait for `mln_acquired_frame_get_producer_sync()`
-/// before you use them.
+/// It gets a borrowed ring's texture, or an exported ring's on an OpenGL device whose shared memory
+/// stays bound as an OpenGL texture while acquired (a dmabuf or an Android hardware buffer), and
+/// the frame's depth texture with `mln_render_session_attach_options.keep_depth`, in the device's
+/// share group. An exported ring's textures hold the frame upside down from OpenGL's rows, top row
+/// first, as the exported buffer's readers take it, so negate clip y to draw into them. Wait for
+/// `mln_acquired_frame_get_producer_sync()` before you use them.
 ///
 /// The textures stay valid until you release or discard the frame, or the session is abandoned or
 /// disposed. A view from `mln_acquired_frame_view_begin()` keeps them valid until it ends.

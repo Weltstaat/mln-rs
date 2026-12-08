@@ -1841,7 +1841,7 @@ mod map_options_imp {
 
     impl Default for MapOptions {
         fn default() -> Self {
-            Self(crate::runtime::options::Store::new(9))
+            Self(crate::runtime::options::Store::new(10))
         }
     }
 
@@ -1862,6 +1862,7 @@ mod map_options_imp {
         crate::runtime::options::Property::IsSet(7),
         crate::runtime::options::Property::Value(8),
         crate::runtime::options::Property::IsSet(8),
+        crate::runtime::options::Property::Value(9),
     ];
 
     #[glib::object_subclass]
@@ -1910,6 +1911,7 @@ mod map_options_imp {
                         .default_value(defaults.terrain_drape_memory_limit.unwrap_or_default())
                         .build(),
                     glib::ParamSpecBoolean::builder("terrain-drape-memory-limit-set").build(),
+                    glib::ParamSpecString::builder("text-language").build(),
                 ]
             });
             &SPECS
@@ -2018,6 +2020,9 @@ pub(crate) fn decode_map_options_object(
     if let Some(value) = store.value(8) {
         decoded.terrain_drape_memory_limit =
             Some(crate::runtime::options::get::<u64>(&value, name.field("terrain_drape_memory_limit"))?);
+    }
+    if let Some(value) = store.value(9) {
+        decoded.text_language = crate::runtime::options::get::<Option<String>>(&value, name.field("text_language"))?;
     }
     Ok(decoded)
 }

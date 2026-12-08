@@ -2661,6 +2661,28 @@
       ]
     },
     {
+      "id": "gesture_confirm_tap",
+      "module": "gesture",
+      "rust": "gesture::GestureConfirmTap",
+      "c": {
+        "name": "mln_gesture_confirm_tap",
+        "receiver": "tap"
+      },
+      "doc": {
+        "summary": "Confirms the pending tap of pointer `id` as a [[gesture_event.single_tap]] now, so that later presses don't pair with it into a double tap or a double-tap drag. Confirmations match by pointer ID, so don't reuse an ID across taps while an earlier tap's confirmation may still arrive."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ]
+    },
+    {
       "id": "gesture_input",
       "module": "gesture",
       "rust": "gesture::GestureInput",
@@ -2772,6 +2794,17 @@
           },
           "doc": {
             "summary": "Resolves a pointer's [[gesture_drag_action.defer]] with a concrete drag action, before its slop is crossed or in response to a [[gesture_event.drag_pending]]. Ignored when the pointer is no longer waiting on a decision."
+          }
+        },
+        {
+          "name": "confirm_tap",
+          "value": 10,
+          "c": "MLN_GESTURE_INPUT_KIND_CONFIRM_TAP",
+          "payload": {
+            "ref": "gesture_confirm_tap"
+          },
+          "doc": {
+            "summary": "Confirms a pending tap at once, reporting [[gesture_event.single_tap]] now instead of waiting for the double-tap interval, and keeping a later press from pairing with it. Ignored when that tap is no longer pending."
           }
         }
       ]
@@ -2997,7 +3030,7 @@
             "ref": "gesture_tap"
           },
           "doc": {
-            "summary": "A tap confirmed not to be the first tap of a double tap or double-tap drag, once the double-tap interval elapses, or immediately on lift when that interval is zero, or when a later press can't pair with it."
+            "summary": "A tap confirmed not to be the first tap of a double tap or double-tap drag, once the double-tap interval elapses, or immediately on lift when that interval is zero, when the host sends [[gesture_input.confirm_tap]], or when a later press can't pair with it."
           }
         },
         {
@@ -3047,7 +3080,7 @@
           "value": 2,
           "c": "MLN_GESTURE_NEXT_TICK_AT",
           "doc": {
-            "summary": "At the [[gesture_result.next_tick_ms|time]], on the inputs' clock: when a press becomes a long press, or idle deltas end."
+            "summary": "At the [[gesture_result.next_tick_ms|time]], on the inputs' clock: when a press becomes a long press, a pending tap confirms as a single tap, or idle deltas end."
           }
         }
       ]
@@ -3279,59 +3312,18 @@
       ]
     },
     {
-      "id": "vulkan_device_options",
+      "id": "vulkan_context_descriptor",
       "module": "gpu_device",
-      "rust": "gpu_device::VulkanDeviceOptions",
+      "rust": "gpu_device::VulkanContextDescriptor",
       "c": {
-        "name": "mln_vulkan_device_options",
-        "receiver": "options"
-      },
-      "doc": {
-        "summary": "Options for [[gpu_device.wrap_vulkan]]."
-      },
-      "kind": "options",
-      "sized": true,
-      "fields": [
-        {
-          "name": "enabled_extensions",
-          "type": {
-            "list": "string"
-          },
-          "bit": null,
-          "c": {
-            "count": "enabled_extension_count"
-          },
-          "doc": {
-            "summary": "The names of the device extensions that you enabled on the context's device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask a device which extensions it has, so the device offers the export kinds and [[gpu_sync_kind.sync_fd]] only when the extensions that they need are listed here, and none of them when the list is empty."
-          }
-        },
-        {
-          "name": "queue_lock",
-          "type": {
-            "optional": {
-              "ref": "queue_lock"
-            }
-          },
-          "bit": null,
-          "doc": {
-            "summary": "Your lock on the context's graphics queue, when you submit to it yourself."
-          }
-        }
-      ]
-    },
-    {
-      "id": "vulkan_device_descriptor",
-      "module": "gpu_device",
-      "rust": "gpu_device::VulkanDeviceDescriptor",
-      "c": {
-        "name": "mln_vulkan_device_descriptor",
+        "name": "mln_vulkan_context_descriptor",
         "receiver": "descriptor"
       },
       "doc": {
-        "summary": "Your Vulkan instance, device, and graphics queue, as [[gpu_device.wrap_vulkan]] takes them and [[gpu_device.get_vulkan_context]] reports them."
+        "summary": "Your Vulkan instance, device, and graphics queue, as a [[vulkan_device_descriptor|Vulkan device descriptor]] takes them and [[gpu_device.get_vulkan_context]] reports them."
       },
       "kind": "record",
-      "sized": true,
+      "sized": false,
       "fields": [
         {
           "name": "instance",
@@ -3358,7 +3350,7 @@
           "name": "graphics_queue",
           "type": "native_pointer",
           "doc": {
-            "summary": "A `VkQueue` from [[vulkan_device_descriptor.graphics_queue_family_index]] that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
+            "summary": "A `VkQueue` from [[vulkan_context_descriptor.graphics_queue_family_index]] that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
           }
         },
         {
@@ -3388,24 +3380,36 @@
       ]
     },
     {
-      "id": "web_gpu_device_descriptor",
+      "id": "vulkan_device_descriptor",
       "module": "gpu_device",
-      "rust": "gpu_device::WebGpuDeviceDescriptor",
+      "rust": "gpu_device::VulkanDeviceDescriptor",
       "c": {
-        "name": "mln_web_gpu_device_descriptor",
+        "name": "mln_vulkan_device_descriptor",
         "receiver": "descriptor"
       },
       "doc": {
-        "summary": "Your WebGPU device, for [[gpu_device.wrap_web_gpu]]."
+        "summary": "Your Vulkan device and queue, for [[gpu_device.wrap]].",
+        "body": "The device must have the extensions that its sessions use enabled:\n`VK_KHR_swapchain` for windows and Vulkan surfaces,\n`VK_KHR_external_semaphore_fd` for [[gpu_sync_kind.sync_fd]],\n`VK_KHR_external_memory_fd` for [[gpu_export_kind.opaque_fd]], and that with\n`VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for\n[[gpu_export_kind.dma_buf]]. List the ones you enabled in\n[[vulkan_device_descriptor.enabled_extensions]]. When the GPU supports\ntimeline semaphores, also enable the `timelineSemaphore` feature, of Vulkan\n1.2 or `VK_KHR_timeline_semaphore`: the device offers\n[[gpu_sync_kind.vulkan_timeline_semaphore]] wherever the GPU supports it."
       },
       "kind": "record",
-      "sized": true,
+      "sized": false,
       "fields": [
         {
-          "name": "device",
-          "type": "web_object",
+          "name": "context",
+          "type": {
+            "ref": "vulkan_context_descriptor"
+          }
+        },
+        {
+          "name": "enabled_extensions",
+          "type": {
+            "list": "string"
+          },
+          "c": {
+            "count": "enabled_extension_count"
+          },
           "doc": {
-            "summary": "Your `GPUDevice`. Sessions submit to its `queue`."
+            "summary": "The names of the device extensions that you enabled on the context's device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask a device which extensions it has, so the device offers the export kinds and [[gpu_sync_kind.sync_fd]] only when the extensions that they need are listed here, and none of them when the list is empty."
           }
         }
       ]
@@ -3419,10 +3423,10 @@
         "receiver": "descriptor"
       },
       "doc": {
-        "summary": "Your Metal device and command queue, for [[gpu_device.wrap_metal]]."
+        "summary": "Your Metal device and command queue, for [[gpu_device.wrap]]."
       },
       "kind": "record",
-      "sized": true,
+      "sized": false,
       "fields": [
         {
           "name": "device",
@@ -3437,7 +3441,7 @@
             "optional": "native_pointer"
           },
           "doc": {
-            "summary": "Your `MTLCommandQueue` on `device`, or none for a queue of the library's. With your queue, borrowed rings can use [[gpu_sync_kind.queue_order]]."
+            "summary": "Your `MTLCommandQueue` on `device`, or none for a queue of the library's. With your queue, borrowed and exported rings can use [[gpu_sync_kind.queue_order]]."
           }
         }
       ]
@@ -3451,10 +3455,10 @@
         "receiver": "descriptor"
       },
       "doc": {
-        "summary": "Your D3D12 device and direct command queue, as [[gpu_device.wrap_d3d12]] takes them and [[gpu_device.get_d3d12_context]] reports them."
+        "summary": "Your D3D12 device and direct command queue, for [[gpu_device.wrap]]."
       },
       "kind": "record",
-      "sized": true,
+      "sized": false,
       "fields": [
         {
           "name": "device",
@@ -3467,7 +3471,239 @@
           "name": "command_queue",
           "type": "native_pointer",
           "doc": {
-            "summary": "Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`, which sessions on the device submit to. Submit your reads of a borrowed ring's textures to it for [[gpu_sync_kind.queue_order]]."
+            "summary": "Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`, which sessions on the device submit to. Submit your reads of a borrowed or exported ring's textures to it for [[gpu_sync_kind.queue_order]]."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gpu_context_descriptor",
+      "module": "gpu_device",
+      "rust": "gpu_device::WebGpuContextDescriptor",
+      "c": {
+        "name": "mln_web_gpu_context_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your WebGPU device, for [[gpu_device.wrap]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "device",
+          "type": "web_object",
+          "doc": {
+            "summary": "Your `GPUDevice`. Sessions submit to its `queue`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "gpu_device_descriptor",
+      "module": "gpu_device",
+      "rust": "gpu_device::GpuDeviceDescriptor",
+      "c": {
+        "name": "mln_gpu_device_descriptor",
+        "receiver": "descriptor",
+        "kind": "mln_gpu_device_kind",
+        "data": "mln_gpu_device_descriptor_data"
+      },
+      "doc": {
+        "summary": "Your GPU device or graphics context, for [[gpu_device.wrap]]: one kind of device, and its descriptor."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": true,
+      "variants": [
+        {
+          "name": "vulkan",
+          "value": 1,
+          "c": "MLN_GPU_DEVICE_KIND_VULKAN",
+          "payload": {
+            "ref": "vulkan_device_descriptor"
+          },
+          "platforms": [
+            "android",
+            "freebsd",
+            "linux",
+            "macos",
+            "ohos",
+            "windows"
+          ],
+          "doc": {
+            "summary": "Your Vulkan device and graphics queue."
+          }
+        },
+        {
+          "name": "metal",
+          "value": 2,
+          "c": "MLN_GPU_DEVICE_KIND_METAL",
+          "payload": {
+            "ref": "metal_device_descriptor"
+          },
+          "platforms": [
+            "ios",
+            "macos",
+            "tvos",
+            "visionos"
+          ],
+          "doc": {
+            "summary": "Your Metal device and optional command queue."
+          }
+        },
+        {
+          "name": "d3d12",
+          "value": 3,
+          "c": "MLN_GPU_DEVICE_KIND_D3D12",
+          "payload": {
+            "ref": "d3d12_device_descriptor"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "doc": {
+            "summary": "Your D3D12 device and direct command queue."
+          }
+        },
+        {
+          "name": "wgl",
+          "value": 4,
+          "c": "MLN_GPU_DEVICE_KIND_WGL",
+          "payload": {
+            "ref": "wgl_context_descriptor"
+          },
+          "platforms": [
+            "windows"
+          ],
+          "doc": {
+            "summary": "Your WGL context, which each session's context shares objects with."
+          }
+        },
+        {
+          "name": "egl",
+          "value": 5,
+          "c": "MLN_GPU_DEVICE_KIND_EGL",
+          "payload": {
+            "ref": "egl_context_descriptor"
+          },
+          "platforms": [
+            "android",
+            "freebsd",
+            "linux",
+            "macos",
+            "ohos"
+          ],
+          "doc": {
+            "summary": "Your EGL context, which each session's context shares objects with."
+          }
+        },
+        {
+          "name": "web_gl",
+          "value": 6,
+          "c": "MLN_GPU_DEVICE_KIND_WEB_GL",
+          "payload": {
+            "ref": "web_gl_context_descriptor"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "Your WebGL2 context."
+          }
+        },
+        {
+          "name": "web_gpu",
+          "value": 7,
+          "c": "MLN_GPU_DEVICE_KIND_WEB_GPU",
+          "payload": {
+            "ref": "web_gpu_context_descriptor"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "Your WebGPU device."
+          }
+        }
+      ]
+    },
+    {
+      "id": "gpu_device_wrap_options",
+      "module": "gpu_device",
+      "rust": "gpu_device::GpuDeviceWrapOptions",
+      "c": {
+        "name": "mln_gpu_device_wrap_options",
+        "receiver": "options"
+      },
+      "doc": {
+        "summary": "Options for [[gpu_device.wrap]]."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "queue_lock",
+          "type": {
+            "optional": {
+              "ref": "queue_lock"
+            }
+          },
+          "bit": null,
+          "doc": {
+            "summary": "Your lock on a Vulkan context's graphics queue, when you submit to it yourself. Only a Vulkan device takes one."
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_device_context",
+      "module": "gpu_device",
+      "rust": "gpu_device::VulkanDeviceContext",
+      "c": {
+        "name": "mln_vulkan_device_context",
+        "receiver": "context"
+      },
+      "doc": {
+        "summary": "The Vulkan objects of a device, as [[gpu_device.get_vulkan_context]] reports them."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "context",
+          "type": {
+            "ref": "vulkan_context_descriptor"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_device_context",
+      "module": "gpu_device",
+      "rust": "gpu_device::D3d12DeviceContext",
+      "c": {
+        "name": "mln_d3d12_device_context",
+        "receiver": "context"
+      },
+      "doc": {
+        "summary": "The D3D12 objects of a device, as [[gpu_device.get_d3d12_context]] reports them."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `ID3D12Device`."
+          }
+        },
+        {
+          "name": "command_queue",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT`, which sessions on the device submit to."
           }
         }
       ]
@@ -5318,6 +5554,16 @@
           "doc": {
             "summary": "The most GPU memory, in bytes, for the layers drawn over the terrain. Past it, the terrain farthest from the center of the view looks blurrier. Without it, there's no limit."
           }
+        },
+        {
+          "name": "text_language",
+          "type": {
+            "optional": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`. Fonts that draw some letters in forms of their own for a language, such as Serbian Cyrillic's or Traditional Chinese's, draw the text in that language's forms. It applies to the text that the map shapes with font files: a style's `font-faces`, the [[map_options.fallback_font_faces|fallback font faces]] and the system's fonts. Without it, each font's default forms."
+          }
         }
       ]
     },
@@ -7124,7 +7370,7 @@
           },
           "bit": null,
           "doc": {
-            "summary": "Whether an exported ring keeps the depth and stencil of each frame for you, so that you can draw into the frame depth-tested against the map, as its [[frame_projection]] says. An acquired frame's getter of the device's API, such as its Vulkan texture's, gets the frame's depth texture on the device, and its opaque file descriptor shares it across APIs when [[gpu_device_capabilities.depth_export_kinds]] has the ring's kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth in the textures that you give it instead, and the other targets keep none, so an attach to them with [[render_session_attach_options.keep_depth]] fails as unsupported."
+            "summary": "Whether an exported ring keeps the depth and stencil of each frame for you, so that you can draw into the frame depth-tested against the map, as its [[frame_projection]] says. An acquired frame's getter of the device's API, such as its Vulkan texture's, gets the frame's depth texture on the device, and its opaque file descriptor shares it across APIs when [[gpu_device_capabilities.depth_export_kinds]] has the ring's kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps depth in the textures that you give it instead, a DXGI exported ring on OpenGL keeps none, and the other targets keep none, so an attach to them with [[render_session_attach_options.keep_depth]] fails as unsupported."
           }
         }
       ]
@@ -7306,7 +7552,7 @@
             "prim": "u64"
           },
           "doc": {
-            "summary": "A value of your choice that the demand's frame result carries."
+            "summary": "A value of your choice that the demand's frame result carries, other than [[frame_demand_token_still_image]] and [[frame_demand_token_paced]]."
           }
         }
       ]
@@ -7436,6 +7682,9 @@
           "name": "token",
           "type": {
             "prim": "u64"
+          },
+          "doc": {
+            "summary": "The token of your demand, [[frame_demand_token_paced]] for a demand of the session's frame pacing, or [[frame_demand_token_still_image]] for the session's demand of a still image."
           }
         },
         {
@@ -8232,7 +8481,7 @@
         "receiver": "lock"
       },
       "doc": {
-        "summary": "Your lock on a Vulkan queue that you and the render sessions of a GPU device all submit to, for [[gpu_device_options.queue_lock]] and [[vulkan_device_options.queue_lock]].",
+        "summary": "Your lock on a Vulkan queue that you and the render sessions of a GPU device all submit to, for [[gpu_device_options.queue_lock]] and [[gpu_device_wrap_options.queue_lock]].",
         "body": "Give every device that wraps the queue the same lock. A device drops the\nlock once the device and every session on it are gone."
       },
       "kind": "registration",
@@ -8344,71 +8593,6 @@
           "type": "web_object",
           "doc": {
             "summary": "Your `WebGL2RenderingContext`."
-          }
-        }
-      ]
-    },
-    {
-      "id": "open_gl_context_descriptor",
-      "module": "render_target",
-      "rust": "render_target::OpenGlContextDescriptor",
-      "c": {
-        "name": "mln_open_gl_context_descriptor",
-        "receiver": "descriptor",
-        "kind": "mln_open_gl_context_platform",
-        "data": "mln_open_gl_context_descriptor_data"
-      },
-      "doc": {
-        "summary": "Your OpenGL context, for [[gpu_device.wrap_open_gl]]: the root of the share group that the device's sessions join, by the platform API that provides it."
-      },
-      "kind": "union",
-      "repr": "u32",
-      "sized": false,
-      "variants": [
-        {
-          "name": "wgl",
-          "value": 1,
-          "c": "MLN_OPEN_GL_CONTEXT_PLATFORM_WGL",
-          "payload": {
-            "ref": "wgl_context_descriptor"
-          },
-          "platforms": [
-            "windows"
-          ],
-          "doc": {
-            "summary": "A WGL context, on Windows."
-          }
-        },
-        {
-          "name": "egl",
-          "value": 2,
-          "c": "MLN_OPEN_GL_CONTEXT_PLATFORM_EGL",
-          "payload": {
-            "ref": "egl_context_descriptor"
-          },
-          "platforms": [
-            "android",
-            "freebsd",
-            "linux",
-            "macos",
-            "ohos"
-          ],
-          "doc": {
-            "summary": "An EGL context."
-          }
-        },
-        {
-          "name": "web_gl",
-          "value": 3,
-          "c": "MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL",
-          "payload": {
-            "ref": "web_gl_context_descriptor"
-          },
-          "platforms": [
-            "web"
-          ],
-          "doc": {
-            "summary": "A WebGL2 context, in a browser."
           }
         }
       ]
@@ -9826,7 +10010,7 @@
       },
       "doc": {
         "summary": "A ring of textures that the session allocates on its device and shares with you, in one of the ways that you can import.",
-        "body": "Each texture has the size in pixels of [[exported_ring_target.logical_size]]\nat the map's scale factor. A resize of the session gives the ring textures\nof the new size, and a frame that you hold keeps its texture of the old size\nuntil you release or discard it.\n\nThe ring shares its textures in the first kind of\n[[exported_ring_target.export_kinds]] that the device exports, in this order,\nand the session's capabilities report it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  An acquired frame gives its surface.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  [[exported_ring_target.android_hardware_buffer_usage]]. An\n  acquired frame gives its buffer.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan device, and\n  committed D3D12 resources in a shared heap on a D3D12 device, which each\n  frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12\n  device of the same adapter, which you pick with the device options'\n  adapter LUID. An acquired frame gives its texture, and on a D3D12 device\n  its resource.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  [[exported_ring_target.dma_buf_formats]]. An acquired frame gives its\n  buffer.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with the\n  device options' adapter UUID set to your context's `GL_DEVICE_UUID_EXT`.\n  An acquired frame gives its memory.\n\nA device's capabilities report the kinds that it exports. Attach with the\nsession driven by a core worker. Without a device, the session renders on\nthe first of the platform's backends whose device exports one of\n[[exported_ring_target.export_kinds]].\n\nEach frame hands over finished on the CPU, or with the GPU synchronization\nthat crosses APIs on its platform: a Metal shared event for an IOSurface, a\nD3D12 fence for a DXGI shared texture, and a sync file descriptor for the\nothers, where the device has them. For a reader that waits on neither, such\nas a Wayland compositor without explicit synchronization or Flutter's\n`copyPixelBuffer`, leave them out of the producer sync kinds of the attach\noptions, so that each frame finishes before you acquire it, and release each frame only once the\nreader is done with its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
+        "body": "Each texture has the size in pixels of [[exported_ring_target.logical_size]]\nat the map's scale factor. A resize of the session gives the ring textures\nof the new size, and a frame that you hold keeps its texture of the old size\nuntil you release or discard it.\n\nThe ring shares its textures in the first kind of\n[[exported_ring_target.export_kinds]] that the device exports, in this order,\nand the session's capabilities report it:\n\n- [[gpu_export_kind.io_surface]]: IOSurfaces of the pixel format\n  `kCVPixelFormatType_32BGRA`, which Metal names `MTLPixelFormatBGRA8Unorm`.\n  An acquired frame gives its surface.\n- [[gpu_export_kind.android_hardware_buffer]]: hardware buffers of the\n  format `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`, with the usage\n  `AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT`,\n  `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`, and the bits of\n  [[exported_ring_target.android_hardware_buffer_usage]]. An\n  acquired frame gives its buffer.\n- [[gpu_export_kind.dxgi_shared_handle]]: textures of the format\n  `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader\n  resources and render targets: D3D11 textures on a Vulkan or OpenGL\n  device, and committed D3D12 resources in a shared heap on a D3D12\n  device, which each frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open\n  them on a D3D11 or D3D12 device of the same adapter, which you pick with\n  the device options' adapter LUID on Vulkan and D3D12. An acquired frame\n  gives its texture, and on a D3D12 device its resource.\n- [[gpu_export_kind.dma_buf]]: dmabufs of a format and modifier from\n  [[exported_ring_target.dma_buf_formats]]. An acquired frame gives its\n  buffer.\n- [[gpu_export_kind.opaque_fd]]: the memory of Vulkan images, which only a\n  Vulkan device or an OpenGL context with `GL_EXT_memory_object_fd` on the\n  same GPU and driver imports. To pick the GPU, create the device with the\n  device options' adapter UUID set to your context's `GL_DEVICE_UUID_EXT`.\n  An acquired frame gives its memory.\n\nA device's capabilities report the kinds that it exports. Attach with the\nsession driven by a core worker. Without a device, the session renders on\nthe first of the platform's backends whose device exports one of\n[[exported_ring_target.export_kinds]].\n\nEach frame hands over finished on the CPU, in queue order on a D3D12\ndevice or a Metal device that wraps your command queue, or with the GPU\nsynchronization that crosses APIs on its platform: a Metal shared event for\nan IOSurface, a D3D12 fence for a DXGI shared texture, and a sync file\ndescriptor for the others, where the device has them. For a reader that\nwaits on none of them, such as a Wayland compositor without explicit\nsynchronization or Flutter's `copyPixelBuffer`, leave them out of the\nproducer sync kinds of the attach options, so that each frame finishes\nbefore you acquire it, and release each frame only once the reader is done\nwith its texture. Give the ring 3 textures, so the session\ncan render while you hold two frames."
       },
       "kind": "record",
       "sized": false,
@@ -10741,6 +10925,45 @@
           "name": "offline",
           "value": 2,
           "c": "MLN_NETWORK_STATUS_OFFLINE"
+        }
+      ]
+    },
+    {
+      "id": "network_mode",
+      "module": "runtime",
+      "rust": "runtime::NetworkMode",
+      "c": {
+        "name": "mln_network_mode"
+      },
+      "doc": {
+        "summary": "How the library decides whether it may use the network."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "automatic",
+          "value": 1,
+          "c": "MLN_NETWORK_MODE_AUTOMATIC",
+          "doc": {
+            "summary": "Follows the operating system's network reachability while a runtime is alive, and assumes online where the platform can't report it."
+          }
+        },
+        {
+          "name": "online",
+          "value": 2,
+          "c": "MLN_NETWORK_MODE_ONLINE",
+          "doc": {
+            "summary": "Permits network requests whatever the operating system's reachability."
+          }
+        },
+        {
+          "name": "offline",
+          "value": 3,
+          "c": "MLN_NETWORK_MODE_OFFLINE",
+          "doc": {
+            "summary": "Disables network requests whatever the operating system's reachability."
+          }
         }
       ]
     },
@@ -13945,6 +14168,58 @@
       "phases": "one"
     },
     {
+      "id": "acquired_frame_info",
+      "module": "texture",
+      "rust": "texture::AcquiredFrameInfo",
+      "c": {
+        "name": "mln_acquired_frame_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "The texture of an acquired frame, whatever its render backend."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's width in pixels."
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's height in pixels."
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The map's scale factor in the frame."
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in its ring: in a borrowed ring's descriptor's `textures`, or among an exported ring's textures."
+          }
+        }
+      ]
+    },
+    {
       "id": "metal_texture_frame",
       "module": "texture",
       "rust": "texture::MetalTextureFrame",
@@ -13959,33 +14234,6 @@
       "kind": "record",
       "sized": true,
       "fields": [
-        {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the descriptor's `textures`."
-          }
-        },
         {
           "name": "texture",
           "type": "native_pointer",
@@ -14044,33 +14292,6 @@
       "kind": "record",
       "sized": true,
       "fields": [
-        {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The image's index in the descriptor's `textures`."
-          }
-        },
         {
           "name": "image",
           "type": {
@@ -14172,33 +14393,6 @@
       "sized": true,
       "fields": [
         {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the descriptor's `textures`."
-          }
-        },
-        {
           "name": "texture",
           "type": "web_object",
           "doc": {
@@ -14255,33 +14449,6 @@
       "sized": true,
       "fields": [
         {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the descriptor's `textures`."
-          }
-        },
-        {
           "name": "texture",
           "type": {
             "native_id": "u32"
@@ -14331,33 +14498,6 @@
       "sized": true,
       "fields": [
         {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the descriptor's `textures`."
-          }
-        },
-        {
           "name": "texture",
           "type": "web_object",
           "doc": {
@@ -14398,33 +14538,6 @@
       "kind": "record",
       "sized": true,
       "fields": [
-        {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The surface's index in the ring."
-          }
-        },
         {
           "name": "surface",
           "type": "native_pointer",
@@ -14492,33 +14605,6 @@
       "sized": true,
       "fields": [
         {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The buffer's index in the ring."
-          }
-        },
-        {
           "name": "fourcc",
           "type": {
             "prim": "u32"
@@ -14561,33 +14647,6 @@
       "sized": true,
       "fields": [
         {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The buffer's index in the ring."
-          }
-        },
-        {
           "name": "buffer",
           "type": "native_pointer",
           "doc": {
@@ -14611,33 +14670,6 @@
       "kind": "record",
       "sized": true,
       "fields": [
-        {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the descriptor's `textures`, or in the ring."
-          }
-        },
         {
           "name": "resource",
           "type": "native_pointer",
@@ -14714,33 +14746,6 @@
       "sized": true,
       "fields": [
         {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the ring."
-          }
-        },
-        {
           "name": "format",
           "type": {
             "prim": "u32"
@@ -14775,33 +14780,6 @@
       "kind": "record",
       "sized": true,
       "fields": [
-        {
-          "name": "width",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "height",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "scale_factor",
-          "type": {
-            "prim": "f64"
-          }
-        },
-        {
-          "name": "slot",
-          "type": {
-            "prim": "u32"
-          },
-          "doc": {
-            "summary": "The texture's index in the ring."
-          }
-        },
         {
           "name": "fd",
           "type": {
@@ -15779,7 +15757,7 @@
         }
       ],
       "doc": {
-        "summary": "Times long presses, steps the eases of discrete deltas, ends deltas once they idle, and samples the camera for notches, at `time_ms` on the inputs' clock. Call it when the last result's [[gesture_result.next_tick|next tick]] says: on the next display frame, or at its time with a frame or a timer. A tick at any other time does no harm."
+        "summary": "Times long presses and single-tap confirmations, steps the eases of discrete deltas, ends deltas once they idle, and samples the camera for notches, at `time_ms` on the inputs' clock. Call it when the last result's [[gesture_result.next_tick|next tick]] says: on the next display frame, or at its time with a frame or a timer. A tick at any other time does no harm."
       }
     },
     {
@@ -15828,25 +15806,25 @@
       }
     },
     {
-      "id": "gpu_device.wrap_vulkan",
-      "name": "wrap_vulkan",
+      "id": "gpu_device.wrap",
+      "name": "wrap",
       "module": "gpu_device",
       "owner": "gpu_device",
-      "rust": "gpu_device::GpuDevice::wrap_vulkan",
-      "c": "mln_gpu_device_wrap_vulkan",
+      "rust": "gpu_device::GpuDevice::wrap",
+      "c": "mln_gpu_device_wrap",
       "role": "constructor",
       "execution": "immediate",
       "params": [
         {
           "name": "descriptor",
           "type": {
-            "ref": "vulkan_device_descriptor"
+            "ref": "gpu_device_descriptor"
           }
         },
         {
           "name": "options",
           "type": {
-            "ref": "vulkan_device_options"
+            "ref": "gpu_device_wrap_options"
           }
         }
       ],
@@ -15858,183 +15836,20 @@
       "errors": [
         {
           "kind": "invalid_argument",
-          "doc": "when an extension's name holds a NUL."
+          "doc": "when an extension's name holds a NUL, a D3D12 device or command queue isn't of its interface, or a WebGL context names no `WebGL2RenderingContext`."
         },
         {
           "kind": "unsupported",
-          "doc": "when [[render_target::supported_render_backends]] lacks [[render_backend.vulkan]]."
+          "doc": "when this build or platform lacks the descriptor's backend or OpenGL context provider ([[render_target::supported_render_backends]], [[render_target::open_gl_supported_context_providers]]), when a D3D12 device runs no shader model 6.0, when its command queue isn't a direct queue of the device, when the library can't load DXC (`dxcompiler.dll`) to compile D3D12 shaders, or for [[gpu_device_descriptor.web_gpu]] in every build: the library's WebGPU can't wrap a `GPUDevice` yet (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas target without a device, and the session asks the browser for one; or when the options give a device other than a Vulkan device a queue lock."
         },
         {
           "kind": "failed",
-          "doc": "when the library can't load the device's functions."
-        }
-      ],
-      "platforms": [
-        "android",
-        "freebsd",
-        "linux",
-        "macos",
-        "ohos",
-        "windows"
-      ],
-      "doc": {
-        "summary": "Wraps your Vulkan device and queue, so that sessions render on them.",
-        "body": "Sessions on the device render into your images, present to your\nsurfaces, and submit to your queue, under your queue lock when you\ngive one. Sessions of several devices that wrap one queue never submit\nto it at once.\n\nThe device must have the extensions that its sessions use enabled:\n`VK_KHR_swapchain` for windows and Vulkan surfaces,\n`VK_KHR_external_semaphore_fd` for\n[[gpu_sync_kind.sync_fd]],\n`VK_KHR_external_memory_fd` for [[gpu_export_kind.opaque_fd]], and that\nwith `VK_EXT_external_memory_dma_buf` and\n`VK_EXT_image_drm_format_modifier` for [[gpu_export_kind.dma_buf]]. List\nthe ones you enabled in\n[[vulkan_device_options.enabled_extensions]]. When\nthe GPU supports timeline semaphores, also enable the\n`timelineSemaphore` feature, of Vulkan 1.2 or\n`VK_KHR_timeline_semaphore`: the device offers\n[[gpu_sync_kind.vulkan_timeline_semaphore]]\nwherever the GPU supports it.\n\nKeep the objects that the descriptor names alive until every session on\nthe device detaches or is released, or is abandoned, and the device\nis released."
-      }
-    },
-    {
-      "id": "gpu_device.wrap_metal",
-      "name": "wrap_metal",
-      "module": "gpu_device",
-      "owner": "gpu_device",
-      "rust": "gpu_device::GpuDevice::wrap_metal",
-      "c": "mln_gpu_device_wrap_metal",
-      "role": "constructor",
-      "execution": "immediate",
-      "params": [
-        {
-          "name": "descriptor",
-          "type": {
-            "ref": "metal_device_descriptor"
-          }
-        }
-      ],
-      "result": {
-        "ref": "gpu_device"
-      },
-      "fallible": true,
-      "c_result": "device",
-      "errors": [
-        {
-          "kind": "unsupported",
-          "doc": "when [[render_target::supported_render_backends]] lacks [[render_backend.metal]]."
-        }
-      ],
-      "platforms": [
-        "ios",
-        "macos",
-        "tvos",
-        "visionos"
-      ],
-      "doc": {
-        "summary": "Wraps your Metal device and command queue, so that sessions render on them.",
-        "body": "The device retains the objects that the descriptor names until every\nsession on it ends and the device is released."
-      }
-    },
-    {
-      "id": "gpu_device.wrap_d3d12",
-      "name": "wrap_d3d12",
-      "module": "gpu_device",
-      "owner": "gpu_device",
-      "rust": "gpu_device::GpuDevice::wrap_d3d12",
-      "c": "mln_gpu_device_wrap_d3d12",
-      "role": "constructor",
-      "execution": "immediate",
-      "params": [
-        {
-          "name": "descriptor",
-          "type": {
-            "ref": "d3d12_device_descriptor"
-          }
-        }
-      ],
-      "result": {
-        "ref": "gpu_device"
-      },
-      "fallible": true,
-      "c_result": "device",
-      "errors": [
-        {
-          "kind": "unsupported",
-          "doc": "when [[render_target::supported_render_backends]] lacks [[render_backend.d3d12]], when the device runs no shader model 6.0, when the command queue isn't a direct queue of the device, or when the library can't load DXC (`dxcompiler.dll`) to compile its shaders."
-        },
-        {
-          "kind": "invalid_argument",
-          "doc": "when the device or the command queue isn't of its interface."
-        }
-      ],
-      "platforms": [
-        "windows"
-      ],
-      "doc": {
-        "summary": "Wraps your D3D12 device and direct command queue, so that sessions render on them.",
-        "body": "Sessions on the device render into your textures and submit to your\nqueue. The device references the objects that the descriptor names\nuntil every session on it ends and the device is released."
-      }
-    },
-    {
-      "id": "gpu_device.wrap_open_gl",
-      "name": "wrap_open_gl",
-      "module": "gpu_device",
-      "owner": "gpu_device",
-      "rust": "gpu_device::GpuDevice::wrap_open_gl",
-      "c": "mln_gpu_device_wrap_open_gl",
-      "role": "constructor",
-      "execution": "immediate",
-      "params": [
-        {
-          "name": "descriptor",
-          "type": {
-            "ref": "open_gl_context_descriptor"
-          }
-        }
-      ],
-      "result": {
-        "ref": "gpu_device"
-      },
-      "fallible": true,
-      "c_result": "device",
-      "errors": [
-        {
-          "kind": "unsupported",
-          "doc": "when [[render_target::open_gl_supported_context_providers]] lacks the context's platform."
-        },
-        {
-          "kind": "invalid_argument",
-          "doc": "when a WebGL context names no `WebGL2RenderingContext`."
-        },
-        {
-          "kind": "failed",
-          "doc": "when the platform rejects the context."
+          "doc": "when the library can't load a Vulkan device's functions, or the platform rejects an OpenGL context."
         }
       ],
       "doc": {
-        "summary": "Makes an OpenGL device whose share group is your context's.",
-        "body": "Each session on the device makes a context of its own that shares\nobjects with yours, so that it can render into your textures and\npresent to your surfaces. A device that the library creates is a share\ngroup of its own.\n\nWebGL has no share groups: a WebGL device is your context. Its\nsessions render into a borrowed ring of your `WebGLTexture`s in that\ncontext, or present to a web canvas target whose canvas is the\ncontext's own, and take turns in the context. The library resets the\ncontext's state that it tracks at the start of each frame, and leaves\nit undefined after.\n\nKeep the objects that the descriptor names alive until every session on\nthe device detaches or is released, or is abandoned, and the device\nis released."
-      }
-    },
-    {
-      "id": "gpu_device.wrap_web_gpu",
-      "name": "wrap_web_gpu",
-      "module": "gpu_device",
-      "owner": "gpu_device",
-      "rust": "gpu_device::GpuDevice::wrap_web_gpu",
-      "c": "mln_gpu_device_wrap_web_gpu",
-      "role": "constructor",
-      "execution": "immediate",
-      "params": [
-        {
-          "name": "descriptor",
-          "type": {
-            "ref": "web_gpu_device_descriptor"
-          }
-        }
-      ],
-      "result": {
-        "ref": "gpu_device"
-      },
-      "fallible": true,
-      "c_result": "device",
-      "errors": [
-        {
-          "kind": "unsupported",
-          "doc": "in every build: the library's WebGPU (wgpu) can't wrap a `GPUDevice` yet (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas target without a device, and the session asks the browser for one."
-        }
-      ],
-      "platforms": [
-        "web"
-      ],
-      "doc": {
-        "summary": "Wraps your WebGPU device, so that sessions render on it, into your textures and your canvases."
+        "summary": "Wraps your GPU device or graphics context, so that sessions render on it.",
+        "body": "For Vulkan, sessions render into your images, present to your\nsurfaces, and submit to your queue, under your queue lock when you give\none; sessions of several devices that wrap one queue never submit to it\nat once. For Metal and D3D12, sessions render into your textures and\nsubmit to your queue. For WGL and EGL, each session makes a context of\nits own that shares objects with yours, so that it can render into your\ntextures and present to your surfaces. WebGL has no share groups: its\nsessions render in your context into a borrowed ring of your\n`WebGLTexture`s, or present to a web canvas target whose canvas is the\ncontext's own, and take turns in the context; the library resets the\ncontext's state that it tracks at the start of each frame, and leaves it\nundefined after.\n\nA Metal or D3D12 device retains or references the objects that the\ndescriptor names until every session on it ends and the device is\nreleased. For Vulkan, WGL, EGL, and WebGL, keep the objects that the\ndescriptor names alive until every session on the device detaches or\nis released, or is abandoned, and the device is released."
       }
     },
     {
@@ -16068,10 +15883,10 @@
       "execution": "immediate",
       "params": [],
       "result": {
-        "ref": "vulkan_device_descriptor"
+        "ref": "vulkan_device_context"
       },
       "fallible": true,
-      "c_result": "descriptor",
+      "c_result": "result",
       "errors": [
         {
           "kind": "unsupported",
@@ -16102,10 +15917,10 @@
       "execution": "immediate",
       "params": [],
       "result": {
-        "ref": "d3d12_device_descriptor"
+        "ref": "d3d12_device_context"
       },
       "fallible": true,
-      "c_result": "descriptor",
+      "c_result": "result",
       "errors": [
         {
           "kind": "unsupported",
@@ -18403,15 +18218,15 @@
       "errors": [
         {
           "kind": "invalid_argument",
-          "doc": "when the target breaks a rule of its kind, when its size at the session's scale factor is too large, or when a borrowed ring gets more or fewer textures than it attached with, or depth textures but not one for each texture."
+          "doc": "when the target breaks a rule of its kind, when its size at the session's scale factor is too large, when a ring gets more or fewer textures than it attached with, when a borrowed ring gets depth textures but not one for each texture, or when an exported ring gets export kinds without its own."
         },
         {
           "kind": "invalid_state",
-          "doc": "when a window is minimized or has no client area, or while you hold one of a borrowed ring's acquired frames."
+          "doc": "when a window is minimized or has no client area, or while you hold one of a ring's acquired frames."
         },
         {
           "kind": "unsupported",
-          "doc": "when the session renders offscreen or into an exported ring, when `target` is offscreen or an exported ring, when a session that presents gets a borrowed ring or a borrowed ring gets anything else, or when no backend of this build renders to the target's kind. An exported ring takes a new size from [[render_session.resize]] instead."
+          "doc": "when the session renders offscreen, when `target` is offscreen, when a session that presents gets a ring, a borrowed ring gets anything else, or an exported ring gets anything else, or when no backend of this build renders to the target's kind."
         }
       ],
       "completion_errors": [
@@ -18429,8 +18244,8 @@
         }
       ],
       "doc": {
-        "summary": "Gives the session a window, surface, or borrowed ring to render to in place of its target, and resizes the map to it.",
-        "body": "Use it to give the session a target again after\n[[render_session.release_target]], to move it to another window\nor surface, or to give a borrowed ring new textures, such as of a new\nsize. The session renders to `target` with the device that it attached\nwith. Once the replacement completes, the session no longer uses the\nold target. A borrowed ring takes only a ring of the kind it attached\nwith, with as many textures, with depth textures only when it attached\nwith them, and with the same formats, final layouts, and owner. Release\nevery acquired frame of a borrowed ring first.\n\nFor a borrowed ring, the replacement completes with a [[gpu_sync]]: wait\nfor it before you reuse or destroy the textures that the new ring\ndoesn't have, as [[render_session.release_target]] says. When it\nlets go of no textures, such as after a release, the sync is\n[[gpu_sync_kind.cpu_complete]]. The object that the sync names belongs to\nthe session, as [[render_session.release_target]] says. For\nanother target, the completion has no value."
+        "summary": "Gives the session a window, surface, or ring to render to in place of its target, and resizes the map to it.",
+        "body": "Use it to give the session a target again after\n[[render_session.release_target]], to move it to another window\nor surface, or to give a ring new textures, such as of a new size. The\nsession renders to `target` with the device that it attached with.\nOnce the replacement completes, the session no longer uses the old\ntarget. A borrowed ring takes only a ring of the kind it attached with,\nwith as many textures, with depth textures only when it attached with\nthem, and with the same formats, final layouts, and owner. An exported\nring takes only an exported ring of the kind it attached with, with as\nmany textures, and allocates new ones of `target`'s size. Release every\nacquired frame of a ring first.\n\nFor a borrowed ring, the replacement completes with a [[gpu_sync]]: wait\nfor it before you reuse or destroy the textures that the new ring\ndoesn't have, as [[render_session.release_target]] says. When it\nlets go of no textures, such as after a release, the sync is\n[[gpu_sync_kind.cpu_complete]]. The object that the sync names belongs to\nthe session, as [[render_session.release_target]] says. For\nanother target, the completion has no value."
       }
     },
     {
@@ -18573,7 +18388,7 @@
       "errors": [
         {
           "kind": "invalid_argument",
-          "doc": "when the token is [[frame_demand_token_still_image]], or the flags both force and wait for an update."
+          "doc": "when the token is [[frame_demand_token_still_image]] or [[frame_demand_token_paced]], or the flags both force and wait for an update."
         },
         {
           "kind": "target_lost",
@@ -18636,7 +18451,7 @@
       ],
       "doc": {
         "summary": "Paces the session's frames to the display.",
-        "body": "At the first display refresh after the session has something new to\ndraw, the library demands a frame without flags and with token 0,\nunless you demanded one first. Each call replaces the session's\npacing, which [[render_session.stop_frame_pacing]] stops.\nYou can call it once the attach call returns.\n\nOn iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a\nthread of its own. With a [[frame_pacing_options.view|view]], call it on\nthe main thread. The library asks the system for the frame rate\nlimit's refresh rate. On iPhone, a rate above 60 needs\n`CADisableMinimumFrameDurationOnPhone` in the app's `Info.plist`.\n\nOn Android, the library uses `AChoreographer` on a thread of its own,\nfrom any thread. `AChoreographer` can stop while the phone's display\nis off, even while a Surface on another display, such as an Android\nAuto projection, still shows the map. The library then keeps demanding\nframes from a timer on that thread, within the frame rate limit, until\nvsyncs arrive again.\n\nOn OpenHarmony, the library uses `OH_NativeVSync`, from any thread."
+        "body": "At the first display refresh after the session has something new to\ndraw (or immediately when an update lands just after an active\nfollow-up refresh), the library demands a frame without flags and with\n[[frame_demand_token_paced]], unless you demanded one first. Each call\nreplaces the session's pacing, which\n[[render_session.stop_frame_pacing]] stops. You can call it\nonce the attach call returns.\n\nOn iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a\nthread of its own. With a [[frame_pacing_options.view|view]], call it on\nthe main thread. The library asks the system for the frame rate\nlimit's refresh rate. On iPhone, a rate above 60 needs\n`CADisableMinimumFrameDurationOnPhone` in the app's `Info.plist`.\n\nOn Android, the library uses `AChoreographer` on a thread of its own,\nfrom any thread. `AChoreographer` can stop while the phone's display\nis off, even while a Surface on another display, such as an Android\nAuto projection, still shows the map. The library then keeps demanding\nframes from a timer on that thread, within the frame rate limit, until\nvsyncs arrive again.\n\nOn OpenHarmony, the library uses `OH_NativeVSync`, from any thread."
       }
     },
     {
@@ -18759,7 +18574,7 @@
       "errors": [
         {
           "kind": "unsupported",
-          "doc": "when the session renders offscreen or into an exported ring."
+          "doc": "when the session renders offscreen."
         }
       ],
       "completion_errors": [
@@ -19166,30 +18981,48 @@
       },
       "fallible": false,
       "doc": {
-        "summary": "Reads whether the library may use the network."
+        "summary": "Reads whether the library may currently use the network.",
+        "body": "In [[network_mode.automatic]], it's the operating system's latest\nreachability while a runtime is alive, and [[network_status.online]]\notherwise."
       }
     },
     {
-      "id": "runtime::set_network_status",
-      "name": "set_network_status",
+      "id": "runtime::get_network_mode",
+      "name": "get_network_mode",
       "module": "runtime",
-      "rust": "runtime::set_network_status",
-      "c": "mln_network_set_status",
+      "rust": "runtime::get_network_mode",
+      "c": "mln_network_get_mode",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "network_mode"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "Reads how the library decides whether it may use the network."
+      }
+    },
+    {
+      "id": "runtime::set_network_mode",
+      "name": "set_network_mode",
+      "module": "runtime",
+      "rust": "runtime::set_network_mode",
+      "c": "mln_network_set_mode",
       "role": "free",
       "execution": "immediate",
       "params": [
         {
-          "name": "status",
+          "name": "mode",
           "type": {
-            "ref": "network_status"
+            "ref": "network_mode"
           }
         }
       ],
       "result": null,
       "fallible": false,
       "doc": {
-        "summary": "Tells the library whether it may use the network.",
-        "body": "While the status is [[network_status.offline]], the library starts no\nnetwork requests. The requests that wait start when the status returns to\n[[network_status.online]]. The status starts as online and applies to every\nruntime in the process."
+        "summary": "Sets how the library decides whether it may use the network.",
+        "body": "The mode starts as [[network_mode.automatic]] and applies to every runtime\nin the process. While the status is [[network_status.offline]], the library\nstarts no network requests. The requests that wait retry when the status\nreturns to [[network_status.online]] or the active network path changes."
       }
     },
     {
@@ -21097,6 +20930,32 @@
       }
     },
     {
+      "id": "acquired_frame.get_info",
+      "name": "get_info",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_info",
+      "c": "mln_acquired_frame_get_info",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "acquired_frame_info"
+      },
+      "fallible": true,
+      "c_result": "info",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the frame has no texture."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the size, scale factor, and ring slot of the frame's texture.",
+        "body": "It succeeds until you release or discard the frame, whatever the\nsession's state."
+      }
+    },
+    {
       "id": "acquired_frame.get_metal_texture",
       "name": "get_metal_texture",
       "module": "texture",
@@ -21167,7 +21026,7 @@
       ],
       "doc": {
         "summary": "Gets the Vulkan image of the frame.",
-        "body": "It gets a borrowed ring's image, or an exported ring's on a Vulkan\ndevice: the image whose memory the ring shares, and the frame's depth\nimage with [[render_session_attach_options.keep_depth]]. An exported\nring's frame releases them to `VK_QUEUE_FAMILY_EXTERNAL`, so acquire\nthem from there. Wait for\n[[acquired_frame.get_producer_sync]] before you use them.\n\nThe image, view, and device stay valid until you release or discard\nthe frame, or the session is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+        "body": "It gets a borrowed ring's image, or an exported ring's on a Vulkan\ndevice: the image whose memory the ring shares, and the frame's depth\nimage with [[render_session_attach_options.keep_depth]]. A borrowed\nring's frame leaves them with the queue family that its\n[[vulkan_image_owner]] names. An exported ring's frame releases them to\n`VK_QUEUE_FAMILY_FOREIGN_EXT` for Android hardware buffers, and for\ndmabufs on a device with `VK_EXT_queue_family_foreign`, and to\n`VK_QUEUE_FAMILY_EXTERNAL` otherwise. Acquire them from that queue\nfamily. Wait for [[acquired_frame.get_producer_sync]] before\nyou use them.\n\nThe image, view, and device stay valid until you release or discard\nthe frame, or the session is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
       }
     },
     {
@@ -21188,7 +21047,7 @@
       "errors": [
         {
           "kind": "unsupported",
-          "doc": "when the frame's texture is of a different render backend."
+          "doc": "when the frame's texture is of a different render backend, or for a DXGI exported ring on Windows: read it with [[acquired_frame.get_dxgi_shared_texture]] instead."
         },
         {
           "kind": "target_lost",
@@ -21197,7 +21056,7 @@
       ],
       "doc": {
         "summary": "Gets the OpenGL texture of the frame.",
-        "body": "It gets a borrowed ring's texture, or an exported ring's on an OpenGL\ndevice: the texture of the dmabuf that [[acquired_frame.get_dma_buf]]\ngets, and the frame's depth texture with\n[[render_session_attach_options.keep_depth]], in the device's share\ngroup. An exported ring's textures hold the frame upside down from\nOpenGL's rows, top row first, as a dmabuf's readers take it, so negate\nclip y to draw into them. Wait for\n[[acquired_frame.get_producer_sync]] before you use them.\n\nThe textures stay valid until you release or discard the frame, or the\nsession is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+        "body": "It gets a borrowed ring's texture, or an exported ring's on an OpenGL\ndevice whose shared memory stays bound as an OpenGL texture while\nacquired (a dmabuf or an Android hardware buffer), and the frame's\ndepth texture with [[render_session_attach_options.keep_depth]], in the\ndevice's share group. An exported ring's textures hold the frame upside\ndown from OpenGL's rows, top row first, as the exported buffer's readers\ntake it, so negate clip y to draw into them. Wait for\n[[acquired_frame.get_producer_sync]] before you use them.\n\nThe textures stay valid until you release or discard the frame, or the\nsession is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
       }
     },
     {
@@ -21492,6 +21351,17 @@
       "c": "MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE",
       "doc": {
         "summary": "The token of the frame results of the demand that a session holds for a still image of its map, which says how that demand runs. Your own demands can't use it."
+      }
+    },
+    {
+      "id": "frame_demand_token_paced",
+      "module": "render_session",
+      "rust": "render_session::FRAME_DEMAND_TOKEN_PACED",
+      "type": "u64",
+      "value": 18446744073709551614,
+      "c": "MLN_FRAME_DEMAND_TOKEN_PACED",
+      "doc": {
+        "summary": "The token of the frame results of the demands of a session's frame pacing, which [[render_session.set_frame_pacing]] sets. Your own demands can't use it."
       }
     },
     {

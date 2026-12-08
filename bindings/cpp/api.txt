@@ -180,6 +180,7 @@ namespace mln {
 namespace mln {
   inline constexpr std::uint32_t gesture_result_event_capacity = MLN_GESTURE_RESULT_EVENT_CAPACITY;
   inline constexpr std::uint64_t frame_demand_token_still_image = MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE;
+  inline constexpr std::uint64_t frame_demand_token_paced = MLN_FRAME_DEMAND_TOKEN_PACED;
   inline constexpr std::uint32_t texture_ring_max_depth = MLN_TEXTURE_RING_MAX_DEPTH;
   enum class CameraUpdateMode : std::uint32_t {
     jump = MLN_CAMERA_UPDATE_MODE_JUMP,
@@ -374,6 +375,11 @@ namespace mln {
   enum class NetworkStatus : std::uint32_t {
     online = MLN_NETWORK_STATUS_ONLINE,
     offline = MLN_NETWORK_STATUS_OFFLINE,
+  };
+  enum class NetworkMode : std::uint32_t {
+    automatic = MLN_NETWORK_MODE_AUTOMATIC,
+    online = MLN_NETWORK_MODE_ONLINE,
+    offline = MLN_NETWORK_MODE_OFFLINE,
   };
   enum class OfflineRegionDownloadState : std::uint32_t {
     inactive = MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE,
@@ -636,6 +642,7 @@ namespace mln {
   struct GestureFling;
   struct GestureDeltaEnd;
   struct GestureDragDecision;
+  struct GestureConfirmTap;
   class GestureInput;
   struct GestureTap;
   struct GestureNotchEvent;
@@ -645,11 +652,15 @@ namespace mln {
   class GestureRecognizer;
   class GpuDevice;
   struct GpuDeviceOptions;
-  struct VulkanDeviceOptions;
+  struct VulkanContextDescriptor;
   struct VulkanDeviceDescriptor;
-  struct WebGpuDeviceDescriptor;
   struct MetalDeviceDescriptor;
   struct D3d12DeviceDescriptor;
+  struct WebGpuContextDescriptor;
+  class GpuDeviceDescriptor;
+  struct GpuDeviceWrapOptions;
+  struct VulkanDeviceContext;
+  struct D3d12DeviceContext;
   struct GpuDeviceCapabilities;
   struct LogHandler;
   struct OfflineTilePyramidRegionDefinition;
@@ -729,7 +740,6 @@ namespace mln {
   struct WglContextDescriptor;
   struct EglContextDescriptor;
   struct WebGlContextDescriptor;
-  class OpenGlContextDescriptor;
   class RenderTarget;
   struct OffscreenTarget;
   struct MetalLayerTarget;
@@ -804,6 +814,7 @@ namespace mln {
   struct StyleExpressionInputs;
   struct StyleExpressionInfo;
   class StyleExpression;
+  struct AcquiredFrameInfo;
   struct MetalTextureFrame;
   struct VulkanTextureFrame;
   struct WebGpuTextureFrame;
@@ -1190,6 +1201,12 @@ namespace mln {
     [[nodiscard]] mln_gesture_drag_decision to_c() const;
     friend bool operator==(const GestureDragDecision&, const GestureDragDecision&) = default;
   };
+  struct GestureConfirmTap {
+    using c_type = mln_gesture_confirm_tap;
+    std::uint32_t id{};
+    [[nodiscard]] mln_gesture_confirm_tap to_c() const;
+    friend bool operator==(const GestureConfirmTap&, const GestureConfirmTap&) = default;
+  };
   class GestureInput {
     using c_type = mln_gesture_input;
     enum class Kind : std::uint32_t {
@@ -1202,6 +1219,7 @@ namespace mln {
       delta_end = MLN_GESTURE_INPUT_KIND_DELTA_END,
       delta_cancel = MLN_GESTURE_INPUT_KIND_DELTA_CANCEL,
       drag_decision = MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
+      confirm_tap = MLN_GESTURE_INPUT_KIND_CONFIRM_TAP,
     };
     struct PointerDown {
       static constexpr Kind kind = Kind::pointer_down;
@@ -1247,7 +1265,12 @@ namespace mln {
       GestureDragDecision value;
       friend bool operator==(const DragDecision&, const DragDecision&) = default;
     };
-    using Variant = std::variant<PointerDown, PointerMove, PointerUp, PointerCancel, Modes, Delta, DeltaEnd, DeltaCancel, DragDecision>;
+    struct ConfirmTap {
+      static constexpr Kind kind = Kind::confirm_tap;
+      GestureConfirmTap value;
+      friend bool operator==(const ConfirmTap&, const ConfirmTap&) = default;
+    };
+    using Variant = std::variant<PointerDown, PointerMove, PointerUp, PointerCancel, Modes, Delta, DeltaEnd, DeltaCancel, DragDecision, ConfirmTap>;
     GestureInput() = default;
     GestureInput(PointerDown alternative);
     GestureInput(PointerMove alternative);
@@ -1258,6 +1281,7 @@ namespace mln {
     GestureInput(DeltaEnd alternative);
     GestureInput(DeltaCancel alternative);
     GestureInput(DragDecision alternative);
+    GestureInput(ConfirmTap alternative);
     [[nodiscard]] Kind kind() const noexcept;
     [[nodiscard]] const Variant& value() const noexcept;
     template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
@@ -1392,29 +1416,24 @@ namespace mln {
     std::optional<QueueLock> queue_lock;
     [[nodiscard]] mln_gpu_device_options to_c(Arena& arena) const;
   };
-  struct VulkanDeviceOptions {
-    using c_type = mln_vulkan_device_options;
-    std::vector<std::string> enabled_extensions;
+  struct GpuDeviceWrapOptions {
+    using c_type = mln_gpu_device_wrap_options;
     std::optional<QueueLock> queue_lock;
-    [[nodiscard]] mln_vulkan_device_options to_c(Arena& arena) const;
+    [[nodiscard]] mln_gpu_device_wrap_options to_c(Arena& arena) const;
   };
   class GpuDevice {
     using c_type = mln_gpu_device;
     [[nodiscard]] static GpuDevice create(const GpuDeviceOptions& options = {});
-    [[nodiscard]] static GpuDevice wrap_vulkan(const VulkanDeviceDescriptor& descriptor, const VulkanDeviceOptions& options = {});
-    [[nodiscard]] static GpuDevice wrap_metal(const MetalDeviceDescriptor& descriptor);
-    [[nodiscard]] static GpuDevice wrap_d3d12(const D3d12DeviceDescriptor& descriptor);
-    [[nodiscard]] static GpuDevice wrap_open_gl(const OpenGlContextDescriptor& descriptor);
-    [[nodiscard]] static GpuDevice wrap_web_gpu(const WebGpuDeviceDescriptor& descriptor);
+    [[nodiscard]] static GpuDevice wrap(const GpuDeviceDescriptor& descriptor, const GpuDeviceWrapOptions& options = {});
     [[nodiscard]] GpuDeviceCapabilities get_capabilities() const;
-    [[nodiscard]] VulkanDeviceDescriptor get_vulkan_context() const;
-    [[nodiscard]] D3d12DeviceDescriptor get_d3d12_context() const;
+    [[nodiscard]] VulkanDeviceContext get_vulkan_context() const;
+    [[nodiscard]] D3d12DeviceContext get_d3d12_context() const;
     GpuDevice(Adopt, mln_gpu_device handle) noexcept;
     [[nodiscard]] mln_gpu_device handle() const noexcept;
     [[nodiscard]] mln_gpu_device into_handle() && noexcept;
   };
-  struct VulkanDeviceDescriptor {
-    using c_type = mln_vulkan_device_descriptor;
+  struct VulkanContextDescriptor {
+    using c_type = mln_vulkan_context_descriptor;
     void* instance = nullptr;
     void* physical_device = nullptr;
     void* device = nullptr;
@@ -1422,15 +1441,16 @@ namespace mln {
     std::uint32_t graphics_queue_family_index{};
     void* get_instance_proc_addr = nullptr;
     void* get_device_proc_addr = nullptr;
-    [[nodiscard]] mln_vulkan_device_descriptor to_c() const;
-    [[nodiscard]] static VulkanDeviceDescriptor from_c(const mln_vulkan_device_descriptor& raw);
-    friend bool operator==(const VulkanDeviceDescriptor&, const VulkanDeviceDescriptor&) = default;
+    [[nodiscard]] mln_vulkan_context_descriptor to_c() const;
+    [[nodiscard]] static VulkanContextDescriptor from_c(const mln_vulkan_context_descriptor& raw);
+    friend bool operator==(const VulkanContextDescriptor&, const VulkanContextDescriptor&) = default;
   };
-  struct WebGpuDeviceDescriptor {
-    using c_type = mln_web_gpu_device_descriptor;
-    WebObject device{};
-    [[nodiscard]] mln_web_gpu_device_descriptor to_c() const;
-    friend bool operator==(const WebGpuDeviceDescriptor&, const WebGpuDeviceDescriptor&) = default;
+  struct VulkanDeviceDescriptor {
+    using c_type = mln_vulkan_device_descriptor;
+    VulkanContextDescriptor context;
+    std::vector<std::string> enabled_extensions;
+    [[nodiscard]] mln_vulkan_device_descriptor to_c(Arena& arena) const;
+    friend bool operator==(const VulkanDeviceDescriptor&, const VulkanDeviceDescriptor&) = default;
   };
   struct MetalDeviceDescriptor {
     using c_type = mln_metal_device_descriptor;
@@ -1444,8 +1464,110 @@ namespace mln {
     void* device = nullptr;
     void* command_queue = nullptr;
     [[nodiscard]] mln_d3d12_device_descriptor to_c() const;
-    [[nodiscard]] static D3d12DeviceDescriptor from_c(const mln_d3d12_device_descriptor& raw);
     friend bool operator==(const D3d12DeviceDescriptor&, const D3d12DeviceDescriptor&) = default;
+  };
+  struct WebGpuContextDescriptor {
+    using c_type = mln_web_gpu_context_descriptor;
+    WebObject device{};
+    [[nodiscard]] mln_web_gpu_context_descriptor to_c() const;
+    friend bool operator==(const WebGpuContextDescriptor&, const WebGpuContextDescriptor&) = default;
+  };
+  struct EglContextDescriptor {
+    using c_type = mln_egl_context_descriptor;
+    void* display = nullptr;
+    void* config = nullptr;
+    void* share_context = nullptr;
+    void* get_proc_address = nullptr;
+    [[nodiscard]] mln_egl_context_descriptor to_c() const;
+    friend bool operator==(const EglContextDescriptor&, const EglContextDescriptor&) = default;
+  };
+  struct WebGlContextDescriptor {
+    using c_type = mln_web_gl_context_descriptor;
+    WebObject context{};
+    [[nodiscard]] mln_web_gl_context_descriptor to_c() const;
+    friend bool operator==(const WebGlContextDescriptor&, const WebGlContextDescriptor&) = default;
+  };
+  struct WglContextDescriptor {
+    using c_type = mln_wgl_context_descriptor;
+    void* device_context = nullptr;
+    void* share_context = nullptr;
+    void* get_proc_address = nullptr;
+    [[nodiscard]] mln_wgl_context_descriptor to_c() const;
+    friend bool operator==(const WglContextDescriptor&, const WglContextDescriptor&) = default;
+  };
+  class GpuDeviceDescriptor {
+    using c_type = mln_gpu_device_descriptor;
+    enum class Kind : std::uint32_t {
+      vulkan = MLN_GPU_DEVICE_KIND_VULKAN,
+      metal = MLN_GPU_DEVICE_KIND_METAL,
+      d3d12 = MLN_GPU_DEVICE_KIND_D3D12,
+      wgl = MLN_GPU_DEVICE_KIND_WGL,
+      egl = MLN_GPU_DEVICE_KIND_EGL,
+      web_gl = MLN_GPU_DEVICE_KIND_WEB_GL,
+      web_gpu = MLN_GPU_DEVICE_KIND_WEB_GPU,
+    };
+    struct Vulkan {
+      static constexpr Kind kind = Kind::vulkan;
+      VulkanDeviceDescriptor value;
+      friend bool operator==(const Vulkan&, const Vulkan&) = default;
+    };
+    struct Metal {
+      static constexpr Kind kind = Kind::metal;
+      MetalDeviceDescriptor value;
+      friend bool operator==(const Metal&, const Metal&) = default;
+    };
+    struct D3d12 {
+      static constexpr Kind kind = Kind::d3d12;
+      D3d12DeviceDescriptor value;
+      friend bool operator==(const D3d12&, const D3d12&) = default;
+    };
+    struct Wgl {
+      static constexpr Kind kind = Kind::wgl;
+      WglContextDescriptor value;
+      friend bool operator==(const Wgl&, const Wgl&) = default;
+    };
+    struct Egl {
+      static constexpr Kind kind = Kind::egl;
+      EglContextDescriptor value;
+      friend bool operator==(const Egl&, const Egl&) = default;
+    };
+    struct WebGl {
+      static constexpr Kind kind = Kind::web_gl;
+      WebGlContextDescriptor value;
+      friend bool operator==(const WebGl&, const WebGl&) = default;
+    };
+    struct WebGpu {
+      static constexpr Kind kind = Kind::web_gpu;
+      WebGpuContextDescriptor value;
+      friend bool operator==(const WebGpu&, const WebGpu&) = default;
+    };
+    using Variant = std::variant<Vulkan, Metal, D3d12, Wgl, Egl, WebGl, WebGpu>;
+    GpuDeviceDescriptor() = default;
+    GpuDeviceDescriptor(Vulkan alternative);
+    GpuDeviceDescriptor(Metal alternative);
+    GpuDeviceDescriptor(D3d12 alternative);
+    GpuDeviceDescriptor(Wgl alternative);
+    GpuDeviceDescriptor(Egl alternative);
+    GpuDeviceDescriptor(WebGl alternative);
+    GpuDeviceDescriptor(WebGpu alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_gpu_device_descriptor to_c(Arena& arena) const;
+    friend bool operator==(const GpuDeviceDescriptor&, const GpuDeviceDescriptor&) = default;
+  };
+  struct VulkanDeviceContext {
+    using c_type = mln_vulkan_device_context;
+    VulkanContextDescriptor context;
+    [[nodiscard]] static VulkanDeviceContext from_c(const mln_vulkan_device_context& raw);
+    friend bool operator==(const VulkanDeviceContext&, const VulkanDeviceContext&) = default;
+  };
+  struct D3d12DeviceContext {
+    using c_type = mln_d3d12_device_context;
+    void* device = nullptr;
+    void* command_queue = nullptr;
+    [[nodiscard]] static D3d12DeviceContext from_c(const mln_d3d12_device_context& raw);
+    friend bool operator==(const D3d12DeviceContext&, const D3d12DeviceContext&) = default;
   };
   struct GpuDeviceCapabilities {
     using c_type = mln_gpu_device_capabilities;
@@ -1644,6 +1766,7 @@ namespace mln {
     std::optional<bool> local_ideographs_enabled;
     std::optional<TerrainSkirtLength> terrain_skirt_length;
     std::optional<std::uint64_t> terrain_drape_memory_limit;
+    std::optional<std::string> text_language;
     [[nodiscard]] mln_map_options to_c() const;
     friend bool operator==(const MapOptions&, const MapOptions&) = default;
   };
@@ -2328,6 +2451,7 @@ namespace mln {
     void release(const GpuSync& consumer_completion);
     void discard();
     [[nodiscard]] AcquiredFrameView view_begin() const;
+    [[nodiscard]] AcquiredFrameInfo get_info() const;
     [[nodiscard]] MetalTextureFrame get_metal_texture() const;
     [[nodiscard]] VulkanTextureFrame get_vulkan_texture() const;
     [[nodiscard]] OpenGlTextureFrame get_open_gl_texture() const;
@@ -2375,62 +2499,6 @@ namespace mln {
     [[nodiscard]] mln_gpu_sync to_c() const;
     [[nodiscard]] static GpuSync from_c(const mln_gpu_sync& raw);
     friend bool operator==(const GpuSync&, const GpuSync&) = default;
-  };
-  struct WglContextDescriptor {
-    using c_type = mln_wgl_context_descriptor;
-    void* device_context = nullptr;
-    void* share_context = nullptr;
-    void* get_proc_address = nullptr;
-    [[nodiscard]] mln_wgl_context_descriptor to_c() const;
-    friend bool operator==(const WglContextDescriptor&, const WglContextDescriptor&) = default;
-  };
-  struct EglContextDescriptor {
-    using c_type = mln_egl_context_descriptor;
-    void* display = nullptr;
-    void* config = nullptr;
-    void* share_context = nullptr;
-    void* get_proc_address = nullptr;
-    [[nodiscard]] mln_egl_context_descriptor to_c() const;
-    friend bool operator==(const EglContextDescriptor&, const EglContextDescriptor&) = default;
-  };
-  struct WebGlContextDescriptor {
-    using c_type = mln_web_gl_context_descriptor;
-    WebObject context{};
-    [[nodiscard]] mln_web_gl_context_descriptor to_c() const;
-    friend bool operator==(const WebGlContextDescriptor&, const WebGlContextDescriptor&) = default;
-  };
-  class OpenGlContextDescriptor {
-    using c_type = mln_open_gl_context_descriptor;
-    enum class Kind : std::uint32_t {
-      wgl = MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
-      egl = MLN_OPEN_GL_CONTEXT_PLATFORM_EGL,
-      web_gl = MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL,
-    };
-    struct Wgl {
-      static constexpr Kind kind = Kind::wgl;
-      WglContextDescriptor value;
-      friend bool operator==(const Wgl&, const Wgl&) = default;
-    };
-    struct Egl {
-      static constexpr Kind kind = Kind::egl;
-      EglContextDescriptor value;
-      friend bool operator==(const Egl&, const Egl&) = default;
-    };
-    struct WebGl {
-      static constexpr Kind kind = Kind::web_gl;
-      WebGlContextDescriptor value;
-      friend bool operator==(const WebGl&, const WebGl&) = default;
-    };
-    using Variant = std::variant<Wgl, Egl, WebGl>;
-    OpenGlContextDescriptor() = default;
-    OpenGlContextDescriptor(Wgl alternative);
-    OpenGlContextDescriptor(Egl alternative);
-    OpenGlContextDescriptor(WebGl alternative);
-    [[nodiscard]] Kind kind() const noexcept;
-    [[nodiscard]] const Variant& value() const noexcept;
-    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
-    [[nodiscard]] mln_open_gl_context_descriptor to_c() const;
-    friend bool operator==(const OpenGlContextDescriptor&, const OpenGlContextDescriptor&) = default;
   };
   struct AndroidWindowTarget {
     using c_type = mln_android_window_target;
@@ -3286,12 +3354,17 @@ namespace mln {
     [[nodiscard]] mln_style_expression handle() const noexcept;
     [[nodiscard]] mln_style_expression into_handle() && noexcept;
   };
-  struct MetalTextureFrame {
-    using c_type = mln_metal_texture_frame;
+  struct AcquiredFrameInfo {
+    using c_type = mln_acquired_frame_info;
     std::uint32_t width{};
     std::uint32_t height{};
     double scale_factor{};
     std::uint32_t slot{};
+    [[nodiscard]] static AcquiredFrameInfo from_c(const mln_acquired_frame_info& raw);
+    friend bool operator==(const AcquiredFrameInfo&, const AcquiredFrameInfo&) = default;
+  };
+  struct MetalTextureFrame {
+    using c_type = mln_metal_texture_frame;
     void* texture = nullptr;
     void* device = nullptr;
     std::uint64_t pixel_format{};
@@ -3302,10 +3375,6 @@ namespace mln {
   };
   struct VulkanTextureFrame {
     using c_type = mln_vulkan_texture_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     VulkanNonDispatchableHandle image{};
     VulkanNonDispatchableHandle image_view{};
     void* device = nullptr;
@@ -3320,10 +3389,6 @@ namespace mln {
   };
   struct WebGpuTextureFrame {
     using c_type = mln_web_gpu_texture_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     WebObject texture{};
     WebObject device{};
     std::string format;
@@ -3334,10 +3399,6 @@ namespace mln {
   };
   struct OpenGlTextureFrame {
     using c_type = mln_open_gl_texture_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     std::uint32_t texture{};
     std::uint32_t target{};
     std::optional<std::uint32_t> depth_texture;
@@ -3347,10 +3408,6 @@ namespace mln {
   };
   struct WebGlTextureFrame {
     using c_type = mln_web_gl_texture_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     WebObject texture{};
     std::uint32_t target{};
     std::optional<WebObject> depth_texture;
@@ -3359,10 +3416,6 @@ namespace mln {
   };
   struct IoSurfaceFrame {
     using c_type = mln_io_surface_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     void* surface = nullptr;
     [[nodiscard]] static IoSurfaceFrame from_c(const mln_io_surface_frame& raw);
     friend bool operator==(const IoSurfaceFrame&, const IoSurfaceFrame&) = default;
@@ -3377,10 +3430,6 @@ namespace mln {
   };
   struct DmaBufFrame {
     using c_type = mln_dma_buf_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     std::uint32_t fourcc{};
     std::uint64_t modifier{};
     std::vector<DmaBufPlane> planes;
@@ -3389,20 +3438,12 @@ namespace mln {
   };
   struct AndroidHardwareBufferFrame {
     using c_type = mln_android_hardware_buffer_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     void* buffer = nullptr;
     [[nodiscard]] static AndroidHardwareBufferFrame from_c(const mln_android_hardware_buffer_frame& raw);
     friend bool operator==(const AndroidHardwareBufferFrame&, const AndroidHardwareBufferFrame&) = default;
   };
   struct D3d12TextureFrame {
     using c_type = mln_d3d12_texture_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     void* resource = nullptr;
     void* device = nullptr;
     std::uint32_t format{};
@@ -3415,10 +3456,6 @@ namespace mln {
   };
   struct DxgiSharedTextureFrame {
     using c_type = mln_dxgi_shared_texture_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     std::uint32_t format{};
     void* handle = nullptr;
     [[nodiscard]] static DxgiSharedTextureFrame from_c(const mln_dxgi_shared_texture_frame& raw);
@@ -3435,10 +3472,6 @@ namespace mln {
   };
   struct OpaqueFdFrame {
     using c_type = mln_opaque_fd_frame;
-    std::uint32_t width{};
-    std::uint32_t height{};
-    double scale_factor{};
-    std::uint32_t slot{};
     std::int32_t fd{};
     std::uint64_t allocation_size{};
     bool dedicated{};
@@ -3466,6 +3499,7 @@ namespace mln {
   }
   namespace runtime {
     [[nodiscard]] inline NetworkStatus get_network_status();
-    inline void set_network_status(NetworkStatus status);
+    [[nodiscard]] inline NetworkMode get_network_mode();
+    inline void set_network_mode(NetworkMode mode);
   }
 }

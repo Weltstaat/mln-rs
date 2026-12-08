@@ -293,6 +293,7 @@ public sealed record GestureFling
 public sealed record GestureDeltaEnd
     public GestureFling? Fling { get; init; }
 public readonly record struct GestureDragDecision(uint Id, GestureDragAction DragAction);
+public readonly record struct GestureConfirmTap(uint Id);
 public abstract record GestureInput
     public sealed record PointerDown(GesturePointerDown Value) : GestureInput;
     public sealed record PointerMove(GesturePointer Value) : GestureInput;
@@ -303,6 +304,7 @@ public abstract record GestureInput
     public sealed record DeltaEnd(GestureDeltaEnd Value) : GestureInput;
     public sealed record DeltaCancel : GestureInput;
     public sealed record DragDecision(GestureDragDecision Value) : GestureInput;
+    public sealed record ConfirmTap(GestureConfirmTap Value) : GestureInput;
 public readonly record struct GestureTap(uint Id, ScreenPoint Position);
 public enum GestureAxis : uint
     Zoom = 0,
@@ -343,14 +345,10 @@ public static partial class Gesture
 
 public sealed partial class GpuDevice : IDisposable
     public static GpuDevice Create(GpuDeviceOptions? options = null);
-    public static GpuDevice WrapVulkan(VulkanDeviceDescriptor descriptor, VulkanDeviceOptions? options = null);
-    public static GpuDevice WrapMetal(MetalDeviceDescriptor descriptor);
-    public static GpuDevice WrapD3d12(D3d12DeviceDescriptor descriptor);
-    public static GpuDevice WrapOpenGl(OpenGlContextDescriptor descriptor);
-    public static GpuDevice WrapWebGpu(WebGpuDeviceDescriptor descriptor);
+    public static GpuDevice Wrap(GpuDeviceDescriptor descriptor, GpuDeviceWrapOptions? options = null);
     public GpuDeviceCapabilities GetCapabilities();
-    public VulkanDeviceDescriptor GetVulkanContext();
-    public D3d12DeviceDescriptor GetD3d12Context();
+    public VulkanDeviceContext GetVulkanContext();
+    public D3d12DeviceContext GetD3d12Context();
     public void Dispose();
 public sealed record GpuDeviceOptions
     public RenderBackend? Backend { get; init; }
@@ -360,13 +358,23 @@ public sealed record GpuDeviceOptions
     public OpenGlClientApi? OpenGlClientApi { get; init; }
     public bool? OpenGlSingleContext { get; init; }
     public QueueLock? QueueLock { get; init; }
-public sealed record VulkanDeviceOptions
-    public IReadOnlyList<string> EnabledExtensions { get; init; } = [];
-    public QueueLock? QueueLock { get; init; }
-public readonly record struct VulkanDeviceDescriptor(nint Instance, nint PhysicalDevice, nint Device, nint GraphicsQueue, uint GraphicsQueueFamilyIndex, nint? GetInstanceProcAddr, nint? GetDeviceProcAddr);
-public readonly record struct WebGpuDeviceDescriptor(uint Device);
+public readonly record struct VulkanContextDescriptor(nint Instance, nint PhysicalDevice, nint Device, nint GraphicsQueue, uint GraphicsQueueFamilyIndex, nint? GetInstanceProcAddr, nint? GetDeviceProcAddr);
+public sealed record VulkanDeviceDescriptor(VulkanContextDescriptor Context, IReadOnlyList<string> EnabledExtensions);
 public readonly record struct MetalDeviceDescriptor(nint Device, nint? CommandQueue);
 public readonly record struct D3d12DeviceDescriptor(nint Device, nint CommandQueue);
+public readonly record struct WebGpuContextDescriptor(uint Device);
+public abstract record GpuDeviceDescriptor
+    public sealed record Vulkan(VulkanDeviceDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record Metal(MetalDeviceDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record D3d12(D3d12DeviceDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record Wgl(WglContextDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record Egl(EglContextDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record WebGl(WebGlContextDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record WebGpu(WebGpuContextDescriptor Value) : GpuDeviceDescriptor;
+public sealed record GpuDeviceWrapOptions
+    public QueueLock? QueueLock { get; init; }
+public readonly record struct VulkanDeviceContext(VulkanContextDescriptor Context);
+public readonly record struct D3d12DeviceContext(nint Device, nint CommandQueue);
 public readonly record struct GpuDeviceCapabilities(RenderBackend Backend, RenderTargetKinds TargetKinds, GpuExportKinds ExportKinds, GpuSyncKinds SyncKinds, DepthStencilFormats DepthStencilFormats, GpuExportKinds DepthExportKinds);
 
 // Logging.cs
@@ -482,6 +490,7 @@ public sealed record MapOptions
     public bool? LocalIdeographsEnabled { get; init; }
     public TerrainSkirtLength? TerrainSkirtLength { get; init; }
     public ulong? TerrainDrapeMemoryLimit { get; init; }
+    public string? TextLanguage { get; init; }
 public readonly record struct MapUpdate(ulong Generation, ulong RenderUpdateGeneration);
 public sealed partial class Map : IDisposable, IAsyncDisposable
     public Task ReleaseAsync(CancellationToken cancellationToken = default);
@@ -731,6 +740,7 @@ public sealed partial class Map
     public Started<RenderSession> AttachAsync(RenderTarget target, GpuDevice? device, RenderSessionAttachOptions options, CancellationToken cancellationToken = default);
 public sealed partial class RenderSession
     public const ulong FrameDemandTokenStillImage = 18446744073709551615;
+    public const ulong FrameDemandTokenPaced = 18446744073709551614;
 
 // RenderTarget.cs
 
@@ -815,10 +825,6 @@ public sealed record QueueLock
 public readonly record struct WglContextDescriptor(nint DeviceContext, nint ShareContext, nint? GetProcAddress);
 public readonly record struct EglContextDescriptor(nint Display, nint Config, nint ShareContext, nint? GetProcAddress);
 public readonly record struct WebGlContextDescriptor(uint Context);
-public abstract record OpenGlContextDescriptor
-    public sealed record Wgl(WglContextDescriptor Value) : OpenGlContextDescriptor;
-    public sealed record Egl(EglContextDescriptor Value) : OpenGlContextDescriptor;
-    public sealed record WebGl(WebGlContextDescriptor Value) : OpenGlContextDescriptor;
 public enum GpuExportKind : uint
     None = 0,
     IoSurface = 1,
@@ -947,6 +953,10 @@ public sealed record RuntimeEvent(RuntimeEventType EventType, Map? Source, ulong
 public enum NetworkStatus : uint
     Online = 1,
     Offline = 2,
+public enum NetworkMode : uint
+    Automatic = 1,
+    Online = 2,
+    Offline = 3,
 public readonly record struct OfflineRegionId(long Value);
 public enum OfflineRegionDownloadState : uint
     Inactive = 0,
@@ -1130,7 +1140,8 @@ public sealed partial class Runtime : IDisposable, IAsyncDisposable
     public ValueTask DisposeAsync();
 public sealed partial class Runtime
     public static NetworkStatus GetNetworkStatus();
-    public static void SetNetworkStatus(NetworkStatus status);
+    public static NetworkMode GetNetworkMode();
+    public static void SetNetworkMode(NetworkMode mode);
 
 // Style.cs
 
@@ -1285,22 +1296,19 @@ public sealed partial class StyleExpression : IDisposable
 
 // Texture.cs
 
-public readonly record struct MetalTextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, nint Texture, nint Device, ulong PixelFormat, nint? DepthTexture, ulong DepthPixelFormat);
-public readonly record struct VulkanTextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, VulkanNonDispatchableHandle Image, VulkanNonDispatchableHandle ImageView, nint Device, uint Format, uint Layout, VulkanNonDispatchableHandle? DepthImage, VulkanNonDispatchableHandle? DepthImageView, uint DepthFormat, uint DepthLayout);
-public sealed record WebGpuTextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, uint Texture, uint Device, string Format, uint? DepthTexture, string? DepthFormat);
-public readonly record struct OpenGlTextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, uint Texture, uint Target, uint? DepthTexture, uint DepthInternalFormat);
-public readonly record struct WebGlTextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, uint Texture, uint Target, uint? DepthTexture);
-public readonly record struct IoSurfaceFrame(uint Width, uint Height, double ScaleFactor, uint Slot, nint Surface);
+public readonly record struct AcquiredFrameInfo(uint Width, uint Height, double ScaleFactor, uint Slot);
+public readonly record struct MetalTextureFrame(nint Texture, nint Device, ulong PixelFormat, nint? DepthTexture, ulong DepthPixelFormat);
+public readonly record struct VulkanTextureFrame(VulkanNonDispatchableHandle Image, VulkanNonDispatchableHandle ImageView, nint Device, uint Format, uint Layout, VulkanNonDispatchableHandle? DepthImage, VulkanNonDispatchableHandle? DepthImageView, uint DepthFormat, uint DepthLayout);
+public sealed record WebGpuTextureFrame(uint Texture, uint Device, string Format, uint? DepthTexture, string? DepthFormat);
+public readonly record struct OpenGlTextureFrame(uint Texture, uint Target, uint? DepthTexture, uint DepthInternalFormat);
+public readonly record struct WebGlTextureFrame(uint Texture, uint Target, uint? DepthTexture);
+public readonly record struct IoSurfaceFrame(nint Surface);
 public readonly record struct DmaBufPlane(int Fd, uint Offset, uint Stride);
-public sealed record DmaBufFrame(uint Width, uint Height, double ScaleFactor, uint Slot, uint Fourcc, ulong Modifier, IReadOnlyList<DmaBufPlane> Planes);
-public readonly record struct AndroidHardwareBufferFrame(uint Width, uint Height, double ScaleFactor, uint Slot, nint Buffer);
-public readonly record struct D3d12TextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, nint Resource, nint Device, uint Format, uint State, nint? DepthResource, uint DepthFormat, uint DepthState);
-public readonly record struct DxgiSharedTextureFrame(uint Width, uint Height, double ScaleFactor, uint Slot, uint Format, nint Handle);
+public sealed record DmaBufFrame(uint Fourcc, ulong Modifier, IReadOnlyList<DmaBufPlane> Planes);
+public readonly record struct AndroidHardwareBufferFrame(nint Buffer);
+public readonly record struct D3d12TextureFrame(nint Resource, nint Device, uint Format, uint State, nint? DepthResource, uint DepthFormat, uint DepthState);
+public readonly record struct DxgiSharedTextureFrame(uint Format, nint Handle);
 public readonly record struct OpaqueFdFrame
-    public required uint Width { get; init; }
-    public required uint Height { get; init; }
-    public required double ScaleFactor { get; init; }
-    public required uint Slot { get; init; }
     public required int Fd { get; init; }
     public required ulong AllocationSize { get; init; }
     public required bool Dedicated { get; init; }
@@ -1310,6 +1318,7 @@ public readonly record struct OpaqueFdDepth(int Fd, ulong AllocationSize, bool D
 public sealed partial class RenderSession
     public Task<PremultipliedRgba8Image> ReadTextureAsync(CancellationToken cancellationToken = default);
 public sealed partial class AcquiredFrame
+    public AcquiredFrameInfo GetInfo();
     public MetalTextureFrame GetMetalTexture();
     public VulkanTextureFrame GetVulkanTexture();
     public OpenGlTextureFrame GetOpenGlTexture();

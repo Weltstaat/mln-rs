@@ -13,11 +13,11 @@
 use core::mem::zeroed;
 
 use mln_ffi_runtime::api::gesture::{
-    GestureAxes, GestureAxisOptions, GestureBehaviorOptions, GestureBoxZoomOptions, GestureDelta, GestureDeltaEnd,
-    GestureDeltaOptions, GestureDragDecision, GestureDragOptions, GestureDragPending, GestureEvent, GestureFling,
-    GestureInput, GestureMetrics, GestureModes, GestureNotch, GestureNotchEvent, GestureOptions, GesturePanOptions,
-    GesturePinchOptions, GesturePointer, GesturePointerDown, GesturePointerFlags, GestureRecognizer, GestureResult,
-    GestureTap, GestureTapDragOptions, GestureTapZoomOptions, MomentumDecay, MomentumSnap,
+    GestureAxes, GestureAxisOptions, GestureBehaviorOptions, GestureBoxZoomOptions, GestureConfirmTap, GestureDelta,
+    GestureDeltaEnd, GestureDeltaOptions, GestureDragDecision, GestureDragOptions, GestureDragPending, GestureEvent,
+    GestureFling, GestureInput, GestureMetrics, GestureModes, GestureNotch, GestureNotchEvent, GestureOptions,
+    GesturePanOptions, GesturePinchOptions, GesturePointer, GesturePointerDown, GesturePointerFlags, GestureRecognizer,
+    GestureResult, GestureTap, GestureTapDragOptions, GestureTapZoomOptions, MomentumDecay, MomentumSnap,
 };
 use mln_ffi_runtime::api::map::{Map, ScreenBox, ScreenPoint, UnitBezier};
 use mln_ffi_runtime::vocab::Enumeration;
@@ -34,26 +34,27 @@ use crate::generated::types::{
     MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX, MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX,
     MLN_GESTURE_EVENT_KIND_DOUBLE_TAP, MLN_GESTURE_EVENT_KIND_DRAG_PENDING, MLN_GESTURE_EVENT_KIND_LONG_PRESS,
     MLN_GESTURE_EVENT_KIND_NOTCH, MLN_GESTURE_EVENT_KIND_SINGLE_TAP, MLN_GESTURE_EVENT_KIND_TAP,
-    MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP, MLN_GESTURE_FLING_ANCHOR, MLN_GESTURE_INPUT_KIND_DELTA,
-    MLN_GESTURE_INPUT_KIND_DELTA_CANCEL, MLN_GESTURE_INPUT_KIND_DELTA_END, MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
-    MLN_GESTURE_INPUT_KIND_MODES, MLN_GESTURE_INPUT_KIND_POINTER_CANCEL, MLN_GESTURE_INPUT_KIND_POINTER_DOWN,
-    MLN_GESTURE_INPUT_KIND_POINTER_MOVE, MLN_GESTURE_INPUT_KIND_POINTER_UP, MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS,
-    MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP, MLN_GESTURE_METRIC_LONG_PRESS_MS, MLN_GESTURE_METRIC_PINCH_PITCH_SLOP,
-    MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD, MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD,
-    MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP, MLN_GESTURE_PAN_OPTION_ENABLED,
-    MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_PINCH_OPTION_PAN,
-    MLN_GESTURE_PINCH_OPTION_PITCH, MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX, MLN_GESTURE_PINCH_OPTION_ROTATE,
-    MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR, MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM,
-    MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR, MLN_GESTURE_RESULT_BOX_ZOOM, MLN_GESTURE_RESULT_EVENT_CAPACITY,
-    MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR, MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX,
-    MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS,
-    MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING,
-    MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE, MLN_MOMENTUM_DECAY_MAX_SPEED,
-    MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL, MLN_MOMENTUM_DECAY_REFERENCE_SPEED,
-    MLN_MOMENTUM_DECAY_STOP_SPEED, MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING,
-    MLN_MOMENTUM_SNAP_TOLERANCE, mln_diagnostic, mln_gesture_axes, mln_gesture_axis_option_fields,
-    mln_gesture_axis_options, mln_gesture_behavior_options, mln_gesture_box_zoom_option_fields,
-    mln_gesture_box_zoom_options, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_delta_end_fields,
+    MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP, MLN_GESTURE_FLING_ANCHOR, MLN_GESTURE_INPUT_KIND_CONFIRM_TAP,
+    MLN_GESTURE_INPUT_KIND_DELTA, MLN_GESTURE_INPUT_KIND_DELTA_CANCEL, MLN_GESTURE_INPUT_KIND_DELTA_END,
+    MLN_GESTURE_INPUT_KIND_DRAG_DECISION, MLN_GESTURE_INPUT_KIND_MODES, MLN_GESTURE_INPUT_KIND_POINTER_CANCEL,
+    MLN_GESTURE_INPUT_KIND_POINTER_DOWN, MLN_GESTURE_INPUT_KIND_POINTER_MOVE, MLN_GESTURE_INPUT_KIND_POINTER_UP,
+    MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP, MLN_GESTURE_METRIC_LONG_PRESS_MS,
+    MLN_GESTURE_METRIC_PINCH_PITCH_SLOP, MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD,
+    MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD, MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP,
+    MLN_GESTURE_PAN_OPTION_ENABLED, MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_MOMENTUM,
+    MLN_GESTURE_PINCH_OPTION_PAN, MLN_GESTURE_PINCH_OPTION_PITCH, MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX,
+    MLN_GESTURE_PINCH_OPTION_ROTATE, MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR,
+    MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR,
+    MLN_GESTURE_RESULT_BOX_ZOOM, MLN_GESTURE_RESULT_EVENT_CAPACITY, MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR,
+    MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX, MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR,
+    MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, MLN_MOMENTUM_DECAY_DURATION_EXPONENT,
+    MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING, MLN_MOMENTUM_DECAY_HALF_LIFE_MS,
+    MLN_MOMENTUM_DECAY_MAX_DISTANCE, MLN_MOMENTUM_DECAY_MAX_SPEED, MLN_MOMENTUM_DECAY_MIN_SPEED,
+    MLN_MOMENTUM_DECAY_MODEL, MLN_MOMENTUM_DECAY_REFERENCE_SPEED, MLN_MOMENTUM_DECAY_STOP_SPEED,
+    MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING, MLN_MOMENTUM_SNAP_TOLERANCE,
+    mln_diagnostic, mln_gesture_axes, mln_gesture_axis_option_fields, mln_gesture_axis_options,
+    mln_gesture_behavior_options, mln_gesture_box_zoom_option_fields, mln_gesture_box_zoom_options,
+    mln_gesture_confirm_tap, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_delta_end_fields,
     mln_gesture_delta_fields, mln_gesture_delta_option_fields, mln_gesture_delta_options, mln_gesture_drag_decision,
     mln_gesture_drag_option_fields, mln_gesture_drag_options, mln_gesture_drag_pending, mln_gesture_event,
     mln_gesture_event_data, mln_gesture_fling, mln_gesture_fling_fields, mln_gesture_input, mln_gesture_metric_fields,
@@ -644,6 +645,11 @@ pub(crate) unsafe fn read_gesture_input(input: *const mln_gesture_input) -> Resu
             let data = decode_gesture_drag_decision(data)?;
             Ok(GestureInput::DragDecision(data))
         }
+        MLN_GESTURE_INPUT_KIND_CONFIRM_TAP => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { input.data.confirm_tap };
+            Ok(GestureInput::ConfirmTap(decode_gesture_confirm_tap(data)))
+        }
         kind => Err(abi::unknown(kind, "mln_gesture_input.kind")),
     }
 }
@@ -686,6 +692,11 @@ fn decode_gesture_delta_end(value: mln_gesture_delta_end) -> Result<GestureDelta
 fn decode_gesture_drag_decision(value: mln_gesture_drag_decision) -> Result<GestureDragDecision, Error> {
     let drag_action = abi::enumeration(value.drag_action, "mln_gesture_drag_decision.drag_action")?;
     Ok(GestureDragDecision { id: value.id, drag_action })
+}
+
+/// Decodes a caller's `mln_gesture_confirm_tap`.
+fn decode_gesture_confirm_tap(value: mln_gesture_confirm_tap) -> GestureConfirmTap {
+    GestureConfirmTap { id: value.id }
 }
 
 /// Decodes a caller's `mln_screen_point`.
@@ -947,10 +958,10 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_handle_input(
     })
 }
 
-/// Times long presses, steps the eases of discrete deltas, ends deltas once they idle, and samples
-/// the camera for notches, at `time_ms` on the inputs' clock. Call it when the last result's next
-/// tick says: on the next display frame, or at its time with a frame or a timer. A tick at any
-/// other time does no harm.
+/// Times long presses and single-tap confirmations, steps the eases of discrete deltas, ends deltas
+/// once they idle, and samples the camera for notches, at `time_ms` on the inputs' clock. Call it
+/// when the last result's next tick says: on the next display frame, or at its time with a frame or
+/// a timer. A tick at any other time does no harm.
 ///
 /// # Safety
 ///

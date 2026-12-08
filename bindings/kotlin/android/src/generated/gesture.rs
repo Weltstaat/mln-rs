@@ -299,6 +299,12 @@ impl Decode for api::gesture::GestureDragDecision {
     }
 }
 
+impl Decode for api::gesture::GestureConfirmTap {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        Ok(Self { id: reader.read()? })
+    }
+}
+
 impl Decode for api::gesture::GestureInput {
     fn decode(reader: &mut Reader) -> Result<Self, Failure> {
         match reader.variant()? {
@@ -311,6 +317,7 @@ impl Decode for api::gesture::GestureInput {
             6 => Ok(Self::DeltaEnd(reader.read()?)),
             7 => Ok(Self::DeltaCancel),
             8 => Ok(Self::DragDecision(reader.read()?)),
+            9 => Ok(Self::ConfirmTap(reader.read()?)),
             variant => Err(Error::invalid_argument(format!("{variant} is no variant of `GestureInput`")).into()),
         }
     }

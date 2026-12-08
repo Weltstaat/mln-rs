@@ -147,14 +147,16 @@ public sealed class RenderSessionTests
             case GpuExportKind.IoSurface:
                 IoSurfaceFrame surface = frame.GetIoSurface();
                 Assert.NotEqual(0, surface.Surface);
-                return (surface.Width, surface.Height, surface.ScaleFactor);
+                break;
             case GpuExportKind.OpaqueFd:
                 OpaqueFdFrame memory = frame.GetOpaqueFd();
                 Assert.True(memory.Fd >= 0);
-                return (memory.Width, memory.Height, memory.ScaleFactor);
+                break;
             case var kind:
                 Assert.Fail($"The ring exports {kind}.");
                 return default;
         }
+        AcquiredFrameInfo info = frame.GetInfo();
+        return (info.Width, info.Height, info.ScaleFactor);
     }
 }

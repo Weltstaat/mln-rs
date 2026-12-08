@@ -11,13 +11,13 @@ use mln_runtime::{
 use mln_style::error::{Error, ErrorKind};
 
 use crate::api::gpu_device::{
-    D3d12DeviceDescriptor, GpuDeviceCapabilities, GpuDeviceOptions, MetalDeviceDescriptor, VulkanDeviceDescriptor,
-    VulkanDeviceOptions,
+    D3d12DeviceContext, D3d12DeviceDescriptor, GpuDeviceCapabilities, GpuDeviceDescriptor, GpuDeviceOptions,
+    GpuDeviceWrapOptions, MetalDeviceDescriptor, VulkanDeviceContext, VulkanDeviceDescriptor,
 };
 use crate::api::render_target::{
-    DepthStencilFormats, GpuExportKind, GpuExportKinds, GpuSyncKind, GpuSyncKinds, OpenGlClientApi,
-    OpenGlContextDescriptor, OpenGlContextProviders, QueueLockCallback, RenderBackend, RenderBackends,
-    RenderTargetKinds,
+    DepthStencilFormats, EglContextDescriptor, GpuExportKind, GpuExportKinds, GpuSyncKind, GpuSyncKinds,
+    OpenGlClientApi, OpenGlContextProviders, QueueLock, QueueLockCallback, RenderBackend, RenderBackends,
+    RenderTargetKinds, WebGlContextDescriptor, WglContextDescriptor,
 };
 use crate::vocab::Enumeration as _;
 #[cfg_attr(
@@ -210,10 +210,30 @@ pub(crate) fn gfx_error(error: mln_gfx::Error) -> Error {
     Error::new(kind, error.message)
 }
 
+/// The device that wraps the host's device or graphics context that
+/// `descriptor` names.
+pub(crate) fn wrap(descriptor: GpuDeviceDescriptor, options: GpuDeviceWrapOptions) -> Result<Device, Error> {
+    let GpuDeviceWrapOptions { queue_lock } = options;
+    if queue_lock.is_some() && !matches!(descriptor, GpuDeviceDescriptor::Vulkan(_)) {
+        return Err(Error::unsupported("only a Vulkan device takes a queue lock"));
+    }
+    match descriptor {
+        GpuDeviceDescriptor::Vulkan(vulkan) => wrap_vulkan(vulkan, queue_lock),
+        GpuDeviceDescriptor::Metal(metal) => wrap_metal(metal),
+        GpuDeviceDescriptor::D3d12(d3d12) => wrap_d3d12(d3d12),
+        GpuDeviceDescriptor::Wgl(wgl) => wrap_wgl(wgl),
+        GpuDeviceDescriptor::Egl(egl) => wrap_egl(egl),
+        GpuDeviceDescriptor::WebGl(web_gl) => wrap_web_gl(web_gl),
+        GpuDeviceDescriptor::WebGpu(_) => Err(Error::unsupported(
+            "this library's WebGPU can't wrap a GPUDevice yet (https://github.com/maplibre/mln-rs/issues/263)",
+        )),
+    }
+}
+
 /// The device that wraps the host's Vulkan device and queue.
-pub(crate) fn wrap_vulkan(context: VulkanDeviceDescriptor, options: VulkanDeviceOptions) -> Result<Device, Error> {
-    let enabled_extensions = options
-        .enabled_extensions
+fn wrap_vulkan(descriptor: VulkanDeviceDescriptor, queue_lock: Option<QueueLock>) -> Result<Device, Error> {
+    let VulkanDeviceDescriptor { context, enabled_extensions } = descriptor;
+    let enabled_extensions = enabled_extensions
         .iter()
         .map(|name| {
             std::ffi::CString::new(name.as_str())
@@ -236,7 +256,7 @@ pub(crate) fn wrap_vulkan(context: VulkanDeviceDescriptor, options: VulkanDevice
                 )),
             )
         };
-        let queue_lock = options.queue_lock.map(|lock| -> std::sync::Arc<dyn mln_vulkan::QueueLock> {
+        let queue_lock = queue_lock.map(|lock| -> std::sync::Arc<dyn mln_vulkan::QueueLock> {
             std::sync::Arc::new(HostQueueLock(lock.callback))
         });
         let host = mln_vulkan::HostDevice {
@@ -257,13 +277,13 @@ pub(crate) fn wrap_vulkan(context: VulkanDeviceDescriptor, options: VulkanDevice
     }
     #[cfg(not(backend_vulkan))]
     {
-        let _ = (context, options.queue_lock, enabled_extensions);
+        let _ = (context, queue_lock, enabled_extensions);
         Err(Error::unsupported("this build draws with no Vulkan"))
     }
 }
 
 /// The device that wraps the host's Metal device and command queue.
-pub(crate) fn wrap_metal(descriptor: MetalDeviceDescriptor) -> Result<Device, Error> {
+fn wrap_metal(descriptor: MetalDeviceDescriptor) -> Result<Device, Error> {
     #[cfg(backend_metal)]
     {
         let queue = descriptor.command_queue.map_or(core::ptr::null_mut(), NativePointer::as_ptr);
@@ -279,7 +299,7 @@ pub(crate) fn wrap_metal(descriptor: MetalDeviceDescriptor) -> Result<Device, Er
 }
 
 /// The device that wraps the host's D3D12 device and direct command queue.
-pub(crate) fn wrap_d3d12(descriptor: D3d12DeviceDescriptor) -> Result<Device, Error> {
+fn wrap_d3d12(descriptor: D3d12DeviceDescriptor) -> Result<Device, Error> {
     #[cfg(backend_d3d12)]
     {
         use mln_d3d12::windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Device};
@@ -305,51 +325,65 @@ pub(crate) fn wrap_d3d12(descriptor: D3d12DeviceDescriptor) -> Result<Device, Er
     }
 }
 
-/// The device whose share group is the host's OpenGL context's, or in a
-/// browser the host's WebGL2 context itself.
-pub(crate) fn wrap_open_gl(context: OpenGlContextDescriptor) -> Result<Device, Error> {
-    match context {
-        #[cfg(all(backend_gl, unix))]
-        OpenGlContextDescriptor::Egl(egl) => {
-            let get_proc_address = egl.get_proc_address.map_or(core::ptr::null_mut(), NativePointer::as_ptr);
-            // SAFETY: the host's live display, config and context, and its
-            // `eglGetProcAddress` or null, which the adapter vouches for.
-            let device = unsafe {
-                mln_gl::Device::from_raw_with_proc_address(
-                    egl.display.as_non_null(),
-                    egl.config.as_non_null(),
-                    egl.share_context.as_non_null(),
-                    get_proc_address,
-                )
-            }
-            .map_err(gfx_error)?;
-            Ok(Device::Gl(device))
+/// The device whose share group is the host's EGL context's.
+fn wrap_egl(egl: EglContextDescriptor) -> Result<Device, Error> {
+    #[cfg(all(backend_gl, unix))]
+    {
+        let get_proc_address = egl.get_proc_address.map_or(core::ptr::null_mut(), NativePointer::as_ptr);
+        // SAFETY: the host's live display, config and context, and its
+        // `eglGetProcAddress` or null, which the adapter vouches for.
+        let device = unsafe {
+            mln_gl::Device::from_raw_with_proc_address(
+                egl.display.as_non_null(),
+                egl.config.as_non_null(),
+                egl.share_context.as_non_null(),
+                get_proc_address,
+            )
         }
-        #[cfg(all(backend_gl, windows))]
-        OpenGlContextDescriptor::Wgl(wgl) => {
-            let get_proc_address = wgl.get_proc_address.map_or(core::ptr::null_mut(), NativePointer::as_ptr);
-            // SAFETY: the host's live device context and context, and its
-            // `wglGetProcAddress` or null, which the adapter vouches for.
-            let device = unsafe {
-                mln_gl::Device::from_wgl(
-                    wgl.device_context.as_non_null(),
-                    wgl.share_context.as_non_null(),
-                    get_proc_address,
-                )
-            }
-            .map_err(gfx_error)?;
-            Ok(Device::Gl(device))
+        .map_err(gfx_error)?;
+        Ok(Device::Gl(device))
+    }
+    #[cfg(not(all(backend_gl, unix)))]
+    {
+        let _ = egl;
+        Err(Error::unsupported("EGL contexts are not supported by this build"))
+    }
+}
+
+/// The device whose share group is the host's WGL context's.
+fn wrap_wgl(wgl: WglContextDescriptor) -> Result<Device, Error> {
+    #[cfg(all(backend_gl, windows))]
+    {
+        let get_proc_address = wgl.get_proc_address.map_or(core::ptr::null_mut(), NativePointer::as_ptr);
+        // SAFETY: the host's live device context and context, and its
+        // `wglGetProcAddress` or null, which the adapter vouches for.
+        let device = unsafe {
+            mln_gl::Device::from_wgl(
+                wgl.device_context.as_non_null(),
+                wgl.share_context.as_non_null(),
+                get_proc_address,
+            )
         }
-        #[cfg(all(target_family = "wasm", feature = "gl"))]
-        OpenGlContextDescriptor::WebGl(web_gl) => Device::web_gl(&crate::web::object(web_gl.context)?),
-        context => {
-            let platform = match context {
-                OpenGlContextDescriptor::Wgl(_) => "WGL",
-                OpenGlContextDescriptor::Egl(_) => "EGL",
-                OpenGlContextDescriptor::WebGl(_) => "WebGL",
-            };
-            Err(Error::unsupported(format!("{platform} contexts are not supported by this build")))
-        }
+        .map_err(gfx_error)?;
+        Ok(Device::Gl(device))
+    }
+    #[cfg(not(all(backend_gl, windows)))]
+    {
+        let _ = wgl;
+        Err(Error::unsupported("WGL contexts are not supported by this build"))
+    }
+}
+
+/// The device that is the host's WebGL2 context, in a browser.
+fn wrap_web_gl(web_gl: WebGlContextDescriptor) -> Result<Device, Error> {
+    #[cfg(all(target_family = "wasm", feature = "gl"))]
+    {
+        Device::web_gl(&crate::web::object(web_gl.context)?)
+    }
+    #[cfg(not(all(target_family = "wasm", feature = "gl")))]
+    {
+        let _ = web_gl;
+        Err(Error::unsupported("WebGL contexts are not supported by this build"))
     }
 }
 
@@ -422,40 +456,40 @@ pub(crate) fn capabilities(device: &Device) -> GpuDeviceCapabilities {
             target_kinds.insert(RenderTargetKinds::VULKAN_SURFACE);
         }
         target_kinds.insert(RenderTargetKinds::VULKAN_BORROWED_TEXTURES);
-        let (producer, consumer) = vulkan.sync_kinds();
-        sync = producer.union(consumer);
+        let plan = vulkan.sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(backend_gl)]
     if let Device::Gl(gl) = device
         && gl.is_host()
     {
         target_kinds.insert(RenderTargetKinds::OPEN_GL_SURFACE.union(RenderTargetKinds::OPEN_GL_BORROWED_TEXTURES));
-        let (producer, consumer) = mln_gl::BorrowedTextures::sync_kinds();
-        sync = producer.union(consumer);
+        let plan = mln_gl::BorrowedTextures::sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(all(target_family = "wasm", feature = "gl"))]
     if device.is_wrapped_web_gl() {
         target_kinds.insert(RenderTargetKinds::WEB_GL_BORROWED_TEXTURES);
-        let (producer, consumer) = mln_gl::BorrowedTextures::sync_kinds();
-        sync = producer.union(consumer);
+        let plan = mln_gl::BorrowedTextures::sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(backend_d3d12)]
     if let Device::D3d12(_) = device {
         target_kinds.insert(RenderTargetKinds::D3D12_BORROWED_TEXTURES.union(RenderTargetKinds::D3D12_COMPOSITION));
-        let (producer, consumer) = mln_d3d12::BorrowedTextures::sync_kinds();
-        sync = producer.union(consumer);
+        let plan = mln_d3d12::BorrowedTextures::sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(backend_metal)]
     if let Device::Metal(metal) = device {
         target_kinds.insert(RenderTargetKinds::METAL_BORROWED_TEXTURES);
-        let (producer, consumer) = mln_mtl::BorrowedTextures::sync_kinds(metal);
-        sync = producer.union(consumer);
+        let plan = mln_mtl::BorrowedTextures::sync_kinds(metal);
+        sync = plan.producer.union(plan.consumer);
     }
     let exports = device.export_kinds();
     if !exports.is_empty() {
         target_kinds.insert(RenderTargetKinds::EXPORTED_RING);
-        let (producer, consumer) = device.export_sync_kinds();
-        sync = sync.union(producer).union(consumer);
+        let plan = device.export_sync_kinds();
+        sync = sync.union(plan.producer).union(plan.consumer);
     }
     GpuDeviceCapabilities {
         backend: backend.into(),
@@ -468,7 +502,7 @@ pub(crate) fn capabilities(device: &Device) -> GpuDeviceCapabilities {
 }
 
 /// The Vulkan objects of `device`.
-pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanDeviceDescriptor, Error> {
+pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanDeviceContext, Error> {
     match device {
         #[cfg(backend_vulkan)]
         Device::Vulkan(vulkan) => {
@@ -478,7 +512,7 @@ pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanDeviceDescriptor, 
                 NativePointer::new(raw as *mut core::ffi::c_void)
                     .ok_or_else(|| Error::failed(format!("the device has no {name}")))
             };
-            Ok(VulkanDeviceDescriptor {
+            let context = crate::api::gpu_device::VulkanContextDescriptor {
                 instance: pointer(raw.instance.as_raw(), "instance")?,
                 physical_device: pointer(raw.physical_device.as_raw(), "physical device")?,
                 device: pointer(raw.device.as_raw(), "device")?,
@@ -486,14 +520,15 @@ pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanDeviceDescriptor, 
                 graphics_queue_family_index: raw.queue_family_index,
                 get_instance_proc_addr: NativePointer::new(raw.get_instance_proc_addr as *mut core::ffi::c_void),
                 get_device_proc_addr: NativePointer::new(raw.get_device_proc_addr as *mut core::ffi::c_void),
-            })
+            };
+            Ok(VulkanDeviceContext { context })
         }
         _ => Err(Error::new(ErrorKind::Unsupported, "the device doesn't render with Vulkan")),
     }
 }
 
 /// The D3D12 device and direct command queue of `device`.
-pub(crate) fn d3d12_context(device: &Device) -> Result<D3d12DeviceDescriptor, Error> {
+pub(crate) fn d3d12_context(device: &Device) -> Result<D3d12DeviceContext, Error> {
     match device {
         #[cfg(backend_d3d12)]
         Device::D3d12(d3d12) => {
@@ -501,7 +536,7 @@ pub(crate) fn d3d12_context(device: &Device) -> Result<D3d12DeviceDescriptor, Er
             let pointer = |raw, name: &str| {
                 NativePointer::new(raw).ok_or_else(|| Error::failed(format!("the device has no {name}")))
             };
-            Ok(D3d12DeviceDescriptor {
+            Ok(D3d12DeviceContext {
                 device: pointer(d3d12.device().as_raw(), "device")?,
                 command_queue: pointer(d3d12.queue().as_raw(), "command queue")?,
             })

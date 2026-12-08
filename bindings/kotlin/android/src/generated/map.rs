@@ -480,6 +480,7 @@ impl Decode for api::map::MapOptions {
             local_ideographs_enabled: reader.read()?,
             terrain_skirt_length: reader.read()?,
             terrain_drape_memory_limit: reader.read()?,
+            text_language: reader.read()?,
         })
     }
 }

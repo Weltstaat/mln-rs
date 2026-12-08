@@ -63,11 +63,12 @@ class ExportedFrameTest {
                                 BGRA -> MTLPixelFormatBGRA8Unorm
                                 else -> MTLPixelFormatRGBA8Unorm
                             }
+                        val info = frame.getInfo()
                         val descriptor =
                             MTLTextureDescriptor.texture2DDescriptorWithPixelFormat(
                                 format,
-                                exported.width.toULong(),
-                                exported.height.toULong(),
+                                info.width.toULong(),
+                                info.height.toULong(),
                                 false,
                             )
                         descriptor.usage = MTLTextureUsageShaderRead

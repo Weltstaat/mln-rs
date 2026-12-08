@@ -282,15 +282,15 @@ static void confirm_tap_reports_single_tap_immediately(void) {
 
   handle(recognizer, pointer_down(1, 20, 20), 0);
   mln_gesture_result lifted = handle(
-    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 20, 20), 50
+    recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 1, 20, 20), 50
   );
   TEST_ASSERT_EQUAL_size_t(1, lifted.event_count);
-  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_TAP, lifted.events[0].type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_KIND_TAP, lifted.events[0].kind);
   TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_NEXT_TICK_AT, lifted.next_tick);
 
   mln_gesture_input confirm = {
     .size = sizeof(mln_gesture_input),
-    .type = MLN_GESTURE_INPUT_CONFIRM_TAP,
+    .kind = MLN_GESTURE_INPUT_KIND_CONFIRM_TAP,
   };
   confirm.data.confirm_tap = (mln_gesture_confirm_tap){.id = 1};
   mln_gesture_result confirmed = handle(recognizer, confirm, 60);
@@ -298,7 +298,7 @@ static void confirm_tap_reports_single_tap_immediately(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_NEXT_TICK_NONE, confirmed.next_tick);
   TEST_ASSERT_EQUAL_size_t(1, confirmed.event_count);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_GESTURE_EVENT_SINGLE_TAP, confirmed.events[0].type
+    MLN_GESTURE_EVENT_KIND_SINGLE_TAP, confirmed.events[0].kind
   );
   TEST_ASSERT_EQUAL_UINT32(1, confirmed.events[0].data.single_tap.id);
   TEST_ASSERT_EQUAL_DOUBLE(20.0, confirmed.events[0].data.single_tap.position.x);
@@ -306,10 +306,10 @@ static void confirm_tap_reports_single_tap_immediately(void) {
   // A quick second tap does not pair with the confirmed tap.
   handle(recognizer, pointer_down(2, 20, 20), 100);
   mln_gesture_result second = handle(
-    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 20, 20), 150
+    recognizer, pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 2, 20, 20), 150
   );
   TEST_ASSERT_EQUAL_size_t(1, second.event_count);
-  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_TAP, second.events[0].type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_KIND_TAP, second.events[0].kind);
 
   mln_gesture_recognizer_release(recognizer);
   mln_test_destroy_map(map);

@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use crate::api::map::{Map, MapInner};
 use crate::api::registry::Registry;
 use crate::vocab::Completion;
-use crate::{ffi, network, process_exit};
+use crate::{ffi, process_exit};
 
 mod events;
 mod network_status;
@@ -294,7 +294,7 @@ impl Runtime {
         let runtime_options = mln_runtime::RuntimeOptions {
             asset_path: path(options.asset_path),
             cache_path: path(options.cache_path),
-            network_status: Some(network::status()),
+            network_status: None,
             user_agent: options.user_agent.filter(|user_agent| !user_agent.is_empty()),
             #[cfg(target_family = "wasm")]
             fetch_preloads: None,

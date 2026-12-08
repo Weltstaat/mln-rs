@@ -448,6 +448,7 @@ impl TryFrom<GestureInput> for Input {
                 }
                 Input::DragDecision { id: decision.id, drag_action: decision.drag_action.into() }
             }
+            GestureInput::ConfirmTap(confirm) => Input::ConfirmTap { id: confirm.id },
         })
     }
 }

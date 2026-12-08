@@ -12,12 +12,17 @@ use mln_ffi_runtime::api;
 use crate::runtime::wire::{Encode, Writer};
 use crate::runtime::{self};
 
-impl Encode for api::texture::MetalTextureFrame {
+impl Encode for api::texture::AcquiredFrameInfo {
     fn encode(&self, writer: &mut Writer) {
         writer.write(&self.width);
         writer.write(&self.height);
         writer.write(&self.scale_factor);
         writer.write(&self.slot);
+    }
+}
+
+impl Encode for api::texture::MetalTextureFrame {
+    fn encode(&self, writer: &mut Writer) {
         writer.write(&self.texture);
         writer.write(&self.device);
         writer.write(&self.pixel_format);
@@ -28,10 +33,6 @@ impl Encode for api::texture::MetalTextureFrame {
 
 impl Encode for api::texture::VulkanTextureFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.image);
         writer.write(&self.image_view);
         writer.write(&self.device);
@@ -46,10 +47,6 @@ impl Encode for api::texture::VulkanTextureFrame {
 
 impl Encode for api::texture::WebGpuTextureFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.texture);
         writer.write(&self.device);
         writer.write(&self.format);
@@ -60,10 +57,6 @@ impl Encode for api::texture::WebGpuTextureFrame {
 
 impl Encode for api::texture::OpenGlTextureFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.texture);
         writer.write(&self.target);
         writer.write(&self.depth_texture);
@@ -73,10 +66,6 @@ impl Encode for api::texture::OpenGlTextureFrame {
 
 impl Encode for api::texture::WebGlTextureFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.texture);
         writer.write(&self.target);
         writer.write(&self.depth_texture);
@@ -85,10 +74,6 @@ impl Encode for api::texture::WebGlTextureFrame {
 
 impl Encode for api::texture::IoSurfaceFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.surface);
     }
 }
@@ -103,10 +88,6 @@ impl Encode for api::texture::DmaBufPlane {
 
 impl Encode for api::texture::DmaBufFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.fourcc);
         writer.write(&self.modifier);
         writer.write(&self.planes);
@@ -115,20 +96,12 @@ impl Encode for api::texture::DmaBufFrame {
 
 impl Encode for api::texture::AndroidHardwareBufferFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.buffer);
     }
 }
 
 impl Encode for api::texture::D3d12TextureFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.resource);
         writer.write(&self.device);
         writer.write(&self.format);
@@ -141,10 +114,6 @@ impl Encode for api::texture::D3d12TextureFrame {
 
 impl Encode for api::texture::DxgiSharedTextureFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.format);
         writer.write(&self.handle);
     }
@@ -152,10 +121,6 @@ impl Encode for api::texture::DxgiSharedTextureFrame {
 
 impl Encode for api::texture::OpaqueFdFrame {
     fn encode(&self, writer: &mut Writer) {
-        writer.write(&self.width);
-        writer.write(&self.height);
-        writer.write(&self.scale_factor);
-        writer.write(&self.slot);
         writer.write(&self.fd);
         writer.write(&self.allocation_size);
         writer.write(&self.dedicated);
@@ -188,6 +153,22 @@ extern "system" fn Java_org_maplibre_mln_Jni_renderSessionReadTexture<'local>(
         let started = object.read_texture()?;
         completion.follow(started);
         Ok(None)
+    })
+}
+
+/// `NativeApi.acquiredFrameGetInfo`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_maplibre_mln_Jni_acquiredFrameGetInfo<'local>(
+    env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    args: JByteArray<'local>,
+    refs: JObjectArray<'local>,
+) -> jbyteArray {
+    runtime::export(env, &args, &refs, |args| {
+        let handle = args.handle::<api::render_session::AcquiredFrame>()?;
+        let object = handle.get()?;
+        let value = object.get_info()?;
+        Ok(Some(Writer::of(&value)))
     })
 }
 

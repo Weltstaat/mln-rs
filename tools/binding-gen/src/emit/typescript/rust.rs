@@ -477,9 +477,19 @@ impl Generator<'_, '_> {
                         });
                         members.push(quote!(#name: #local));
                     }
+                    // Options whose fields none reach the host decode to
+                    // their defaults, which can't fail, though the callers
+                    // of every decoder take a result.
+                    let lint = if decodes.is_empty() {
+                        decodes.push(quote!(let _ = (cx, value, name);));
+                        quote!(#[expect(clippy::unnecessary_wraps, reason = "the callers of every decoder take a result")])
+                    } else {
+                        quote!()
+                    };
                     let doc = doc_attrs(&format!("`value`, a `{ts}`, whose fields may be left out."));
                     self.items.push(quote! {
                         #doc
+                        #lint
                         pub(crate) fn #decode(cx: &mut Cx, value: &Value, name: Name<'_>) -> JsResult<#rust> {
                             #(#decodes)*
                             Ok(#rust { #(#members),* })
@@ -688,12 +698,20 @@ impl Generator<'_, '_> {
                 }
                 ParamPlan::Options { name, def, fields } => {
                     let var = format_ident!("param_{name}");
-                    let arg = &function.args[fields.first().map_or(0, |(_, arg)| *arg)];
-                    let ts = &arg.name;
-                    let value =
-                        if fields.is_empty() { quote!(runtime::value::undefined(cx)?) } else { arg_value(fields[0].1) };
                     let decode = self.path(def, &format!("decode_{}", def.id));
-                    body.push(quote!(let #var = #decode(cx, &#value, Name::Arg(#ts))?;));
+                    if let Some(&(_, index)) = fields.first() {
+                        let ts = &function.args[index].name;
+                        let value = arg_value(index);
+                        body.push(quote!(let #var = #decode(cx, &#value, Name::Arg(#ts))?;));
+                    } else {
+                        // None of the options' fields reach the host: they take
+                        // their defaults.
+                        let ts = names::camel(name);
+                        body.push(quote! {
+                            let undefined = runtime::value::undefined(cx)?;
+                            let #var = #decode(cx, &undefined, Name::Arg(#ts))?;
+                        });
+                    }
                     values.push(quote!(#var));
                 }
                 ParamPlan::Registration { name, def, callback, delivery, fields } => {

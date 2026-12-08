@@ -581,6 +581,23 @@ pub(crate) fn decode_gesture_drag_decision(
     })
 }
 
+/// The class `mln.gesture.GestureConfirmTap`.
+pub(crate) fn gesture_confirm_tap_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.gesture", "GestureConfirmTap")
+}
+
+/// `value`, an instance of `GestureConfirmTap`.
+pub(crate) fn decode_gesture_confirm_tap(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::gesture::GestureConfirmTap> {
+    runtime::value::instance(value, gesture_confirm_tap_class(value.py())?, name)?;
+    Ok(api::gesture::GestureConfirmTap {
+        id: runtime::value::extract(&runtime::value::field(value, "id")?, name.field("id"))?,
+    })
+}
+
 /// The class `mln.gesture.PointerMoveGestureInput`.
 pub(crate) fn pointer_move_gesture_input_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -660,6 +677,10 @@ pub(crate) fn decode_gesture_input(value: &Bound<'_, PyAny>, name: Name<'_>) -> 
 
     if value.is_instance(gesture_drag_decision_class(py)?)? {
         return Ok(api::gesture::GestureInput::DragDecision(decode_gesture_drag_decision(value, name)?));
+    }
+
+    if value.is_instance(gesture_confirm_tap_class(py)?)? {
+        return Ok(api::gesture::GestureInput::ConfirmTap(decode_gesture_confirm_tap(value, name)?));
     }
 
     Err(runtime::value::type_error(value, name, "a GestureInput"))
@@ -878,10 +899,10 @@ impl PyGestureRecognizer {
         encode_gesture_result(py, result)
     }
 
-    /// Times long presses, steps the eases of discrete deltas, ends deltas once they idle, and samples
-    /// the camera for notches, at ``time_ms`` on the inputs' clock. Call it when the last result's
-    /// :attr:`next tick <mln.gesture.GestureResult.next_tick>` says: on the next display frame, or at
-    /// its time with a frame or a timer. A tick at any other time does no harm.
+    /// Times long presses and single-tap confirmations, steps the eases of discrete deltas, ends deltas
+    /// once they idle, and samples the camera for notches, at ``time_ms`` on the inputs' clock. Call it
+    /// when the last result's :attr:`next tick <mln.gesture.GestureResult.next_tick>` says: on the next
+    /// display frame, or at its time with a frame or a timer. A tick at any other time does no harm.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the time isn't finite.
     #[pyo3(signature = (time_ms))]

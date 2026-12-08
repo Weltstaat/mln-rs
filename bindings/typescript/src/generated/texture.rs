@@ -6,8 +6,8 @@ use mln_ffi_runtime::api;
 
 use crate::runtime::{self, Cx, Export, JsResult, Value};
 
-/// `value` as a `MetalTextureFrame`.
-pub(crate) fn encode_metal_texture_frame(cx: &mut Cx, value: api::texture::MetalTextureFrame) -> JsResult<Value> {
+/// `value` as a `AcquiredFrameInfo`.
+pub(crate) fn encode_acquired_frame_info(cx: &mut Cx, value: api::texture::AcquiredFrameInfo) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
     let field = runtime::value::encode(cx, value.width)?;
     runtime::value::set_value(cx, &object, "width", field)?;
@@ -17,6 +17,12 @@ pub(crate) fn encode_metal_texture_frame(cx: &mut Cx, value: api::texture::Metal
     runtime::value::set_value(cx, &object, "scaleFactor", field)?;
     let field = runtime::value::encode(cx, value.slot)?;
     runtime::value::set_value(cx, &object, "slot", field)?;
+    Ok(object)
+}
+
+/// `value` as a `MetalTextureFrame`.
+pub(crate) fn encode_metal_texture_frame(cx: &mut Cx, value: api::texture::MetalTextureFrame) -> JsResult<Value> {
+    let object = runtime::value::new_object(cx)?;
     let field = runtime::value::encode(cx, value.texture)?;
     runtime::value::set_value(cx, &object, "texture", field)?;
     let field = runtime::value::encode(cx, value.device)?;
@@ -33,14 +39,6 @@ pub(crate) fn encode_metal_texture_frame(cx: &mut Cx, value: api::texture::Metal
 /// `value` as a `VulkanTextureFrame`.
 pub(crate) fn encode_vulkan_texture_frame(cx: &mut Cx, value: api::texture::VulkanTextureFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = crate::generated::render_target::encode_vulkan_non_dispatchable_handle(cx, value.image)?;
     runtime::value::set_value(cx, &object, "image", field)?;
     let field = crate::generated::render_target::encode_vulkan_non_dispatchable_handle(cx, value.image_view)?;
@@ -73,14 +71,6 @@ pub(crate) fn encode_vulkan_texture_frame(cx: &mut Cx, value: api::texture::Vulk
 /// `value` as a `WebGpuTextureFrame`.
 pub(crate) fn encode_web_gpu_texture_frame(cx: &mut Cx, value: api::texture::WebGpuTextureFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.texture)?;
     runtime::value::set_value(cx, &object, "texture", field)?;
     let field = runtime::value::encode(cx, value.device)?;
@@ -97,14 +87,6 @@ pub(crate) fn encode_web_gpu_texture_frame(cx: &mut Cx, value: api::texture::Web
 /// `value` as a `OpenGlTextureFrame`.
 pub(crate) fn encode_open_gl_texture_frame(cx: &mut Cx, value: api::texture::OpenGlTextureFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.texture)?;
     runtime::value::set_value(cx, &object, "texture", field)?;
     let field = runtime::value::encode(cx, value.target)?;
@@ -119,14 +101,6 @@ pub(crate) fn encode_open_gl_texture_frame(cx: &mut Cx, value: api::texture::Ope
 /// `value` as a `WebGlTextureFrame`.
 pub(crate) fn encode_web_gl_texture_frame(cx: &mut Cx, value: api::texture::WebGlTextureFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.texture)?;
     runtime::value::set_value(cx, &object, "texture", field)?;
     let field = runtime::value::encode(cx, value.target)?;
@@ -139,14 +113,6 @@ pub(crate) fn encode_web_gl_texture_frame(cx: &mut Cx, value: api::texture::WebG
 /// `value` as a `IoSurfaceFrame`.
 pub(crate) fn encode_io_surface_frame(cx: &mut Cx, value: api::texture::IoSurfaceFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.surface)?;
     runtime::value::set_value(cx, &object, "surface", field)?;
     Ok(object)
@@ -167,14 +133,6 @@ pub(crate) fn encode_dma_buf_plane(cx: &mut Cx, value: api::texture::DmaBufPlane
 /// `value` as a `DmaBufFrame`.
 pub(crate) fn encode_dma_buf_frame(cx: &mut Cx, value: api::texture::DmaBufFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.fourcc)?;
     runtime::value::set_value(cx, &object, "fourcc", field)?;
     let field = runtime::value::encode(cx, value.modifier)?;
@@ -190,14 +148,6 @@ pub(crate) fn encode_android_hardware_buffer_frame(
     value: api::texture::AndroidHardwareBufferFrame,
 ) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.buffer)?;
     runtime::value::set_value(cx, &object, "buffer", field)?;
     Ok(object)
@@ -206,14 +156,6 @@ pub(crate) fn encode_android_hardware_buffer_frame(
 /// `value` as a `D3d12TextureFrame`.
 pub(crate) fn encode_d3d12_texture_frame(cx: &mut Cx, value: api::texture::D3d12TextureFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.resource)?;
     runtime::value::set_value(cx, &object, "resource", field)?;
     let field = runtime::value::encode(cx, value.device)?;
@@ -237,14 +179,6 @@ pub(crate) fn encode_dxgi_shared_texture_frame(
     value: api::texture::DxgiSharedTextureFrame,
 ) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.format)?;
     runtime::value::set_value(cx, &object, "format", field)?;
     let field = runtime::value::encode(cx, value.handle)?;
@@ -255,14 +189,6 @@ pub(crate) fn encode_dxgi_shared_texture_frame(
 /// `value` as a `OpaqueFdFrame`.
 pub(crate) fn encode_opaque_fd_frame(cx: &mut Cx, value: api::texture::OpaqueFdFrame) -> JsResult<Value> {
     let object = runtime::value::new_object(cx)?;
-    let field = runtime::value::encode(cx, value.width)?;
-    runtime::value::set_value(cx, &object, "width", field)?;
-    let field = runtime::value::encode(cx, value.height)?;
-    runtime::value::set_value(cx, &object, "height", field)?;
-    let field = runtime::value::encode(cx, value.scale_factor)?;
-    runtime::value::set_value(cx, &object, "scaleFactor", field)?;
-    let field = runtime::value::encode(cx, value.slot)?;
-    runtime::value::set_value(cx, &object, "slot", field)?;
     let field = runtime::value::encode(cx, value.fd)?;
     runtime::value::set_value(cx, &object, "fd", field)?;
     let field = runtime::value::encode(cx, value.allocation_size)?;

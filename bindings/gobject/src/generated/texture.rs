@@ -6,14 +6,81 @@ use glib::prelude::*;
 use glib::subclass::prelude::*;
 use mln_ffi_runtime::api;
 
-/// The boxed type `MapLibreMetalTextureFrame`.
+/// The boxed type `MapLibreAcquiredFrameInfo`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreMetalTextureFrame", nullable)]
-pub(crate) struct MetalTextureFrame {
+#[boxed_type(name = "MapLibreAcquiredFrameInfo", nullable)]
+pub(crate) struct AcquiredFrameInfo {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) scale_factor: f64,
     pub(crate) slot: u32,
+}
+
+/// The mirror of `value`.
+pub(crate) fn encode_acquired_frame_info(value: api::texture::AcquiredFrameInfo) -> AcquiredFrameInfo {
+    AcquiredFrameInfo { width: value.width, height: value.height, scale_factor: value.scale_factor, slot: value.slot }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_info_get_width(this: *const AcquiredFrameInfo) -> u32 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        this.width
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_info_get_height(this: *const AcquiredFrameInfo) -> u32 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        this.height
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_info_get_scale_factor(this: *const AcquiredFrameInfo) -> f64 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        this.scale_factor
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_info_get_slot(this: *const AcquiredFrameInfo) -> u32 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
+        this.slot
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_info_copy(
+    this: *const AcquiredFrameInfo,
+) -> *mut AcquiredFrameInfo {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_info_free(this: *mut AcquiredFrameInfo) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_acquired_frame_info_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(AcquiredFrameInfo::static_type()))
+}
+
+/// The boxed type `MapLibreMetalTextureFrame`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreMetalTextureFrame", nullable)]
+pub(crate) struct MetalTextureFrame {
     pub(crate) texture: glib::ffi::gpointer,
     pub(crate) device: glib::ffi::gpointer,
     pub(crate) pixel_format: u64,
@@ -24,48 +91,12 @@ pub(crate) struct MetalTextureFrame {
 /// The mirror of `value`.
 pub(crate) fn encode_metal_texture_frame(value: api::texture::MetalTextureFrame) -> MetalTextureFrame {
     MetalTextureFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         texture: value.texture.as_ptr(),
         device: value.device.as_ptr(),
         pixel_format: value.pixel_format,
         depth_texture: value.depth_texture.map_or(core::ptr::null_mut(), mln_ffi_runtime::vocab::NativePointer::as_ptr),
         depth_pixel_format: value.depth_pixel_format,
     }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_metal_texture_frame_get_width(this: *const MetalTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_metal_texture_frame_get_height(this: *const MetalTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_metal_texture_frame_get_scale_factor(this: *const MetalTextureFrame) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_metal_texture_frame_get_slot(this: *const MetalTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -144,10 +175,6 @@ pub(crate) extern "C" fn maplibre_metal_texture_frame_get_type() -> glib::ffi::G
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreVulkanTextureFrame", nullable)]
 pub(crate) struct VulkanTextureFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) image: u64,
     pub(crate) image_view: u64,
     pub(crate) device: glib::ffi::gpointer,
@@ -162,10 +189,6 @@ pub(crate) struct VulkanTextureFrame {
 /// The mirror of `value`.
 pub(crate) fn encode_vulkan_texture_frame(value: api::texture::VulkanTextureFrame) -> VulkanTextureFrame {
     VulkanTextureFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         image: value.image.0.get(),
         image_view: value.image_view.0.get(),
         device: value.device.as_ptr(),
@@ -176,38 +199,6 @@ pub(crate) fn encode_vulkan_texture_frame(value: api::texture::VulkanTextureFram
         depth_format: value.depth_format,
         depth_layout: value.depth_layout,
     }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_texture_frame_get_width(this: *const VulkanTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_texture_frame_get_height(this: *const VulkanTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_texture_frame_get_scale_factor(this: *const VulkanTextureFrame) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_texture_frame_get_slot(this: *const VulkanTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -314,10 +305,6 @@ pub(crate) extern "C" fn maplibre_vulkan_texture_frame_get_type() -> glib::ffi::
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreOpenGlTextureFrame", nullable)]
 pub(crate) struct OpenGlTextureFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) texture: u32,
     pub(crate) target: u32,
     pub(crate) depth_texture: u32,
@@ -327,49 +314,11 @@ pub(crate) struct OpenGlTextureFrame {
 /// The mirror of `value`.
 pub(crate) fn encode_open_gl_texture_frame(value: api::texture::OpenGlTextureFrame) -> OpenGlTextureFrame {
     OpenGlTextureFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         texture: value.texture.get(),
         target: value.target,
         depth_texture: value.depth_texture.map_or(0, mln_ffi_runtime::vocab::NativeId::get),
         depth_internal_format: value.depth_internal_format,
     }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_open_gl_texture_frame_get_width(this: *const OpenGlTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_open_gl_texture_frame_get_height(this: *const OpenGlTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_open_gl_texture_frame_get_scale_factor(
-    this: *const OpenGlTextureFrame,
-) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_open_gl_texture_frame_get_slot(this: *const OpenGlTextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -436,54 +385,12 @@ pub(crate) extern "C" fn maplibre_open_gl_texture_frame_get_type() -> glib::ffi:
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreIoSurfaceFrame", nullable)]
 pub(crate) struct IoSurfaceFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) surface: glib::ffi::gpointer,
 }
 
 /// The mirror of `value`.
 pub(crate) fn encode_io_surface_frame(value: api::texture::IoSurfaceFrame) -> IoSurfaceFrame {
-    IoSurfaceFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
-        surface: value.surface.as_ptr(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_io_surface_frame_get_width(this: *const IoSurfaceFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_io_surface_frame_get_height(this: *const IoSurfaceFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_io_surface_frame_get_scale_factor(this: *const IoSurfaceFrame) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_io_surface_frame_get_slot(this: *const IoSurfaceFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
+    IoSurfaceFrame { surface: value.surface.as_ptr() }
 }
 
 #[unsafe(no_mangle)]
@@ -559,10 +466,6 @@ pub(crate) extern "C" fn maplibre_dma_buf_plane_get_type() -> glib::ffi::GType {
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreDmaBufFrame", nullable)]
 pub(crate) struct DmaBufFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) fourcc: u32,
     pub(crate) modifier: u64,
     pub(crate) planes: Vec<DmaBufPlane>,
@@ -571,46 +474,10 @@ pub(crate) struct DmaBufFrame {
 /// The mirror of `value`.
 pub(crate) fn encode_dma_buf_frame(value: api::texture::DmaBufFrame) -> DmaBufFrame {
     DmaBufFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         fourcc: value.fourcc,
         modifier: value.modifier,
         planes: value.planes.into_iter().map(encode_dma_buf_plane).collect(),
     }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dma_buf_frame_get_width(this: *const DmaBufFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dma_buf_frame_get_height(this: *const DmaBufFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dma_buf_frame_get_scale_factor(this: *const DmaBufFrame) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dma_buf_frame_get_slot(this: *const DmaBufFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -666,10 +533,6 @@ pub(crate) extern "C" fn maplibre_dma_buf_frame_get_type() -> glib::ffi::GType {
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreAndroidHardwareBufferFrame", nullable)]
 pub(crate) struct AndroidHardwareBufferFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) buffer: glib::ffi::gpointer,
 }
 
@@ -677,53 +540,7 @@ pub(crate) struct AndroidHardwareBufferFrame {
 pub(crate) fn encode_android_hardware_buffer_frame(
     value: api::texture::AndroidHardwareBufferFrame,
 ) -> AndroidHardwareBufferFrame {
-    AndroidHardwareBufferFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
-        buffer: value.buffer.as_ptr(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_android_hardware_buffer_frame_get_width(
-    this: *const AndroidHardwareBufferFrame,
-) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_android_hardware_buffer_frame_get_height(
-    this: *const AndroidHardwareBufferFrame,
-) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_android_hardware_buffer_frame_get_scale_factor(
-    this: *const AndroidHardwareBufferFrame,
-) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_android_hardware_buffer_frame_get_slot(
-    this: *const AndroidHardwareBufferFrame,
-) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
+    AndroidHardwareBufferFrame { buffer: value.buffer.as_ptr() }
 }
 
 #[unsafe(no_mangle)]
@@ -766,10 +583,6 @@ pub(crate) extern "C" fn maplibre_android_hardware_buffer_frame_get_type() -> gl
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreD3d12TextureFrame", nullable)]
 pub(crate) struct D3d12TextureFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) resource: glib::ffi::gpointer,
     pub(crate) device: glib::ffi::gpointer,
     pub(crate) format: u32,
@@ -782,10 +595,6 @@ pub(crate) struct D3d12TextureFrame {
 /// The mirror of `value`.
 pub(crate) fn encode_d3d12_texture_frame(value: api::texture::D3d12TextureFrame) -> D3d12TextureFrame {
     D3d12TextureFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         resource: value.resource.as_ptr(),
         device: value.device.as_ptr(),
         format: value.format,
@@ -796,38 +605,6 @@ pub(crate) fn encode_d3d12_texture_frame(value: api::texture::D3d12TextureFrame)
         depth_format: value.depth_format,
         depth_state: value.depth_state,
     }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_d3d12_texture_frame_get_width(this: *const D3d12TextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_d3d12_texture_frame_get_height(this: *const D3d12TextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_d3d12_texture_frame_get_scale_factor(this: *const D3d12TextureFrame) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_d3d12_texture_frame_get_slot(this: *const D3d12TextureFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -920,64 +697,13 @@ pub(crate) extern "C" fn maplibre_d3d12_texture_frame_get_type() -> glib::ffi::G
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreDxgiSharedTextureFrame", nullable)]
 pub(crate) struct DxgiSharedTextureFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) format: u32,
     pub(crate) handle: glib::ffi::gpointer,
 }
 
 /// The mirror of `value`.
 pub(crate) fn encode_dxgi_shared_texture_frame(value: api::texture::DxgiSharedTextureFrame) -> DxgiSharedTextureFrame {
-    DxgiSharedTextureFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
-        format: value.format,
-        handle: value.handle.as_ptr(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dxgi_shared_texture_frame_get_width(
-    this: *const DxgiSharedTextureFrame,
-) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dxgi_shared_texture_frame_get_height(
-    this: *const DxgiSharedTextureFrame,
-) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dxgi_shared_texture_frame_get_scale_factor(
-    this: *const DxgiSharedTextureFrame,
-) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_dxgi_shared_texture_frame_get_slot(
-    this: *const DxgiSharedTextureFrame,
-) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
+    DxgiSharedTextureFrame { format: value.format, handle: value.handle.as_ptr() }
 }
 
 #[unsafe(no_mangle)]
@@ -1028,10 +754,6 @@ pub(crate) extern "C" fn maplibre_dxgi_shared_texture_frame_get_type() -> glib::
 #[derive(Clone, glib::Boxed)]
 #[boxed_type(name = "MapLibreOpaqueFdFrame", nullable)]
 pub(crate) struct OpaqueFdFrame {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) scale_factor: f64,
-    pub(crate) slot: u32,
     pub(crate) fd: i32,
     pub(crate) allocation_size: u64,
     pub(crate) dedicated: bool,
@@ -1042,48 +764,12 @@ pub(crate) struct OpaqueFdFrame {
 /// The mirror of `value`.
 pub(crate) fn encode_opaque_fd_frame(value: api::texture::OpaqueFdFrame) -> OpaqueFdFrame {
     OpaqueFdFrame {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-        slot: value.slot,
         fd: value.fd,
         allocation_size: value.allocation_size,
         dedicated: value.dedicated,
         format: value.format,
         depth: value.depth.map(encode_opaque_fd_depth),
     }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_opaque_fd_frame_get_width(this: *const OpaqueFdFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.width
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_opaque_fd_frame_get_height(this: *const OpaqueFdFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.height
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_opaque_fd_frame_get_scale_factor(this: *const OpaqueFdFrame) -> f64 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.scale_factor
-    })
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_opaque_fd_frame_get_slot(this: *const OpaqueFdFrame) -> u32 {
-    crate::runtime::export_infallible(|| {
-        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
-        this.slot
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -1240,6 +926,27 @@ pub(crate) unsafe extern "C" fn maplibre_render_session_read_texture_finish(
                 )
             }?;
             Box::into_raw(Box::new(crate::generated::style::encode_premultiplied_rgba8_image(value)))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_acquired_frame_get_info(
+    this: crate::runtime::object::Ptr<crate::generated::render_session::AcquiredFrame>,
+    error: crate::runtime::ErrorOut,
+) -> *mut AcquiredFrameInfo {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe {
+                crate::runtime::object::borrow::<crate::generated::render_session::AcquiredFrame>(
+                    this,
+                    crate::runtime::Name::Arg("self"),
+                )
+            }?;
+            let object = this.imp().0.get()?;
+            let result = object.get_info()?;
+            Box::into_raw(Box::new(encode_acquired_frame_info(result)))
         })
     };
     unsafe { crate::runtime::export(error, call) }

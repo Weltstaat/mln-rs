@@ -1,9 +1,10 @@
 // The script of the library's tile workers' Web Workers, which
 // `init()` starts, each named for the backend whose build it loads. Each
-// message is `{ module, port, registrySteps? }` from a map's instance: the
-// first loads the instance's module, and each port gets tile workers of its
-// own, which lay out with a registry that the module builds by the steps that
-// built the map's, or the default registry without them. The module posts
+// message is `{ module, port, dataCacheBytes, registrySteps? }` from a map's
+// instance: the first loads the instance's module, and each port gets tile
+// workers of its own, whose data caches take `dataCacheBytes`, and which lay
+// out with a registry that the module builds by the steps that built the
+// map's, or the default registry without them. The module posts
 // `{ setupError }` over a port whose steps fail, and closes it; the map's
 // instance posts `null` over a port it's done with.
 //
@@ -16,6 +17,7 @@ import { type Backend, load } from "./module.ts";
 interface Connect {
   readonly module: WebAssembly.Module;
   readonly port: MessagePort;
+  readonly dataCacheBytes?: number;
   readonly registrySteps?: readonly object[];
 }
 
@@ -48,7 +50,7 @@ addEventListener("unhandledrejection", (event) => {
   fatal(event.reason);
 });
 addEventListener("message", (event: MessageEvent<Connect>) => {
-  const { module, port, registrySteps } = event.data;
+  const { module, port, dataCacheBytes, registrySteps } = event.data;
   if (dead) {
     port.postMessage({ fatal: panic("the tile worker died") });
     port.close();
@@ -70,7 +72,7 @@ addEventListener("message", (event: MessageEvent<Connect>) => {
       return;
     }
     try {
-      if (!native.serveTileWorker(port, registrySteps)) {
+      if (!native.serveTileWorker(port, registrySteps, dataCacheBytes)) {
         ports.delete(port);
         port.removeEventListener("message", closed);
       }

@@ -2414,6 +2414,48 @@ pub(crate) extern "C" fn maplibre_gesture_drag_decision_get_type() -> glib::ffi:
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(GestureDragDecision::static_type()))
 }
 
+/// The boxed struct `MapLibreGestureConfirmTap`.
+#[derive(Clone, Copy, glib::Boxed)]
+#[boxed_type(name = "MapLibreGestureConfirmTap", nullable)]
+#[repr(C)]
+pub(crate) struct GestureConfirmTap {
+    pub(crate) id: u32,
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every decoder can fail, as the generated code calls them")]
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_gesture_confirm_tap(
+    value: &GestureConfirmTap,
+    _name: crate::runtime::Name<'_>,
+) -> Result<api::gesture::GestureConfirmTap, mln_style::error::Error> {
+    let decoded = api::gesture::GestureConfirmTap { id: value.id };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gesture_confirm_tap_copy(
+    this: *const GestureConfirmTap,
+) -> *mut GestureConfirmTap {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(*this)))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gesture_confirm_tap_free(this: *mut GestureConfirmTap) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_gesture_confirm_tap_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(GestureConfirmTap::static_type()))
+}
+
 /// The `GEnum` `MapLibreGestureInputKind`: values cross as their integers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, glib::Enum)]
 #[enum_type(name = "MapLibreGestureInputKind")]
@@ -2437,6 +2479,8 @@ pub(crate) enum GestureInputKind {
     DeltaCancel = 8,
     #[enum_value(name = "MAPLIBRE_GESTURE_INPUT_KIND_DRAG_DECISION", nick = "drag-decision")]
     DragDecision = 9,
+    #[enum_value(name = "MAPLIBRE_GESTURE_INPUT_KIND_CONFIRM_TAP", nick = "confirm-tap")]
+    ConfirmTap = 10,
 }
 
 #[unsafe(no_mangle)]
@@ -2457,6 +2501,7 @@ pub(crate) enum GestureInput {
     DeltaEnd(GestureDeltaEnd),
     DeltaCancel,
     DragDecision(GestureDragDecision),
+    ConfirmTap(GestureConfirmTap),
 }
 
 /// The surface's value of `value`, named `name`.
@@ -2492,6 +2537,9 @@ pub(crate) fn decode_gesture_input(
         GestureInput::DeltaCancel => api::gesture::GestureInput::DeltaCancel,
         GestureInput::DragDecision(payload) => {
             api::gesture::GestureInput::DragDecision(decode_gesture_drag_decision(payload, name)?)
+        }
+        GestureInput::ConfirmTap(payload) => {
+            api::gesture::GestureInput::ConfirmTap(decode_gesture_confirm_tap(payload, name)?)
         }
     })
 }
@@ -2605,6 +2653,19 @@ pub(crate) unsafe extern "C" fn maplibre_gesture_input_new_drag_decision(
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gesture_input_new_confirm_tap(
+    confirm_tap: *const GestureConfirmTap,
+    error: crate::runtime::ErrorOut,
+) -> *mut GestureInput {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(GestureInput::ConfirmTap(*unsafe {
+            crate::runtime::value::boxed(confirm_tap, crate::runtime::Name::Arg("confirm_tap"))
+        }?))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_gesture_input_get_kind(this: *const GestureInput) -> i32 {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return 0 };
@@ -2618,6 +2679,7 @@ pub(crate) unsafe extern "C" fn maplibre_gesture_input_get_kind(this: *const Ges
             GestureInput::DeltaEnd(_) => 7,
             GestureInput::DeltaCancel => 8,
             GestureInput::DragDecision(_) => 9,
+            GestureInput::ConfirmTap(_) => 10,
         }
     })
 }
@@ -2702,6 +2764,16 @@ pub(crate) unsafe extern "C" fn maplibre_gesture_input_get_drag_decision(
 ) -> *const GestureDragDecision {
     crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
         Some(GestureInput::DragDecision(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gesture_input_get_confirm_tap(
+    this: *const GestureInput,
+) -> *const GestureConfirmTap {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(GestureInput::ConfirmTap(payload)) => core::ptr::from_ref(payload),
         _ => core::ptr::null(),
     })
 }

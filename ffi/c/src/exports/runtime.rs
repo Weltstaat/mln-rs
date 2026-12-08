@@ -37,12 +37,12 @@ use crate::generated::types::{
     MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED, MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE,
     MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE, MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION, MLN_STATUS_OK,
     mln_buffer_view, mln_cache_database_operation, mln_completion, mln_diagnostic, mln_http_header,
-    mln_http_header_rule, mln_http_header_transform, mln_http_header_transform_callback_response, mln_network_status,
-    mln_offline_region_status, mln_rendering_stats, mln_resource_kind, mln_resource_provider, mln_resource_range,
-    mln_resource_request, mln_resource_request_info, mln_resource_response, mln_resource_response_fields,
-    mln_resource_route, mln_resource_transform, mln_resource_transform_callback_response, mln_resource_transform_rule,
-    mln_runtime, mln_runtime_event, mln_runtime_event_camera_change, mln_runtime_event_glyphs,
-    mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_event_loading_failed,
+    mln_http_header_rule, mln_http_header_transform, mln_http_header_transform_callback_response, mln_network_mode,
+    mln_network_status, mln_offline_region_status, mln_rendering_stats, mln_resource_kind, mln_resource_provider,
+    mln_resource_range, mln_resource_request, mln_resource_request_info, mln_resource_response,
+    mln_resource_response_fields, mln_resource_route, mln_resource_transform, mln_resource_transform_callback_response,
+    mln_resource_transform_rule, mln_runtime, mln_runtime_event, mln_runtime_event_camera_change,
+    mln_runtime_event_glyphs, mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_event_loading_failed,
     mln_runtime_event_offline_region_response_error, mln_runtime_event_offline_region_status,
     mln_runtime_event_payload, mln_runtime_event_payload_data, mln_runtime_event_render_frame,
     mln_runtime_event_source_changed, mln_runtime_event_sprite, mln_runtime_event_style_image,
@@ -908,7 +908,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
     })
 }
 
-/// Reads whether the library may use the network.
+/// Reads whether the library may currently use the network.
+///
+/// In `MLN_NETWORK_MODE_AUTOMATIC`, it's the operating system's latest reachability while a runtime
+/// is alive, and `MLN_NETWORK_STATUS_ONLINE` otherwise.
 ///
 /// A panic is logged, and returns zero.
 #[unsafe(no_mangle)]
@@ -921,23 +924,37 @@ pub(crate) extern "C" fn mln_network_get_status() -> mln_network_status {
     result
 }
 
-/// Tells the library whether it may use the network.
+/// Reads how the library decides whether it may use the network.
 ///
+/// A panic is logged, and returns zero.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_network_get_mode() -> mln_network_mode {
+    let mut result = <mln_network_mode>::default();
+    catch_and_log(|| {
+        let value = runtime::get_network_mode();
+        result = value.value();
+    });
+    result
+}
+
+/// Sets how the library decides whether it may use the network.
+///
+/// The mode starts as `MLN_NETWORK_MODE_AUTOMATIC` and applies to every runtime in the process.
 /// While the status is `MLN_NETWORK_STATUS_OFFLINE`, the library starts no network requests. The
-/// requests that wait start when the status returns to `MLN_NETWORK_STATUS_ONLINE`. The status
-/// starts as online and applies to every runtime in the process.
+/// requests that wait retry when the status returns to `MLN_NETWORK_STATUS_ONLINE` or the active
+/// network path changes.
 ///
 /// # Safety
 ///
 /// `out_diagnostic` is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_network_set_status(
-    status: mln_network_status,
+pub(crate) unsafe extern "C" fn mln_network_set_mode(
+    mode: mln_network_mode,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let status = abi::enumeration(status, "status")?;
-        runtime::set_network_status(status);
+        let mode = abi::enumeration(mode, "mode")?;
+        runtime::set_network_mode(mode);
         Ok(())
     })
 }

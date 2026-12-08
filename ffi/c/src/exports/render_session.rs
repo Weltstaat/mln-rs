@@ -436,16 +436,17 @@ pub(crate) unsafe extern "C" fn mln_render_session_dispose(
     })
 }
 
-/// Gives the session a window, surface, or borrowed ring to render to in place of its target, and
-/// resizes the map to it.
+/// Gives the session a window, surface, or ring to render to in place of its target, and resizes
+/// the map to it.
 ///
 /// Use it to give the session a target again after `mln_render_session_release_target()`, to move
-/// it to another window or surface, or to give a borrowed ring new textures, such as of a new size.
-/// The session renders to `target` with the device that it attached with. Once the replacement
+/// it to another window or surface, or to give a ring new textures, such as of a new size. The
+/// session renders to `target` with the device that it attached with. Once the replacement
 /// completes, the session no longer uses the old target. A borrowed ring takes only a ring of the
 /// kind it attached with, with as many textures, with depth textures only when it attached with
-/// them, and with the same formats, final layouts, and owner. Release every acquired frame of a
-/// borrowed ring first.
+/// them, and with the same formats, final layouts, and owner. An exported ring takes only an
+/// exported ring of the kind it attached with, with as many textures, and allocates new ones of
+/// `target`'s size. Release every acquired frame of a ring first.
 ///
 /// For a borrowed ring, the replacement completes with a `mln_gpu_sync`: wait for it before you
 /// reuse or destroy the textures that the new ring doesn't have, as
@@ -647,8 +648,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
 
 /// Paces the session's frames to the display.
 ///
-/// At the first display refresh after the session has something new to draw, the library demands a
-/// frame without flags and with token 0, unless you demanded one first. Each call replaces the
+/// At the first display refresh after the session has something new to draw (or immediately when an
+/// update lands just after an active follow-up refresh), the library demands a frame without flags
+/// and with `MLN_FRAME_DEMAND_TOKEN_PACED`, unless you demanded one first. Each call replaces the
 /// session's pacing, which `mln_render_session_stop_frame_pacing()` stops. You can call it once the
 /// attach call returns.
 ///

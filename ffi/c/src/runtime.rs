@@ -119,35 +119,30 @@ pub(crate) mod tests {
 
     #[test]
     fn network_mode_defaults_to_automatic_and_switches_cleanly() {
-        let mut mode = 0;
-        // SAFETY: a local out-parameter and null diagnostic.
-        assert_eq!(unsafe { mln_network_get_mode(&raw mut mode, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(mode, MLN_NETWORK_MODE_AUTOMATIC);
+        use crate::exports::runtime::{mln_network_get_mode, mln_network_get_status, mln_network_set_mode};
+        use crate::generated::types::{
+            MLN_NETWORK_MODE_AUTOMATIC, MLN_NETWORK_MODE_OFFLINE, MLN_NETWORK_MODE_ONLINE, MLN_NETWORK_STATUS_OFFLINE,
+            MLN_NETWORK_STATUS_ONLINE,
+        };
 
-        let mut status = 0;
-        // SAFETY: a local out-parameter and null diagnostic.
-        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(status, MLN_NETWORK_STATUS_ONLINE);
+        assert_eq!(mln_network_get_mode(), MLN_NETWORK_MODE_AUTOMATIC);
+        assert_eq!(mln_network_get_status(), MLN_NETWORK_STATUS_ONLINE);
 
-        // Creating and releasing a runtime in automatic mode exercises the live
-        // OS reachability monitor start/teardown path.
+        // Creating and releasing a runtime in automatic mode starts and stops
+        // the operating system's reachability monitor.
         let runtime = create();
-        // SAFETY: a local out-parameter and null diagnostic.
-        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert!(matches!(status, MLN_NETWORK_STATUS_ONLINE | MLN_NETWORK_STATUS_OFFLINE));
+        assert!(matches!(mln_network_get_status(), MLN_NETWORK_STATUS_ONLINE | MLN_NETWORK_STATUS_OFFLINE));
         release(runtime);
 
-        // SAFETY: valid enum values and null diagnostic.
-        assert_eq!(unsafe { mln_network_set_mode(MLN_NETWORK_MODE_OFFLINE, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(unsafe { mln_network_get_mode(&raw mut mode, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(mode, MLN_NETWORK_MODE_OFFLINE);
-        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(status, MLN_NETWORK_STATUS_OFFLINE);
-
-        assert_eq!(unsafe { mln_network_set_mode(MLN_NETWORK_MODE_ONLINE, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(status, MLN_NETWORK_STATUS_ONLINE);
-
+        for (mode, status) in [
+            (MLN_NETWORK_MODE_OFFLINE, MLN_NETWORK_STATUS_OFFLINE),
+            (MLN_NETWORK_MODE_ONLINE, MLN_NETWORK_STATUS_ONLINE),
+        ] {
+            // SAFETY: a null diagnostic.
+            assert_eq!(unsafe { mln_network_set_mode(mode, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+            assert_eq!((mln_network_get_mode(), mln_network_get_status()), (mode, status));
+        }
+        // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_network_set_mode(MLN_NETWORK_MODE_AUTOMATIC, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }
 }

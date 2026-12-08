@@ -1248,6 +1248,24 @@ pub(crate) extern "C" fn maplibre_network_status_get_type() -> glib::ffi::GType 
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(NetworkStatus::static_type()))
 }
 
+/// The `GEnum` `MapLibreNetworkMode`: values cross as their integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, glib::Enum)]
+#[enum_type(name = "MapLibreNetworkMode")]
+#[repr(i32)]
+pub(crate) enum NetworkMode {
+    #[enum_value(name = "MAPLIBRE_NETWORK_MODE_AUTOMATIC", nick = "automatic")]
+    Automatic = 1,
+    #[enum_value(name = "MAPLIBRE_NETWORK_MODE_ONLINE", nick = "online")]
+    Online = 2,
+    #[enum_value(name = "MAPLIBRE_NETWORK_MODE_OFFLINE", nick = "offline")]
+    Offline = 3,
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_network_mode_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(NetworkMode::static_type()))
+}
+
 /// The `GEnum` `MapLibreOfflineRegionDownloadState`: values cross as their integers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, glib::Enum)]
 #[enum_type(name = "MapLibreOfflineRegionDownloadState")]
@@ -3174,17 +3192,25 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_get_network_status() -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_runtime_set_network_status(
-    status: i32,
+pub(crate) unsafe extern "C" fn maplibre_runtime_get_network_mode() -> i32 {
+    crate::runtime::export_infallible(|| {
+        let result = api::runtime::get_network_mode();
+        crate::runtime::value::enumeration_out(result)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_runtime_set_network_mode(
+    mode: i32,
     error: crate::runtime::ErrorOut,
 ) -> glib::ffi::gboolean {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
-            let status = crate::runtime::value::enumeration::<api::runtime::NetworkStatus>(
-                status,
-                crate::runtime::Name::Arg("status"),
+            let mode = crate::runtime::value::enumeration::<api::runtime::NetworkMode>(
+                mode,
+                crate::runtime::Name::Arg("mode"),
             )?;
-            api::runtime::set_network_status(status);
+            api::runtime::set_network_mode(mode);
             glib::ffi::GTRUE
         })
     };

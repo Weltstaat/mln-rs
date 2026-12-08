@@ -401,6 +401,19 @@ typedef enum mln_network_status : uint32_t {
   MLN_NETWORK_STATUS_OFFLINE = 2,
 } mln_network_status;
 
+/** How the library decides whether it may use the network. */
+typedef enum mln_network_mode : uint32_t {
+  /**
+   * Follows the operating system's network reachability while a runtime is
+   * alive, and assumes online where the platform can't report it.
+   */
+  MLN_NETWORK_MODE_AUTOMATIC = 1,
+  /** Permits network requests whatever the operating system's reachability. */
+  MLN_NETWORK_MODE_ONLINE = 2,
+  /** Disables network requests whatever the operating system's reachability. */
+  MLN_NETWORK_MODE_OFFLINE = 3,
+} mln_network_mode;
+
 /** The kind of a resource that the library loads. */
 typedef enum mln_resource_kind : uint32_t {
   MLN_RESOURCE_KIND_UNKNOWN = 0,
@@ -1015,19 +1028,28 @@ MLN_API mln_status mln_runtime_set_event_handler(
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Reads whether the library may use the network. */
+/**
+ * Reads whether the library may currently use the network.
+ *
+ * In MLN_NETWORK_MODE_AUTOMATIC, it's the operating system's latest
+ * reachability while a runtime is alive, and MLN_NETWORK_STATUS_ONLINE
+ * otherwise.
+ */
 MLN_API mln_network_status mln_network_get_status(void) MLN_NOEXCEPT;
 
+/** Reads how the library decides whether it may use the network. */
+MLN_API mln_network_mode mln_network_get_mode(void) MLN_NOEXCEPT;
+
 /**
- * Tells the library whether it may use the network.
+ * Sets how the library decides whether it may use the network.
  *
- * While the status is MLN_NETWORK_STATUS_OFFLINE, the library starts no network
- * requests. The requests that wait start when the status returns to
- * MLN_NETWORK_STATUS_ONLINE. The status starts as online and applies to every
- * runtime in the process.
+ * The mode starts as MLN_NETWORK_MODE_AUTOMATIC and applies to every runtime in
+ * the process. While the status is MLN_NETWORK_STATUS_OFFLINE, the library
+ * starts no network requests. The requests that wait retry when the status
+ * returns to MLN_NETWORK_STATUS_ONLINE or the active network path changes.
  */
-MLN_API mln_status mln_network_set_status(
-  mln_network_status status, mln_diagnostic* out_diagnostic
+MLN_API mln_status mln_network_set_mode(
+  mln_network_mode mode, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

@@ -298,7 +298,7 @@ typedef void (*mln_queue_lock_callback)(void* user_data, bool locked);
 /**
  * Your lock on a Vulkan queue that you and the render sessions of a GPU device
  * all submit to, for mln_gpu_device_options.queue_lock and
- * mln_vulkan_device_options.queue_lock.
+ * mln_gpu_device_wrap_options.queue_lock.
  *
  * Give every device that wraps the queue the same lock. A device drops the lock
  * once the device and every session on it are gone.
@@ -344,44 +344,6 @@ typedef struct mln_web_gl_context_descriptor {
   /** Your `WebGL2RenderingContext`. */
   mln_web_object context;
 } mln_web_gl_context_descriptor;
-
-/** The kind of a mln_open_gl_context_descriptor. */
-typedef enum mln_open_gl_context_platform : uint32_t {
-  /**
-   * A WGL context, on Windows.
-   *
-   * Only on Windows.
-   */
-  MLN_OPEN_GL_CONTEXT_PLATFORM_WGL = 1,
-  /**
-   * An EGL context.
-   *
-   * Only on Android, FreeBSD, Linux, macOS and OpenHarmony.
-   */
-  MLN_OPEN_GL_CONTEXT_PLATFORM_EGL = 2,
-  /**
-   * A WebGL2 context, in a browser.
-   *
-   * Only on the web.
-   */
-  MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL = 3,
-} mln_open_gl_context_platform;
-
-/** The data of a mln_open_gl_context_descriptor, which its kind selects. */
-typedef union mln_open_gl_context_descriptor_data {
-  mln_wgl_context_descriptor wgl;
-  mln_egl_context_descriptor egl;
-  mln_web_gl_context_descriptor web_gl;
-} mln_open_gl_context_descriptor_data;
-
-/**
- * Your OpenGL context, for mln_gpu_device_wrap_open_gl(): the root of the share
- * group that the device's sessions join, by the platform API that provides it.
- */
-typedef struct mln_open_gl_context_descriptor {
-  mln_open_gl_context_platform kind;
-  mln_open_gl_context_descriptor_data data;
-} mln_open_gl_context_descriptor;
 
 /** A bit of mln_gpu_export_kind_flags: one mln_gpu_export_kind. */
 typedef enum mln_gpu_export_kind_flag : uint32_t {
@@ -741,12 +703,12 @@ typedef struct mln_dma_buf_format {
  *   gives its buffer.
  * - MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE: textures of the format
  *   `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader
- *   resources and render targets: D3D11 textures on a Vulkan device, and
- *   committed D3D12 resources in a shared heap on a D3D12 device, which each
- *   frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or
+ *   resources and render targets: D3D11 textures on a Vulkan or OpenGL device,
+ *   and committed D3D12 resources in a shared heap on a D3D12 device, which
+ *   each frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or
  *   D3D12 device of the same adapter, which you pick with the device options'
- *   adapter LUID. An acquired frame gives its texture, and on a D3D12 device
- *   its resource.
+ *   adapter LUID on Vulkan and D3D12. An acquired frame gives its texture, and
+ *   on a D3D12 device its resource.
  * - MLN_GPU_EXPORT_KIND_DMA_BUF: dmabufs of a format and modifier from
  *   mln_exported_ring_target.dma_buf_formats. An acquired frame gives its
  *   buffer.
@@ -761,15 +723,17 @@ typedef struct mln_dma_buf_format {
  * first of the platform's backends whose device exports one of
  * mln_exported_ring_target.export_kinds.
  *
- * Each frame hands over finished on the CPU, or with the GPU synchronization
- * that crosses APIs on its platform: a Metal shared event for an IOSurface, a
- * D3D12 fence for a DXGI shared texture, and a sync file descriptor for the
- * others, where the device has them. For a reader that waits on neither, such
- * as a Wayland compositor without explicit synchronization or Flutter's
- * `copyPixelBuffer`, leave them out of the producer sync kinds of the attach
- * options, so that each frame finishes before you acquire it, and release each
- * frame only once the reader is done with its texture. Give the ring 3
- * textures, so the session can render while you hold two frames.
+ * Each frame hands over finished on the CPU, in queue order on a D3D12 device
+ * or a Metal device that wraps your command queue, or with the GPU
+ * synchronization that crosses APIs on its platform: a Metal shared event for
+ * an IOSurface, a D3D12 fence for a DXGI shared texture, and a sync file
+ * descriptor for the others, where the device has them. For a reader that waits
+ * on none of them, such as a Wayland compositor without explicit
+ * synchronization or Flutter's `copyPixelBuffer`, leave them out of the
+ * producer sync kinds of the attach options, so that each frame finishes before
+ * you acquire it, and release each frame only once the reader is done with its
+ * texture. Give the ring 3 textures, so the session can render while you hold
+ * two frames.
  */
 typedef struct mln_exported_ring_target {
   mln_logical_size logical_size;

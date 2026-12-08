@@ -805,6 +805,16 @@ export interface GestureDragDecision {
 }
 
 /**
+ * Confirms the pending tap of pointer `id` as a `{ kind: "single-tap" }` now,
+ * so that later presses don't pair with it into a double tap or a double-tap
+ * drag. Confirmations match by pointer ID, so don't reuse an ID across taps
+ * while an earlier tap's confirmation may still arrive.
+ */
+export interface GestureConfirmTap {
+  readonly id: number;
+}
+
+/**
  * One input, in logical pixels from the map's top-left corner.
  *
  * When the view loses focus, the host cancels the pointers it sent and sends
@@ -828,6 +838,10 @@ export interface GestureDragDecision {
  *   action, before its slop is crossed or in response to a
  *   `{ kind: "drag-pending" }`. Ignored when the pointer is no longer waiting
  *   on a decision.
+ * - `"confirm-tap"`: Confirms a pending tap at once, reporting
+ *   `{ kind: "single-tap" }` now instead of waiting for the double-tap
+ *   interval, and keeping a later press from pairing with it. Ignored when that
+ *   tap is no longer pending.
  */
 export type GestureInput =
   | { readonly kind: "pointer-down"; readonly value: GesturePointerDown }
@@ -838,7 +852,8 @@ export type GestureInput =
   | ({ readonly kind: "delta" } & GestureDelta)
   | ({ readonly kind: "delta-end" } & GestureDeltaEnd)
   | { readonly kind: "delta-cancel" }
-  | ({ readonly kind: "drag-decision" } & GestureDragDecision);
+  | ({ readonly kind: "drag-decision" } & GestureDragDecision)
+  | ({ readonly kind: "confirm-tap" } & GestureConfirmTap);
 
 /** A tap, at a position, by a pointer. */
 export interface GestureTap {
@@ -898,7 +913,8 @@ export interface GestureDragPending {
  *   without a tick in time.
  * - `"single-tap"`: A tap confirmed not to be the first tap of a double tap or
  *   double-tap drag, once the double-tap interval elapses, or immediately on
- *   lift when that interval is zero, or when a later press can't pair with it.
+ *   lift when that interval is zero, when the host sends
+ *   `{ kind: "confirm-tap" }`, or when a later press can't pair with it.
  * - `"drag-pending"`: A pointer pressed with `"defer"` crossed its slop and
  *   waits for a {@link GestureInput | drag decision}, even when panning is off.
  */
@@ -918,7 +934,8 @@ export type GestureEvent =
  * - `"frame"`: Every display frame, while a delta eases or a gesture, its
  *   glide, or its snap may reach a notch.
  * - `"at"`: At the {@link GestureResult.nextTickMs | time}, on the inputs'
- *   clock: when a press becomes a long press, or idle deltas end.
+ *   clock: when a press becomes a long press, a pending tap confirms as a
+ *   single tap, or idle deltas end.
  */
 export type GestureNextTick = "none" | "frame" | "at";
 
@@ -982,11 +999,12 @@ export declare class GestureRecognizer {
   handleInput(gestureInput: GestureInput, timeMs: number): GestureResult;
 
   /**
-   * Times long presses, steps the eases of discrete deltas, ends deltas once
-   * they idle, and samples the camera for notches, at `timeMs` on the inputs'
-   * clock. Call it when the last result's {@link GestureResult.nextTick | next
-   * tick} says: on the next display frame, or at its time with a frame or a
-   * timer. A tick at any other time does no harm.
+   * Times long presses and single-tap confirmations, steps the eases of
+   * discrete deltas, ends deltas once they idle, and samples the camera for
+   * notches, at `timeMs` on the inputs' clock. Call it when the last result's
+   * {@link GestureResult.nextTick | next tick} says: on the next display frame,
+   * or at its time with a frame or a timer. A tick at any other time does no
+   * harm.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when the time
    *   isn't finite.
@@ -1042,116 +1060,48 @@ export declare class GpuDevice {
   static create(options?: GpuDeviceOptions): GpuDevice;
 
   /**
-   * Wraps your Vulkan device and queue, so that sessions render on them.
+   * Wraps your GPU device or graphics context, so that sessions render on it.
    *
-   * Sessions on the device render into your images, present to your surfaces,
-   * and submit to your queue, under your queue lock when you give one. Sessions
-   * of several devices that wrap one queue never submit to it at once.
+   * For Vulkan, sessions render into your images, present to your surfaces, and
+   * submit to your queue, under your queue lock when you give one; sessions of
+   * several devices that wrap one queue never submit to it at once. For Metal
+   * and D3D12, sessions render into your textures and submit to your queue. For
+   * WGL and EGL, each session makes a context of its own that shares objects
+   * with yours, so that it can render into your textures and present to your
+   * surfaces. WebGL has no share groups: its sessions render in your context
+   * into a borrowed ring of your `WebGLTexture`s, or present to a web canvas
+   * target whose canvas is the context's own, and take turns in the context;
+   * the library resets the context's state that it tracks at the start of each
+   * frame, and leaves it undefined after.
    *
-   * The device must have the extensions that its sessions use enabled:
-   * `VK_KHR_swapchain` for windows and Vulkan surfaces,
-   * `VK_KHR_external_semaphore_fd` for `"sync-fd"`, `VK_KHR_external_memory_fd`
-   * for `"opaque-fd"`, and that with `VK_EXT_external_memory_dma_buf` and
-   * `VK_EXT_image_drm_format_modifier` for `"dma-buf"`. List the ones you
-   * enabled in {@link VulkanDeviceOptions.enabledExtensions}. When the GPU
-   * supports timeline semaphores, also enable the `timelineSemaphore` feature,
-   * of Vulkan 1.2 or `VK_KHR_timeline_semaphore`: the device offers
-   * `"vulkan-timeline-semaphore"` wherever the GPU supports it.
-   *
-   * Keep the objects that the descriptor names alive until every session on the
-   * device detaches or is released, or is abandoned, and the device is
-   * released.
-   *
-   * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows. Elsewhere,
-   * it throws a {@link MapLibreError} with kind "unsupported".
+   * A Metal or D3D12 device retains or references the objects that the
+   * descriptor names until every session on it ends and the device is released.
+   * For Vulkan, WGL, EGL, and WebGL, keep the objects that the descriptor names
+   * alive until every session on the device detaches or is released, or is
+   * abandoned, and the device is released.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when an
-   *   extension's name holds a NUL.
-   * @throws {@link MapLibreError} with kind "unsupported" when
-   *   {@link renderTarget.supportedRenderBackends} lacks `"vulkan"`.
-   * @throws {@link MapLibreError} with kind "failed" when the library can't
-   *   load the device's functions.
-   */
-  static wrapVulkan(
-    descriptor: VulkanDeviceDescriptor,
-    options?: VulkanDeviceOptions,
-  ): GpuDevice;
-
-  /**
-   * Wraps your Metal device and command queue, so that sessions render on them.
-   *
-   * The device retains the objects that the descriptor names until every
-   * session on it ends and the device is released.
-   *
-   * Only on iOS, macOS, tvOS and visionOS. Elsewhere, it throws a {@link
-   * MapLibreError} with kind "unsupported".
-   *
-   * @throws {@link MapLibreError} with kind "unsupported" when
-   *   {@link renderTarget.supportedRenderBackends} lacks `"metal"`.
-   */
-  static wrapMetal(descriptor: MetalDeviceDescriptor): GpuDevice;
-
-  /**
-   * Wraps your D3D12 device and direct command queue, so that sessions render
-   * on them.
-   *
-   * Sessions on the device render into your textures and submit to your queue.
-   * The device references the objects that the descriptor names until every
-   * session on it ends and the device is released.
-   *
-   * Only on Windows. Elsewhere, it throws a {@link MapLibreError} with kind
-   * "unsupported".
-   *
-   * @throws {@link MapLibreError} with kind "unsupported" when
-   *   {@link renderTarget.supportedRenderBackends} lacks `"d3d12"`, when the
-   *   device runs no shader model 6.0, when the command queue isn't a direct
-   *   queue of the device, or when the library can't load DXC
-   *   (`dxcompiler.dll`) to compile its shaders.
-   * @throws {@link MapLibreError} with kind "invalid-argument" when the device
-   *   or the command queue isn't of its interface.
-   */
-  static wrapD3d12(descriptor: D3d12DeviceDescriptor): GpuDevice;
-
-  /**
-   * Makes an OpenGL device whose share group is your context's.
-   *
-   * Each session on the device makes a context of its own that shares objects
-   * with yours, so that it can render into your textures and present to your
-   * surfaces. A device that the library creates is a share group of its own.
-   *
-   * WebGL has no share groups: a WebGL device is your context. Its sessions
-   * render into a borrowed ring of your `WebGLTexture`s in that context, or
-   * present to a web canvas target whose canvas is the context's own, and take
-   * turns in the context. The library resets the context's state that it tracks
-   * at the start of each frame, and leaves it undefined after.
-   *
-   * Keep the objects that the descriptor names alive until every session on the
-   * device detaches or is released, or is abandoned, and the device is
-   * released.
-   *
-   * @throws {@link MapLibreError} with kind "unsupported" when
-   *   {@link renderTarget.openGlSupportedContextProviders} lacks the context's
-   *   platform.
-   * @throws {@link MapLibreError} with kind "invalid-argument" when a WebGL
-   *   context names no `WebGL2RenderingContext`.
-   * @throws {@link MapLibreError} with kind "failed" when the platform rejects
-   *   the context.
-   */
-  static wrapOpenGl(descriptor: OpenGlContextDescriptor): GpuDevice;
-
-  /**
-   * Wraps your WebGPU device, so that sessions render on it, into your textures
-   * and your canvases.
-   *
-   * Only on the web. Elsewhere, it throws a {@link MapLibreError} with kind
-   * "unsupported".
-   *
-   * @throws {@link MapLibreError} with kind "unsupported" in every build: the
-   *   library's WebGPU (wgpu) can't wrap a `GPUDevice` yet
+   *   extension's name holds a NUL, a D3D12 device or command queue isn't of
+   *   its interface, or a WebGL context names no `WebGL2RenderingContext`.
+   * @throws {@link MapLibreError} with kind "unsupported" when this build or
+   *   platform lacks the descriptor's backend or OpenGL context provider
+   *   ({@link renderTarget.supportedRenderBackends},
+   *   {@link renderTarget.openGlSupportedContextProviders}), when a D3D12
+   *   device runs no shader model 6.0, when its command queue isn't a direct
+   *   queue of the device, when the library can't load DXC (`dxcompiler.dll`)
+   *   to compile D3D12 shaders, or for `{ kind: "web-gpu" }` in every build:
+   *   the library's WebGPU can't wrap a `GPUDevice` yet
    *   (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas
-   *   target without a device, and the session asks the browser for one.
+   *   target without a device, and the session asks the browser for one; or
+   *   when the options give a device other than a Vulkan device a queue lock.
+   * @throws {@link MapLibreError} with kind "failed" when the library can't
+   *   load a Vulkan device's functions, or the platform rejects an OpenGL
+   *   context.
    */
-  static wrapWebGpu(descriptor: WebGpuDeviceDescriptor): GpuDevice;
+  static wrap(
+    descriptor: GpuDeviceDescriptor,
+    options?: GpuDeviceWrapOptions,
+  ): GpuDevice;
 
   /**
    * Reads what the device can do.
@@ -1177,7 +1127,7 @@ export declare class GpuDevice {
    * @throws {@link MapLibreError} with kind "unsupported" when the device
    *   doesn't render with Vulkan.
    */
-  getVulkanContext(): VulkanDeviceDescriptor;
+  getVulkanContext(): VulkanDeviceContext;
 
   /**
    * Gets the D3D12 device and direct command queue of a D3D12 device.
@@ -1193,7 +1143,7 @@ export declare class GpuDevice {
    * @throws {@link MapLibreError} with kind "unsupported" when the device
    *   doesn't render with D3D12.
    */
-  getD3d12Context(): D3d12DeviceDescriptor;
+  getD3d12Context(): D3d12DeviceContext;
 }
 
 /**
@@ -1242,24 +1192,12 @@ export interface GpuDeviceOptions {
   readonly openGlSingleContext?: boolean;
 }
 
-/** Options for {@link GpuDevice.wrapVulkan}. */
-export interface VulkanDeviceOptions {
-  /**
-   * The names of the device extensions that you enabled on the context's
-   * device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask
-   * a device which extensions it has, so the device offers the export kinds and
-   * `"sync-fd"` only when the extensions that they need are listed here, and
-   * none of them when the list is empty.
-   */
-  readonly enabledExtensions?: readonly string[];
-}
-
 /**
- * Your Vulkan instance, device, and graphics queue, as {@link
- * GpuDevice.wrapVulkan} takes them and {@link GpuDevice.getVulkanContext}
- * reports them.
+ * Your Vulkan instance, device, and graphics queue, as a {@link
+ * VulkanDeviceDescriptor | Vulkan device descriptor} takes them and {@link
+ * GpuDevice.getVulkanContext} reports them.
  */
-export interface VulkanDeviceDescriptor {
+export interface VulkanContextDescriptor {
   /** A `VkInstance`. */
   readonly instance: bigint;
   /** A `VkPhysicalDevice`. */
@@ -1267,7 +1205,7 @@ export interface VulkanDeviceDescriptor {
   /** A `VkDevice`. */
   readonly device: bigint;
   /**
-   * A `VkQueue` from {@link VulkanDeviceDescriptor.graphicsQueueFamilyIndex}
+   * A `VkQueue` from {@link VulkanContextDescriptor.graphicsQueueFamilyIndex}
    * that supports graphics. If you submit to it too, give the device your
    * `queue lock`.
    */
@@ -1279,34 +1217,108 @@ export interface VulkanDeviceDescriptor {
   readonly getDeviceProcAddr?: bigint;
 }
 
-/** Your WebGPU device, for {@link GpuDevice.wrapWebGpu}. */
-export interface WebGpuDeviceDescriptor {
-  /** Your `GPUDevice`. Sessions submit to its `queue`. */
-  readonly device: object;
+/**
+ * Your Vulkan device and queue, for {@link GpuDevice.wrap}.
+ *
+ * The device must have the extensions that its sessions use enabled:
+ * `VK_KHR_swapchain` for windows and Vulkan surfaces,
+ * `VK_KHR_external_semaphore_fd` for `"sync-fd"`, `VK_KHR_external_memory_fd`
+ * for `"opaque-fd"`, and that with `VK_EXT_external_memory_dma_buf` and
+ * `VK_EXT_image_drm_format_modifier` for `"dma-buf"`. List the ones you enabled
+ * in {@link VulkanDeviceDescriptor.enabledExtensions}. When the GPU supports
+ * timeline semaphores, also enable the `timelineSemaphore` feature, of Vulkan
+ * 1.2 or `VK_KHR_timeline_semaphore`: the device offers
+ * `"vulkan-timeline-semaphore"` wherever the GPU supports it.
+ */
+export interface VulkanDeviceDescriptor {
+  readonly context: VulkanContextDescriptor;
+  /**
+   * The names of the device extensions that you enabled on the context's
+   * device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask
+   * a device which extensions it has, so the device offers the export kinds and
+   * `"sync-fd"` only when the extensions that they need are listed here, and
+   * none of them when the list is empty.
+   */
+  readonly enabledExtensions: readonly string[];
 }
 
-/** Your Metal device and command queue, for {@link GpuDevice.wrapMetal}. */
+/** Your Metal device and command queue, for {@link GpuDevice.wrap}. */
 export interface MetalDeviceDescriptor {
   /** Your `MTLDevice`. */
   readonly device: bigint;
   /**
    * Your `MTLCommandQueue` on `device`, or none for a queue of the library's.
-   * With your queue, borrowed rings can use `"queue-order"`.
+   * With your queue, borrowed and exported rings can use `"queue-order"`.
    */
   readonly commandQueue?: bigint;
 }
 
-/**
- * Your D3D12 device and direct command queue, as {@link GpuDevice.wrapD3d12}
- * takes them and {@link GpuDevice.getD3d12Context} reports them.
- */
+/** Your D3D12 device and direct command queue, for {@link GpuDevice.wrap}. */
 export interface D3d12DeviceDescriptor {
   /** Your `ID3D12Device`. */
   readonly device: bigint;
   /**
    * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
-   * which sessions on the device submit to. Submit your reads of a borrowed
-   * ring's textures to it for `"queue-order"`.
+   * which sessions on the device submit to. Submit your reads of a borrowed or
+   * exported ring's textures to it for `"queue-order"`.
+   */
+  readonly commandQueue: bigint;
+}
+
+/** Your WebGPU device, for {@link GpuDevice.wrap}. */
+export interface WebGpuContextDescriptor {
+  /** Your `GPUDevice`. Sessions submit to its `queue`. */
+  readonly device: object;
+}
+
+/**
+ * Your GPU device or graphics context, for {@link GpuDevice.wrap}: one kind of
+ * device, and its descriptor.
+ *
+ * Its `kind` is one of:
+ *
+ * - `"vulkan"`: Your Vulkan device and graphics queue. Only on Android,
+ *   FreeBSD, Linux, macOS, OpenHarmony and Windows.
+ * - `"metal"`: Your Metal device and optional command queue. Only on iOS,
+ *   macOS, tvOS and visionOS.
+ * - `"d3d12"`: Your D3D12 device and direct command queue. Only on Windows.
+ * - `"wgl"`: Your WGL context, which each session's context shares objects
+ *   with. Only on Windows.
+ * - `"egl"`: Your EGL context, which each session's context shares objects
+ *   with. Only on Android, FreeBSD, Linux, macOS and OpenHarmony.
+ * - `"web-gl"`: Your WebGL2 context. Only on the web.
+ * - `"web-gpu"`: Your WebGPU device. Only on the web.
+ */
+export type GpuDeviceDescriptor =
+  | ({ readonly kind: "vulkan" } & VulkanDeviceDescriptor)
+  | ({ readonly kind: "metal" } & MetalDeviceDescriptor)
+  | ({ readonly kind: "d3d12" } & D3d12DeviceDescriptor)
+  | ({ readonly kind: "wgl" } & WglContextDescriptor)
+  | ({ readonly kind: "egl" } & EglContextDescriptor)
+  | ({ readonly kind: "web-gl" } & WebGlContextDescriptor)
+  | ({ readonly kind: "web-gpu" } & WebGpuContextDescriptor);
+
+/** Options for {@link GpuDevice.wrap}. */
+export interface GpuDeviceWrapOptions {}
+
+/**
+ * The Vulkan objects of a device, as {@link GpuDevice.getVulkanContext} reports
+ * them.
+ */
+export interface VulkanDeviceContext {
+  readonly context: VulkanContextDescriptor;
+}
+
+/**
+ * The D3D12 objects of a device, as {@link GpuDevice.getD3d12Context} reports
+ * them.
+ */
+export interface D3d12DeviceContext {
+  /** The `ID3D12Device`. */
+  readonly device: bigint;
+  /**
+   * The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT`, which
+   * sessions on the device submit to.
    */
   readonly commandQueue: bigint;
 }
@@ -1902,6 +1914,16 @@ export interface MapOptions {
    * Without it, there's no limit.
    */
   readonly terrainDrapeMemoryLimit?: bigint;
+  /**
+   * The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`.
+   * Fonts that draw some letters in forms of their own for a language, such as
+   * Serbian Cyrillic's or Traditional Chinese's, draw the text in that
+   * language's forms. It applies to the text that the map shapes with font
+   * files: a style's `font-faces`, the {@link MapOptions.fallbackFontFaces |
+   * fallback font faces} and the system's fonts. Without it, each font's
+   * default forms.
+   */
+  readonly textLanguage?: string;
 }
 
 /**
@@ -3952,6 +3974,13 @@ export interface PluginWebModule {
  */
 export declare const FRAME_DEMAND_TOKEN_STILL_IMAGE = 18446744073709551615n;
 
+/**
+ * The token of the frame results of the demands of a session's frame pacing,
+ * which {@link RenderSession.setFramePacing} sets. Your own demands can't use
+ * it.
+ */
+export declare const FRAME_DEMAND_TOKEN_PACED = 18446744073709551614n;
+
 /** Options for attaching a render session to a map. */
 export interface RenderSessionAttachOptions {
   /**
@@ -4017,9 +4046,9 @@ export interface RenderSessionAttachOptions {
    * device, and its opaque file descriptor shares it across APIs when {@link
    * GpuDeviceCapabilities.depthExportKinds} has the ring's kind. Keeping depth
    * costs memory bandwidth, most on tile-based GPUs. A borrowed ring keeps
-   * depth in the textures that you give it instead, and the other targets keep
-   * none, so an attach to them with {@link
-   * RenderSessionAttachOptions.keepDepth} fails as unsupported.
+   * depth in the textures that you give it instead, a DXGI exported ring on
+   * OpenGL keeps none, and the other targets keep none, so an attach to them
+   * with {@link RenderSessionAttachOptions.keepDepth} fails as unsupported.
    */
   readonly keepDepth: boolean;
 }
@@ -4082,18 +4111,19 @@ export declare class RenderSession implements AsyncDisposable {
   dispose(): void;
 
   /**
-   * Gives the session a window, surface, or borrowed ring to render to in place
-   * of its target, and resizes the map to it.
+   * Gives the session a window, surface, or ring to render to in place of its
+   * target, and resizes the map to it.
    *
    * Use it to give the session a target again after {@link
    * RenderSession.releaseTarget}, to move it to another window or surface, or
-   * to give a borrowed ring new textures, such as of a new size. The session
-   * renders to `target` with the device that it attached with. Once the
-   * replacement completes, the session no longer uses the old target. A
-   * borrowed ring takes only a ring of the kind it attached with, with as many
-   * textures, with depth textures only when it attached with them, and with the
-   * same formats, final layouts, and owner. Release every acquired frame of a
-   * borrowed ring first.
+   * to give a ring new textures, such as of a new size. The session renders to
+   * `target` with the device that it attached with. Once the replacement
+   * completes, the session no longer uses the old target. A borrowed ring takes
+   * only a ring of the kind it attached with, with as many textures, with depth
+   * textures only when it attached with them, and with the same formats, final
+   * layouts, and owner. An exported ring takes only an exported ring of the
+   * kind it attached with, with as many textures, and allocates new ones of
+   * `target`'s size. Release every acquired frame of a ring first.
    *
    * For a borrowed ring, the replacement completes with a {@link GpuSync}: wait
    * for it before you reuse or destroy the textures that the new ring doesn't
@@ -4108,17 +4138,17 @@ export declare class RenderSession implements AsyncDisposable {
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when the target
    *   breaks a rule of its kind, when its size at the session's scale factor is
-   *   too large, or when a borrowed ring gets more or fewer textures than it
-   *   attached with, or depth textures but not one for each texture.
+   *   too large, when a ring gets more or fewer textures than it attached with,
+   *   when a borrowed ring gets depth textures but not one for each texture, or
+   *   when an exported ring gets export kinds without its own.
    * @throws {@link MapLibreError} with kind "invalid-state" when a window is
-   *   minimized or has no client area, or while you hold one of a borrowed
-   *   ring's acquired frames.
+   *   minimized or has no client area, or while you hold one of a ring's
+   *   acquired frames.
    * @throws {@link MapLibreError} with kind "unsupported" when the session
-   *   renders offscreen or into an exported ring, when `target` is offscreen or
-   *   an exported ring, when a session that presents gets a borrowed ring or a
-   *   borrowed ring gets anything else, or when no backend of this build
-   *   renders to the target's kind. An exported ring takes a new size from
-   *   {@link RenderSession.resize} instead.
+   *   renders offscreen, when `target` is offscreen, when a session that
+   *   presents gets a ring, a borrowed ring gets anything else, or an exported
+   *   ring gets anything else, or when no backend of this build renders to the
+   *   target's kind.
    * @throws {@link MapLibreError} with kind "invalid-state" when a window was
    *   minimized or had no client area when the replacement ran.
    * @throws {@link MapLibreError} with kind "unsupported" when the session's
@@ -4215,8 +4245,9 @@ export declare class RenderSession implements AsyncDisposable {
    * with the same flags.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when the token
-   *   is {@link FRAME_DEMAND_TOKEN_STILL_IMAGE}, or the flags both force and
-   *   wait for an update.
+   *   is {@link FRAME_DEMAND_TOKEN_STILL_IMAGE} or
+   *   {@link FRAME_DEMAND_TOKEN_PACED}, or the flags both force and wait for an
+   *   update.
    * @throws {@link MapLibreError} with kind "target-lost" when the session
    *   failed because it lost its target.
    * @throws {@link MapLibreError} with kind "failed" when the session failed
@@ -4230,11 +4261,12 @@ export declare class RenderSession implements AsyncDisposable {
   /**
    * Paces the session's frames to the display.
    *
-   * At the first display refresh after the session has something new to draw,
-   * the library demands a frame without flags and with token 0, unless you
-   * demanded one first. Each call replaces the session's pacing, which {@link
-   * RenderSession.stopFramePacing} stops. You can call it once the attach call
-   * returns.
+   * At the first display refresh after the session has something new to draw
+   * (or immediately when an update lands just after an active follow-up
+   * refresh), the library demands a frame without flags and with {@link
+   * FRAME_DEMAND_TOKEN_PACED}, unless you demanded one first. Each call
+   * replaces the session's pacing, which {@link RenderSession.stopFramePacing}
+   * stops. You can call it once the attach call returns.
    *
    * On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of
    * its own. With a {@link FramePacingOptions.view | view}, call it on the main
@@ -4350,7 +4382,7 @@ export declare class RenderSession implements AsyncDisposable {
    * value; the library's work goes on.
    *
    * @throws {@link MapLibreError} with kind "unsupported" when the session
-   *   renders offscreen or into an exported ring.
+   *   renders offscreen.
    * @throws {@link MapLibreError} with kind "target-lost" when the session
    *   loses its target before the release runs.
    * @throws {@link MapLibreError} with kind "failed" when the session can't
@@ -4664,7 +4696,11 @@ export declare const FrameDemandFlags: {
 /** A demand for one frame. */
 export interface FrameDemand {
   readonly flags: FrameDemandFlags;
-  /** A value of your choice that the demand's frame result carries. */
+  /**
+   * A value of your choice that the demand's frame result carries, other than
+   * {@link FRAME_DEMAND_TOKEN_STILL_IMAGE} and {@link
+   * FRAME_DEMAND_TOKEN_PACED}.
+   */
   readonly token: bigint;
 }
 
@@ -4707,6 +4743,11 @@ export type RenderResult =
 /** How one frame demand finished. */
 export interface RenderFrameResult {
   readonly disposition: RenderResult;
+  /**
+   * The token of your demand, {@link FRAME_DEMAND_TOKEN_PACED} for a demand of
+   * the session's frame pacing, or {@link FRAME_DEMAND_TOKEN_STILL_IMAGE} for
+   * the session's demand of a still image.
+   */
   readonly token: bigint;
   /**
    * The map update that a rendered frame shows. The frame includes a command's
@@ -4848,6 +4889,17 @@ export declare class AcquiredFrame {
   viewBegin(): AcquiredFrameView;
 
   /**
+   * Reads the size, scale factor, and ring slot of the frame's texture.
+   *
+   * It succeeds until you release or discard the frame, whatever the session's
+   * state.
+   *
+   * @throws {@link MapLibreError} with kind "unsupported" when the frame has no
+   *   texture.
+   */
+  getInfo(): AcquiredFrameInfo;
+
+  /**
    * Gets the Metal texture of the frame.
    *
    * It gets a borrowed ring's texture, or an exported ring's on a Metal device:
@@ -4875,9 +4927,13 @@ export declare class AcquiredFrame {
    *
    * It gets a borrowed ring's image, or an exported ring's on a Vulkan device:
    * the image whose memory the ring shares, and the frame's depth image with
-   * {@link RenderSessionAttachOptions.keepDepth}. An exported ring's frame
-   * releases them to `VK_QUEUE_FAMILY_EXTERNAL`, so acquire them from there.
-   * Wait for {@link AcquiredFrame.getProducerSync} before you use them.
+   * {@link RenderSessionAttachOptions.keepDepth}. A borrowed ring's frame
+   * leaves them with the queue family that its {@link VulkanImageOwner} names.
+   * An exported ring's frame releases them to `VK_QUEUE_FAMILY_FOREIGN_EXT` for
+   * Android hardware buffers, and for dmabufs on a device with
+   * `VK_EXT_queue_family_foreign`, and to `VK_QUEUE_FAMILY_EXTERNAL` otherwise.
+   * Acquire them from that queue family. Wait for {@link
+   * AcquiredFrame.getProducerSync} before you use them.
    *
    * The image, view, and device stay valid until you release or discard the
    * frame, or the session is abandoned or disposed. A view from {@link
@@ -4897,19 +4953,21 @@ export declare class AcquiredFrame {
    * Gets the OpenGL texture of the frame.
    *
    * It gets a borrowed ring's texture, or an exported ring's on an OpenGL
-   * device: the texture of the dmabuf that {@link AcquiredFrame.getDmaBuf}
-   * gets, and the frame's depth texture with {@link
-   * RenderSessionAttachOptions.keepDepth}, in the device's share group. An
-   * exported ring's textures hold the frame upside down from OpenGL's rows, top
-   * row first, as a dmabuf's readers take it, so negate clip y to draw into
-   * them. Wait for {@link AcquiredFrame.getProducerSync} before you use them.
+   * device whose shared memory stays bound as an OpenGL texture while acquired
+   * (a dmabuf or an Android hardware buffer), and the frame's depth texture
+   * with {@link RenderSessionAttachOptions.keepDepth}, in the device's share
+   * group. An exported ring's textures hold the frame upside down from OpenGL's
+   * rows, top row first, as the exported buffer's readers take it, so negate
+   * clip y to draw into them. Wait for {@link AcquiredFrame.getProducerSync}
+   * before you use them.
    *
    * The textures stay valid until you release or discard the frame, or the
    * session is abandoned or disposed. A view from {@link
    * AcquiredFrame.viewBegin} keeps them valid until it ends.
    *
    * @throws {@link MapLibreError} with kind "unsupported" when the frame's
-   *   texture is of a different render backend.
+   *   texture is of a different render backend, or for a DXGI exported ring on
+   *   Windows: read it with {@link AcquiredFrame.getDxgiSharedTexture} instead.
    * @throws {@link MapLibreError} with kind "target-lost" when the session
    *   failed, or you detached, abandoned, or disposed it.
    */
@@ -5418,22 +5476,6 @@ export interface WebGlContextDescriptor {
   /** Your `WebGL2RenderingContext`. */
   readonly context: object;
 }
-
-/**
- * Your OpenGL context, for {@link GpuDevice.wrapOpenGl}: the root of the share
- * group that the device's sessions join, by the platform API that provides it.
- *
- * Its `kind` is one of:
- *
- * - `"wgl"`: A WGL context, on Windows. Only on Windows.
- * - `"egl"`: An EGL context. Only on Android, FreeBSD, Linux, macOS and
- *   OpenHarmony.
- * - `"web-gl"`: A WebGL2 context, in a browser. Only on the web.
- */
-export type OpenGlContextDescriptor =
-  | ({ readonly kind: "wgl" } & WglContextDescriptor)
-  | ({ readonly kind: "egl" } & EglContextDescriptor)
-  | ({ readonly kind: "web-gl" } & WebGlContextDescriptor);
 
 /**
  * A way to share a texture's memory with another API or process.
@@ -6021,11 +6063,12 @@ export interface DmaBufFormat {
  *   buffer.
  * - `"dxgi-shared-handle"`: textures of the format `DXGI_FORMAT_B8G8R8A8_UNORM`
  *   on the device's GPU, which bind as shader resources and render targets:
- *   D3D11 textures on a Vulkan device, and committed D3D12 resources in a
- *   shared heap on a D3D12 device, which each frame leaves in
+ *   D3D11 textures on a Vulkan or OpenGL device, and committed D3D12 resources
+ *   in a shared heap on a D3D12 device, which each frame leaves in
  *   `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12 device of the
- *   same adapter, which you pick with the device options' adapter LUID. An
- *   acquired frame gives its texture, and on a D3D12 device its resource.
+ *   same adapter, which you pick with the device options' adapter LUID on
+ *   Vulkan and D3D12. An acquired frame gives its texture, and on a D3D12
+ *   device its resource.
  * - `"dma-buf"`: dmabufs of a format and modifier from {@link
  *   ExportedRingTarget.dmaBufFormats}. An acquired frame gives its buffer.
  * - `"opaque-fd"`: the memory of Vulkan images, which only a Vulkan device or
@@ -6039,15 +6082,17 @@ export interface DmaBufFormat {
  * first of the platform's backends whose device exports one of {@link
  * ExportedRingTarget.exportKinds}.
  *
- * Each frame hands over finished on the CPU, or with the GPU synchronization
- * that crosses APIs on its platform: a Metal shared event for an IOSurface, a
- * D3D12 fence for a DXGI shared texture, and a sync file descriptor for the
- * others, where the device has them. For a reader that waits on neither, such
- * as a Wayland compositor without explicit synchronization or Flutter's
- * `copyPixelBuffer`, leave them out of the producer sync kinds of the attach
- * options, so that each frame finishes before you acquire it, and release each
- * frame only once the reader is done with its texture. Give the ring 3
- * textures, so the session can render while you hold two frames.
+ * Each frame hands over finished on the CPU, in queue order on a D3D12 device
+ * or a Metal device that wraps your command queue, or with the GPU
+ * synchronization that crosses APIs on its platform: a Metal shared event for
+ * an IOSurface, a D3D12 fence for a DXGI shared texture, and a sync file
+ * descriptor for the others, where the device has them. For a reader that waits
+ * on none of them, such as a Wayland compositor without explicit
+ * synchronization or Flutter's `copyPixelBuffer`, leave them out of the
+ * producer sync kinds of the attach options, so that each frame finishes before
+ * you acquire it, and release each frame only once the reader is done with its
+ * texture. Give the ring 3 textures, so the session can render while you hold
+ * two frames.
  */
 export interface ExportedRingTarget {
   readonly logicalSize: LogicalSize;
@@ -6354,6 +6399,18 @@ export interface RuntimeEvent {
  * - `"offline"`
  */
 export type NetworkStatus = "online" | "offline";
+
+/**
+ * How the library decides whether it may use the network.
+ *
+ * - `"automatic"`: Follows the operating system's network reachability while a
+ *   runtime is alive, and assumes online where the platform can't report it.
+ * - `"online"`: Permits network requests whatever the operating system's
+ *   reachability.
+ * - `"offline"`: Disables network requests whatever the operating system's
+ *   reachability.
+ */
+export type NetworkMode = "automatic" | "online" | "offline";
 
 /** The ID of an offline region in a runtime's database. */
 export type OfflineRegionId = bigint;
@@ -7369,17 +7426,26 @@ export declare class Runtime implements AsyncDisposable {
 
 /** The functions of the runtime module. */
 export declare const runtime: {
-  /** Reads whether the library may use the network. */
+  /**
+   * Reads whether the library may currently use the network.
+   *
+   * In `"automatic"`, it's the operating system's latest reachability while a
+   * runtime is alive, and `"online"` otherwise.
+   */
   getNetworkStatus(): NetworkStatus;
 
+  /** Reads how the library decides whether it may use the network. */
+  getNetworkMode(): NetworkMode;
+
   /**
-   * Tells the library whether it may use the network.
+   * Sets how the library decides whether it may use the network.
    *
-   * While the status is `"offline"`, the library starts no network requests.
-   * The requests that wait start when the status returns to `"online"`. The
-   * status starts as online and applies to every runtime in the process.
+   * The mode starts as `"automatic"` and applies to every runtime in the
+   * process. While the status is `"offline"`, the library starts no network
+   * requests. The requests that wait retry when the status returns to
+   * `"online"` or the active network path changes.
    */
-  setNetworkStatus(status: NetworkStatus): void;
+  setNetworkMode(mode: NetworkMode): void;
 };
 
 // ---- style ----
@@ -7805,6 +7871,21 @@ export declare class StyleExpression {
 
 // Read the pixels and textures of the frames that a render session renders.
 
+/** The texture of an acquired frame, whatever its render backend. */
+export interface AcquiredFrameInfo {
+  /** The texture's width in pixels. */
+  readonly width: number;
+  /** The texture's height in pixels. */
+  readonly height: number;
+  /** The map's scale factor in the frame. */
+  readonly scaleFactor: number;
+  /**
+   * The texture's index in its ring: in a borrowed ring's descriptor's
+   * `textures`, or among an exported ring's textures.
+   */
+  readonly slot: number;
+}
+
 /**
  * The Metal texture of an acquired frame.
  *
@@ -7814,11 +7895,6 @@ export declare class StyleExpression {
  * they are zero.
  */
 export interface MetalTextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the descriptor's `textures`. */
-  readonly slot: number;
   /** The `MTLTexture`. */
   readonly texture: bigint;
   /** The texture's `MTLDevice`. */
@@ -7838,11 +7914,6 @@ export interface MetalTextureFrame {
  * MetalTextureFrame}. Otherwise they are zero.
  */
 export interface VulkanTextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The image's index in the descriptor's `textures`. */
-  readonly slot: number;
   /** The `VkImage`. */
   readonly image: VulkanNonDispatchableHandle;
   /** The `VkImageView`. */
@@ -7870,11 +7941,6 @@ export interface VulkanTextureFrame {
  * MetalTextureFrame}. Otherwise they are none.
  */
 export interface WebGpuTextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the descriptor's `textures`. */
-  readonly slot: number;
   /** The `GPUTexture`. */
   readonly texture: object;
   /** The texture's `GPUDevice`. */
@@ -7894,11 +7960,6 @@ export interface WebGpuTextureFrame {
  * MetalTextureFrame}. Otherwise they are zero.
  */
 export interface OpenGlTextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the descriptor's `textures`. */
-  readonly slot: number;
   readonly texture: number;
   readonly target: number;
   /** The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil. */
@@ -7917,11 +7978,6 @@ export interface OpenGlTextureFrame {
  * ring's {@link WebGlBorrowedTexturesTarget.depthTextures}.
  */
 export interface WebGlTextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the descriptor's `textures`. */
-  readonly slot: number;
   /** The `WebGLTexture`. */
   readonly texture: object;
   /** The texture's target (`GL_TEXTURE_2D`). */
@@ -7932,11 +7988,6 @@ export interface WebGlTextureFrame {
 
 /** The IOSurface of an exported ring's acquired frame. */
 export interface IoSurfaceFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The surface's index in the ring. */
-  readonly slot: number;
   /** The `IOSurfaceRef`. */
   readonly surface: bigint;
 }
@@ -7956,11 +8007,6 @@ export interface DmaBufPlane {
 
 /** The dmabuf of an exported ring's acquired frame. */
 export interface DmaBufFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The buffer's index in the ring. */
-  readonly slot: number;
   readonly fourcc: number;
   readonly modifier: bigint;
   /**
@@ -7973,11 +8019,6 @@ export interface DmaBufFrame {
 
 /** The Android hardware buffer of an exported ring's acquired frame. */
 export interface AndroidHardwareBufferFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The buffer's index in the ring. */
-  readonly slot: number;
   /** The `AHardwareBuffer*`. */
   readonly buffer: bigint;
 }
@@ -7989,11 +8030,6 @@ export interface AndroidHardwareBufferFrame {
  * MetalTextureFrame}. Otherwise they are zero.
  */
 export interface D3d12TextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the descriptor's `textures`, or in the ring. */
-  readonly slot: number;
   /** The `ID3D12Resource`. */
   readonly resource: bigint;
   /** The resource's `ID3D12Device`. */
@@ -8012,11 +8048,6 @@ export interface D3d12TextureFrame {
 
 /** The DXGI shared texture of an exported ring's acquired frame. */
 export interface DxgiSharedTextureFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the ring. */
-  readonly slot: number;
   /** The texture's `DXGI_FORMAT`. */
   readonly format: number;
   /** The texture's shared NT `HANDLE`. */
@@ -8037,11 +8068,6 @@ export interface DxgiSharedTextureFrame {
  * `VK_IMAGE_LAYOUT_GENERAL`, released to `VK_QUEUE_FAMILY_EXTERNAL`.
  */
 export interface OpaqueFdFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly scaleFactor: number;
-  /** The texture's index in the ring. */
-  readonly slot: number;
   /** The file descriptor of the image's memory. */
   readonly fd: number;
   /** The size of the memory in bytes. */

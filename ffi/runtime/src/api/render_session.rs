@@ -18,7 +18,7 @@ use crate::api::render_target::{
 };
 use crate::api::runtime::RenderMode;
 use crate::ffi;
-use crate::vocab::{Completion, NativePointer, Started, Wake, WebObject};
+use crate::vocab::{Completion, NativePointer, Started, Wake, WeakWake, WebObject};
 
 /// Options for attaching a render session to a map.
 #[ffi::options]
@@ -70,9 +70,10 @@ pub struct RenderSessionAttachOptions {
     /// texture on the device, and its opaque file descriptor shares it across
     /// APIs when [`GpuDeviceCapabilities::depth_export_kinds`] has the ring's
     /// kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A
-    /// borrowed ring keeps depth in the textures that you give it instead, and
-    /// the other targets keep none, so an attach to them with
-    /// [`keep_depth`](Self::keep_depth) fails as unsupported.
+    /// borrowed ring keeps depth in the textures that you give it instead, a
+    /// DXGI exported ring on OpenGL keeps none, and the other targets keep
+    /// none, so an attach to them with [`keep_depth`](Self::keep_depth) fails
+    /// as unsupported.
     pub keep_depth: bool,
 }
 
@@ -137,17 +138,22 @@ struct SessionInner {
     /// The session's map, whose snapshot gives the generations of the
     /// session's queries.
     map: Map,
-    /// The host's wakes, which the session keeps alive while it lives, and
-    /// whose queued calls a drain, a demand and a service withdraw.
+    /// The host's wakes, whose queued calls a drain, a demand and a service
+    /// withdraw. The runtime keeps them alive until the session's teardown
+    /// retires them.
     wakes: SessionWakes,
+    /// Whether the session's driver work finished, so that a service has
+    /// none to take.
+    driver_work_ended: std::sync::atomic::AtomicBool,
 }
 
-/// A session's wakes, as [`RenderSessionAttachOptions`] gives them.
+/// A session's wakes, as [`RenderSessionAttachOptions`] gives them, which
+/// it holds without keeping them alive.
 #[derive(Default)]
 pub(crate) struct SessionWakes {
-    pub(crate) frame: Wake,
-    pub(crate) redraw: Wake,
-    pub(crate) driver_work: Wake,
+    pub(crate) frame: WeakWake,
+    pub(crate) redraw: WeakWake,
+    pub(crate) driver_work: WeakWake,
 }
 
 /// Disposes of the session unless it was released or disposed, so that
@@ -216,18 +222,20 @@ impl RenderSession {
         self.0.session.ended()
     }
 
-    /// Gives the session a window, surface, or borrowed ring to render to in
-    /// place of its target, and resizes the map to it.
+    /// Gives the session a window, surface, or ring to render to in place of
+    /// its target, and resizes the map to it.
     ///
     /// Use it to give the session a target again after
     /// [`release_target`](Self::release_target), to move it to another window
-    /// or surface, or to give a borrowed ring new textures, such as of a new
-    /// size. The session renders to `target` with the device that it attached
-    /// with. Once the replacement completes, the session no longer uses the
-    /// old target. A borrowed ring takes only a ring of the kind it attached
-    /// with, with as many textures, with depth textures only when it attached
-    /// with them, and with the same formats, final layouts, and owner. Release
-    /// every acquired frame of a borrowed ring first.
+    /// or surface, or to give a ring new textures, such as of a new size. The
+    /// session renders to `target` with the device that it attached with.
+    /// Once the replacement completes, the session no longer uses the old
+    /// target. A borrowed ring takes only a ring of the kind it attached with,
+    /// with as many textures, with depth textures only when it attached with
+    /// them, and with the same formats, final layouts, and owner. An exported
+    /// ring takes only an exported ring of the kind it attached with, with as
+    /// many textures, and allocates new ones of `target`'s size. Release every
+    /// acquired frame of a ring first.
     ///
     /// For a borrowed ring, the replacement completes with a [`GpuSync`]: wait
     /// for it before you reuse or destroy the textures that the new ring
@@ -240,18 +248,16 @@ impl RenderSession {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when the target breaks a rule of its
-    ///   kind, when its size at the session's scale factor is too large, or
-    ///   when a borrowed ring gets more or fewer textures than it attached
-    ///   with, or depth textures but not one for each texture.
+    ///   kind, when its size at the session's scale factor is too large, when
+    ///   a ring gets more or fewer textures than it attached with, when a
+    ///   borrowed ring gets depth textures but not one for each texture, or
+    ///   when an exported ring gets export kinds without its own.
     /// - [`ErrorKind::InvalidState`] when a window is minimized or has no
-    ///   client area, or while you hold one of a borrowed ring's acquired
-    ///   frames.
-    /// - [`ErrorKind::Unsupported`] when the session renders offscreen or into
-    ///   an exported ring, when `target` is offscreen or an exported ring, when
-    ///   a session that presents gets a borrowed ring or a borrowed ring gets
-    ///   anything else, or when no backend of this build renders to the
-    ///   target's kind. An exported ring takes a new size from
-    ///   [`resize`](Self::resize) instead.
+    ///   client area, or while you hold one of a ring's acquired frames.
+    /// - [`ErrorKind::Unsupported`] when the session renders offscreen, when
+    ///   `target` is offscreen, when a session that presents gets a ring, a
+    ///   borrowed ring gets anything else, or an exported ring gets anything
+    ///   else, or when no backend of this build renders to the target's kind.
     ///
     /// # Completion errors
     ///
@@ -357,7 +363,13 @@ impl RenderSession {
     pub(crate) fn new(session: mln_runtime::RenderSession, map: Map, wakes: SessionWakes) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        Self(Arc::new(SessionInner { session, id, map, wakes }))
+        Self(Arc::new(SessionInner {
+            session,
+            id,
+            map,
+            wakes,
+            driver_work_ended: std::sync::atomic::AtomicBool::new(false),
+        }))
     }
 
     /// The session's wakes.
@@ -368,6 +380,12 @@ impl RenderSession {
     /// The session's own number, which no other session of the process has.
     pub(crate) fn id(&self) -> u64 {
         self.0.id
+    }
+
+    /// Whether the session's driver work finished, so that a service has
+    /// none to take.
+    pub(crate) fn driver_work_ended(&self) -> &std::sync::atomic::AtomicBool {
+        &self.0.driver_work_ended
     }
 
     /// The wrapped session of mln-rs's Rust API, for adapter code outside
@@ -441,12 +459,20 @@ pub struct FrameDemandFlags(u32);
 #[ffi::constant]
 pub const FRAME_DEMAND_TOKEN_STILL_IMAGE: u64 = 18_446_744_073_709_551_615;
 
+/// The token of the frame results of the demands of a session's frame
+/// pacing, which [`RenderSession::set_frame_pacing`] sets. Your own demands
+/// can't use it.
+#[ffi::constant]
+pub const FRAME_DEMAND_TOKEN_PACED: u64 = 18_446_744_073_709_551_614;
+
 /// A demand for one frame.
 #[ffi::record(sized)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FrameDemand {
     pub flags: FrameDemandFlags,
-    /// A value of your choice that the demand's frame result carries.
+    /// A value of your choice that the demand's frame result carries, other
+    /// than [`FRAME_DEMAND_TOKEN_STILL_IMAGE`] and
+    /// [`FRAME_DEMAND_TOKEN_PACED`].
     pub token: u64,
 }
 
@@ -463,8 +489,12 @@ impl TryFrom<FrameDemand> for mln_runtime::FrameDemand {
                 return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
             }
         };
-        if demand.token == FRAME_DEMAND_TOKEN_STILL_IMAGE {
-            return Err(Error::invalid_argument("the token is reserved for still images"));
+        match demand.token {
+            FRAME_DEMAND_TOKEN_STILL_IMAGE => {
+                return Err(Error::invalid_argument("the token is reserved for still images"));
+            }
+            FRAME_DEMAND_TOKEN_PACED => return Err(Error::invalid_argument("the token is reserved for paced frames")),
+            _ => {}
         }
         Ok(Self::new(mode, demand.token))
     }
@@ -524,6 +554,9 @@ impl From<mln_runtime::FrameDisposition> for RenderResult {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderFrameResult {
     pub disposition: RenderResult,
+    /// The token of your demand, [`FRAME_DEMAND_TOKEN_PACED`] for a demand of
+    /// the session's frame pacing, or [`FRAME_DEMAND_TOKEN_STILL_IMAGE`] for
+    /// the session's demand of a still image.
     pub token: u64,
     /// The map update that a rendered frame shows. The frame includes a
     /// command's change when this is at least the command's
@@ -550,7 +583,11 @@ impl RenderFrameResult {
     pub fn new(result: &mln_runtime::FrameResult, initial_scale_factor: f64) -> Self {
         Self {
             disposition: result.disposition.into(),
-            token: result.token.unwrap_or(FRAME_DEMAND_TOKEN_STILL_IMAGE),
+            token: match result.origin {
+                mln_runtime::DemandOrigin::Host(token) => token,
+                mln_runtime::DemandOrigin::Paced => FRAME_DEMAND_TOKEN_PACED,
+                mln_runtime::DemandOrigin::StillImage => FRAME_DEMAND_TOKEN_STILL_IMAGE,
+            },
             map_update_generation: result.map_update_generation,
             generation: result.generation,
             frame_generation: result.frame_generation,
@@ -659,8 +696,8 @@ impl RenderSession {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when the token is
-    ///   [`FRAME_DEMAND_TOKEN_STILL_IMAGE`], or the flags both force and wait
-    ///   for an update.
+    ///   [`FRAME_DEMAND_TOKEN_STILL_IMAGE`] or [`FRAME_DEMAND_TOKEN_PACED`],
+    ///   or the flags both force and wait for an update.
     /// - [`ErrorKind::TargetLost`] when the session failed because it lost
     ///   its target.
     /// - [`ErrorKind::Failed`] when the session failed for another reason.
@@ -675,10 +712,12 @@ impl RenderSession {
     /// Paces the session's frames to the display.
     ///
     /// At the first display refresh after the session has something new to
-    /// draw, the library demands a frame without flags and with token 0,
-    /// unless you demanded one first. Each call replaces the session's
-    /// pacing, which [`stop_frame_pacing`](Self::stop_frame_pacing) stops.
-    /// You can call it once the attach call returns.
+    /// draw (or immediately when an update lands just after an active
+    /// follow-up refresh), the library demands a frame without flags and with
+    /// [`FRAME_DEMAND_TOKEN_PACED`], unless you demanded one first. Each call
+    /// replaces the session's pacing, which
+    /// [`stop_frame_pacing`](Self::stop_frame_pacing) stops. You can call it
+    /// once the attach call returns.
     ///
     /// On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a
     /// thread of its own. With a [view](FramePacingOptions::view), call it on
@@ -806,8 +845,7 @@ impl RenderSession {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::Unsupported`] when the session renders offscreen or
-    ///   into an exported ring.
+    /// - [`ErrorKind::Unsupported`] when the session renders offscreen.
     ///
     /// # Completion errors
     ///
@@ -1099,7 +1137,10 @@ impl AcquiredFrame {
     }
 
     /// Runs `read` on the frame, until you release or discard it.
-    fn with<R>(&self, read: impl FnOnce(&mln_runtime::AcquiredFrame) -> Result<R, Error>) -> Result<R, Error> {
+    pub(crate) fn with<R>(
+        &self,
+        read: impl FnOnce(&mln_runtime::AcquiredFrame) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let held = self.0.held.lock();
         read(held.frame.as_ref().ok_or_else(released)?)
     }

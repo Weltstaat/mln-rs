@@ -1,7 +1,7 @@
-// MapLibre's process-global network status, and its effect: offline, a
-// runtime answers from its database file. Every case here changes the status,
-// so each runs inside restoring_network_status(), which sets it back online
-// even when an assertion fails.
+// MapLibre's process-global network mode and effective status, and its effect:
+// offline, a runtime answers from its database file. Every case here changes
+// the mode, so each runs inside restoring_network_mode(), which sets it back
+// to online even when an assertion fails.
 
 #include "support/resources.h"
 #include "support/test_support.h"
@@ -10,25 +10,45 @@
 #include "support/http_server.h"
 #endif
 
-static void restoring_network_status(void (*body)(void)) {
+static void restoring_network_mode(void (*body)(void)) {
   if (TEST_PROTECT()) {
     body();
   }
-  (void)mln_network_set_status(MLN_NETWORK_STATUS_ONLINE, NULL);
+  (void)mln_network_set_mode(MLN_NETWORK_MODE_ONLINE, NULL);
 }
 
-#define NETWORK_STATUS_CASE(name)                                   \
-  static void name##_body(void);                                    \
-  static void name(void) { restoring_network_status(name##_body); } \
+#define NETWORK_STATUS_CASE(name)                                 \
+  static void name##_body(void);                                  \
+  static void name(void) { restoring_network_mode(name##_body); } \
   static void name##_body(void)
 
-NETWORK_STATUS_CASE(the_network_status_rejects_a_value_that_names_no_status) {
-  MLN_TEST_OK(mln_network_set_status(MLN_NETWORK_STATUS_OFFLINE, NULL));
+NETWORK_STATUS_CASE(the_network_mode_rejects_a_value_that_names_no_mode) {
+  MLN_TEST_OK(mln_network_set_mode(MLN_NETWORK_MODE_OFFLINE, NULL));
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-  MLN_TEST_INVALID(mln_network_set_status(0, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "status is invalid"));
+  MLN_TEST_INVALID(mln_network_set_mode(0, &diagnostic));
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "mode is invalid"));
+  TEST_ASSERT_EQUAL_UINT32(MLN_NETWORK_MODE_OFFLINE, mln_network_get_mode());
   TEST_ASSERT_EQUAL_UINT32(
     MLN_NETWORK_STATUS_OFFLINE, mln_network_get_status()
+  );
+}
+
+NETWORK_STATUS_CASE(automatic_mode_starts_and_stops_with_a_runtime) {
+  MLN_TEST_OK(mln_network_set_mode(MLN_NETWORK_MODE_AUTOMATIC, NULL));
+  TEST_ASSERT_EQUAL_UINT32(MLN_NETWORK_MODE_AUTOMATIC, mln_network_get_mode());
+  // Without a live runtime, automatic mode assumes online.
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NETWORK_STATUS_ONLINE, mln_network_get_status()
+  );
+
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_network_status status = mln_network_get_status();
+  TEST_ASSERT_TRUE(
+    status == MLN_NETWORK_STATUS_ONLINE || status == MLN_NETWORK_STATUS_OFFLINE
+  );
+  mln_test_destroy_runtime(runtime);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NETWORK_STATUS_ONLINE, mln_network_get_status()
   );
 }
 
@@ -67,7 +87,7 @@ NETWORK_STATUS_CASE(a_cached_style_reloads_from_the_database_while_offline) {
   );
   mln_test_http_server_stop(server);
 
-  MLN_TEST_OK(mln_network_set_status(MLN_NETWORK_STATUS_OFFLINE, NULL));
+  MLN_TEST_OK(mln_network_set_mode(MLN_NETWORK_MODE_OFFLINE, NULL));
   load_style_with_cache(url, cache_path);
   (void)remove(cache_path);
 }
@@ -75,7 +95,8 @@ NETWORK_STATUS_CASE(a_cached_style_reloads_from_the_database_while_offline) {
 #endif
 
 MLN_TEST_GROUP {
-  RUN_TEST(the_network_status_rejects_a_value_that_names_no_status);
+  RUN_TEST(the_network_mode_rejects_a_value_that_names_no_mode);
+  RUN_TEST(automatic_mode_starts_and_stops_with_a_runtime);
 #if MLN_TEST_PLATFORM_HTTP
   RUN_TEST(a_cached_style_reloads_from_the_database_while_offline);
 #endif

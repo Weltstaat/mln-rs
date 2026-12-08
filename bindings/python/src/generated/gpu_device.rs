@@ -127,134 +127,43 @@ impl PyGpuDevice {
         encode_gpu_device(py, result)
     }
 
-    /// Wraps your Vulkan device and queue, so that sessions render on them.
+    /// Wraps your GPU device or graphics context, so that sessions render on it.
     ///
-    /// Sessions on the device render into your images, present to your surfaces, and submit to your
-    /// queue, under your queue lock when you give one. Sessions of several devices that wrap one queue
-    /// never submit to it at once.
+    /// For Vulkan, sessions render into your images, present to your surfaces, and submit to your
+    /// queue, under your queue lock when you give one; sessions of several devices that wrap one queue
+    /// never submit to it at once. For Metal and D3D12, sessions render into your textures and submit
+    /// to your queue. For WGL and EGL, each session makes a context of its own that shares objects with
+    /// yours, so that it can render into your textures and present to your surfaces. WebGL has no share
+    /// groups: its sessions render in your context into a borrowed ring of your ``WebGLTexture``s, or
+    /// present to a web canvas target whose canvas is the context's own, and take turns in the context;
+    /// the library resets the context's state that it tracks at the start of each frame, and leaves it
+    /// undefined after.
     ///
-    /// The device must have the extensions that its sessions use enabled: ``VK_KHR_swapchain`` for
-    /// windows and Vulkan surfaces, ``VK_KHR_external_semaphore_fd`` for
-    /// :attr:`~mln.render_target.GpuSyncKind.SYNC_FD`, ``VK_KHR_external_memory_fd`` for
-    /// :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`, and that with
-    /// ``VK_EXT_external_memory_dma_buf`` and ``VK_EXT_image_drm_format_modifier`` for
-    /// :attr:`~mln.render_target.GpuExportKind.DMA_BUF`. List the ones you enabled in
-    /// :meth:`enabled_extensions <mln.gpu_device.GpuDevice.wrap_vulkan>`. When the GPU supports
-    /// timeline semaphores, also enable the ``timelineSemaphore`` feature, of Vulkan 1.2 or
-    /// ``VK_KHR_timeline_semaphore``: the device offers
-    /// :attr:`~mln.render_target.GpuSyncKind.VULKAN_TIMELINE_SEMAPHORE` wherever the GPU supports it.
+    /// A Metal or D3D12 device retains or references the objects that the descriptor names until every
+    /// session on it ends and the device is released. For Vulkan, WGL, EGL, and WebGL, keep the objects
+    /// that the descriptor names alive until every session on the device detaches or is released, or is
+    /// abandoned, and the device is released.
     ///
-    /// Keep the objects that the descriptor names alive until every session on the device detaches or
-    /// is released, or is abandoned, and the device is released.
-    ///
-    /// Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows. Elsewhere, it raises
-    /// :class:`~mln.errors.UnsupportedError`.
-    ///
-    /// :param enabled_extensions: The names of the device extensions that you enabled on the context's
-    ///     device, such as ``VK_KHR_external_semaphore_fd``. Vulkan offers no way to ask a device which
-    ///     extensions it has, so the device offers the export kinds and
-    ///     :attr:`~mln.render_target.GpuSyncKind.SYNC_FD` only when the extensions that they need are
-    ///     listed here, and none of them when the list is empty.
-    /// :raises ~mln.errors.InvalidArgumentError: when an extension's name holds a NUL.
-    /// :raises ~mln.errors.UnsupportedError: when :func:`~mln.render_target.supported_render_backends`
-    ///     lacks :attr:`~mln.render_target.RenderBackend.VULKAN`.
-    /// :raises ~mln.errors.FailedError: when the library can't load the device's functions.
-    #[staticmethod]
-    #[pyo3(signature = (descriptor, *, enabled_extensions = None))]
-    fn wrap_vulkan<'py>(
-        py: Python<'py>,
-        descriptor: &Bound<'py, PyAny>,
-        enabled_extensions: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_vulkan_device_descriptor(descriptor, Name::Arg("descriptor"))?;
-        let enabled_extensions = enabled_extensions
-            .map(|value| runtime::value::list(value, Name::Arg("enabled_extensions"), runtime::value::text))
-            .transpose()
-            .map(Option::unwrap_or_default)?;
-        let param_options = api::gpu_device::VulkanDeviceOptions { enabled_extensions, queue_lock: None };
-        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_vulkan(descriptor, param_options))?;
-        encode_gpu_device(py, result)
-    }
-
-    /// Wraps your Metal device and command queue, so that sessions render on them.
-    ///
-    /// The device retains the objects that the descriptor names until every session on it ends and the
-    /// device is released.
-    ///
-    /// Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
-    /// :class:`~mln.errors.UnsupportedError`.
-    ///
-    /// :raises ~mln.errors.UnsupportedError: when :func:`~mln.render_target.supported_render_backends`
-    ///     lacks :attr:`~mln.render_target.RenderBackend.METAL`.
-    #[staticmethod]
-    #[pyo3(signature = (descriptor))]
-    fn wrap_metal<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_metal_device_descriptor(descriptor, Name::Arg("descriptor"))?;
-        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_metal(descriptor))?;
-        encode_gpu_device(py, result)
-    }
-
-    /// Wraps your D3D12 device and direct command queue, so that sessions render on them.
-    ///
-    /// Sessions on the device render into your textures and submit to your queue. The device references
-    /// the objects that the descriptor names until every session on it ends and the device is released.
-    ///
-    /// Only on Windows. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
-    ///
-    /// :raises ~mln.errors.UnsupportedError: when :func:`~mln.render_target.supported_render_backends`
-    ///     lacks :attr:`~mln.render_target.RenderBackend.D3D12`, when the device runs no shader model
-    ///     6.0, when the command queue isn't a direct queue of the device, or when the library can't
-    ///     load DXC (``dxcompiler.dll``) to compile its shaders.
-    /// :raises ~mln.errors.InvalidArgumentError: when the device or the command queue isn't of its
-    ///     interface.
-    #[staticmethod]
-    #[pyo3(signature = (descriptor))]
-    fn wrap_d3d12<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_d3d12_device_descriptor(descriptor, Name::Arg("descriptor"))?;
-        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_d3d12(descriptor))?;
-        encode_gpu_device(py, result)
-    }
-
-    /// Makes an OpenGL device whose share group is your context's.
-    ///
-    /// Each session on the device makes a context of its own that shares objects with yours, so that it
-    /// can render into your textures and present to your surfaces. A device that the library creates is
-    /// a share group of its own.
-    ///
-    /// WebGL has no share groups: a WebGL device is your context. Its sessions render into a borrowed
-    /// ring of your ``WebGLTexture``s in that context, or present to a web canvas target whose canvas
-    /// is the context's own, and take turns in the context. The library resets the context's state that
-    /// it tracks at the start of each frame, and leaves it undefined after.
-    ///
-    /// Keep the objects that the descriptor names alive until every session on the device detaches or
-    /// is released, or is abandoned, and the device is released.
-    ///
-    /// :raises ~mln.errors.UnsupportedError: when
-    ///     :func:`~mln.render_target.open_gl_supported_context_providers` lacks the context's platform.
-    /// :raises ~mln.errors.InvalidArgumentError: when a WebGL context names no
+    /// :raises ~mln.errors.InvalidArgumentError: when an extension's name holds a NUL, a D3D12 device
+    ///     or command queue isn't of its interface, or a WebGL context names no
     ///     ``WebGL2RenderingContext``.
-    /// :raises ~mln.errors.FailedError: when the platform rejects the context.
+    /// :raises ~mln.errors.UnsupportedError: when this build or platform lacks the descriptor's backend
+    ///     or OpenGL context provider (:func:`~mln.render_target.supported_render_backends`,
+    ///     :func:`~mln.render_target.open_gl_supported_context_providers`), when a D3D12 device runs no
+    ///     shader model 6.0, when its command queue isn't a direct queue of the device, when the
+    ///     library can't load DXC (``dxcompiler.dll``) to compile D3D12 shaders, or for
+    ///     :class:`~mln.gpu_device.WebGpuContextDescriptor` in every build: the library's WebGPU can't
+    ///     wrap a ``GPUDevice`` yet (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web
+    ///     canvas target without a device, and the session asks the browser for one; or when the
+    ///     options give a device other than a Vulkan device a queue lock.
+    /// :raises ~mln.errors.FailedError: when the library can't load a Vulkan device's functions, or the
+    ///     platform rejects an OpenGL context.
     #[staticmethod]
     #[pyo3(signature = (descriptor))]
-    fn wrap_open_gl<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor =
-            crate::generated::render_target::decode_open_gl_context_descriptor(descriptor, Name::Arg("descriptor"))?;
-        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_open_gl(descriptor))?;
-        encode_gpu_device(py, result)
-    }
-
-    /// Wraps your WebGPU device, so that sessions render on it, into your textures and your canvases.
-    ///
-    /// Only on the web. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
-    ///
-    /// :raises ~mln.errors.UnsupportedError: in every build: the library's WebGPU (wgpu) can't wrap a
-    ///     ``GPUDevice`` yet (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas
-    ///     target without a device, and the session asks the browser for one.
-    #[staticmethod]
-    #[pyo3(signature = (descriptor))]
-    fn wrap_web_gpu<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_web_gpu_device_descriptor(descriptor, Name::Arg("descriptor"))?;
-        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_web_gpu(descriptor))?;
+    fn wrap<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let descriptor = decode_gpu_device_descriptor(descriptor, Name::Arg("descriptor"))?;
+        let param_options = api::gpu_device::GpuDeviceWrapOptions { queue_lock: None };
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap(descriptor, param_options))?;
         encode_gpu_device(py, result)
     }
 
@@ -284,7 +193,7 @@ impl PyGpuDevice {
     fn get_vulkan_context<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.get_vulkan_context())?;
-        encode_vulkan_device_descriptor(py, result)
+        encode_vulkan_device_context(py, result)
     }
 
     /// Gets the D3D12 device and direct command queue of a D3D12 device.
@@ -300,23 +209,23 @@ impl PyGpuDevice {
     fn get_d3d12_context<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.get_d3d12_context())?;
-        encode_d3d12_device_descriptor(py, result)
+        encode_d3d12_device_context(py, result)
     }
 }
 
-/// The class `mln.gpu_device.VulkanDeviceDescriptor`.
-pub(crate) fn vulkan_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+/// The class `mln.gpu_device.VulkanContextDescriptor`.
+pub(crate) fn vulkan_context_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    CLASS.import(py, "mln.gpu_device", "VulkanDeviceDescriptor")
+    CLASS.import(py, "mln.gpu_device", "VulkanContextDescriptor")
 }
 
-/// `value`, an instance of `VulkanDeviceDescriptor`.
-pub(crate) fn decode_vulkan_device_descriptor(
+/// `value`, an instance of `VulkanContextDescriptor`.
+pub(crate) fn decode_vulkan_context_descriptor(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
-) -> PyResult<api::gpu_device::VulkanDeviceDescriptor> {
-    runtime::value::instance(value, vulkan_device_descriptor_class(value.py())?, name)?;
-    Ok(api::gpu_device::VulkanDeviceDescriptor {
+) -> PyResult<api::gpu_device::VulkanContextDescriptor> {
+    runtime::value::instance(value, vulkan_context_descriptor_class(value.py())?, name)?;
+    Ok(api::gpu_device::VulkanContextDescriptor {
         instance: runtime::value::native_pointer(&runtime::value::field(value, "instance")?, name.field("instance"))?,
         physical_device: runtime::value::native_pointer(
             &runtime::value::field(value, "physical_device")?,
@@ -342,10 +251,10 @@ pub(crate) fn decode_vulkan_device_descriptor(
     })
 }
 
-/// `value` as an instance of `VulkanDeviceDescriptor`.
-pub(crate) fn encode_vulkan_device_descriptor(
+/// `value` as an instance of `VulkanContextDescriptor`.
+pub(crate) fn encode_vulkan_context_descriptor(
     py: Python<'_>,
-    value: api::gpu_device::VulkanDeviceDescriptor,
+    value: api::gpu_device::VulkanContextDescriptor,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_native_pointer(py, value.instance)?,
@@ -356,23 +265,28 @@ pub(crate) fn encode_vulkan_device_descriptor(
         runtime::value::encode_optional(py, value.get_instance_proc_addr, runtime::value::encode_native_pointer)?,
         runtime::value::encode_optional(py, value.get_device_proc_addr, runtime::value::encode_native_pointer)?,
     ];
-    vulkan_device_descriptor_class(py)?.call1(PyTuple::new(py, fields)?)
+    vulkan_context_descriptor_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
-/// The class `mln.gpu_device.WebGpuDeviceDescriptor`.
-pub(crate) fn web_gpu_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+/// The class `mln.gpu_device.VulkanDeviceDescriptor`.
+pub(crate) fn vulkan_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    CLASS.import(py, "mln.gpu_device", "WebGpuDeviceDescriptor")
+    CLASS.import(py, "mln.gpu_device", "VulkanDeviceDescriptor")
 }
 
-/// `value`, an instance of `WebGpuDeviceDescriptor`.
-pub(crate) fn decode_web_gpu_device_descriptor(
+/// `value`, an instance of `VulkanDeviceDescriptor`.
+pub(crate) fn decode_vulkan_device_descriptor(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
-) -> PyResult<api::gpu_device::WebGpuDeviceDescriptor> {
-    runtime::value::instance(value, web_gpu_device_descriptor_class(value.py())?, name)?;
-    Ok(api::gpu_device::WebGpuDeviceDescriptor {
-        device: runtime::value::web_object(&runtime::value::field(value, "device")?, name.field("device"))?,
+) -> PyResult<api::gpu_device::VulkanDeviceDescriptor> {
+    runtime::value::instance(value, vulkan_device_descriptor_class(value.py())?, name)?;
+    Ok(api::gpu_device::VulkanDeviceDescriptor {
+        context: decode_vulkan_context_descriptor(&runtime::value::field(value, "context")?, name.field("context"))?,
+        enabled_extensions: runtime::value::list(
+            &runtime::value::field(value, "enabled_extensions")?,
+            name.field("enabled_extensions"),
+            runtime::value::text,
+        )?,
     })
 }
 
@@ -417,16 +331,97 @@ pub(crate) fn decode_d3d12_device_descriptor(
     })
 }
 
-/// `value` as an instance of `D3d12DeviceDescriptor`.
-pub(crate) fn encode_d3d12_device_descriptor(
+/// The class `mln.gpu_device.WebGpuContextDescriptor`.
+pub(crate) fn web_gpu_context_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.gpu_device", "WebGpuContextDescriptor")
+}
+
+/// `value`, an instance of `WebGpuContextDescriptor`.
+pub(crate) fn decode_web_gpu_context_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::gpu_device::WebGpuContextDescriptor> {
+    runtime::value::instance(value, web_gpu_context_descriptor_class(value.py())?, name)?;
+    Ok(api::gpu_device::WebGpuContextDescriptor {
+        device: runtime::value::web_object(&runtime::value::field(value, "device")?, name.field("device"))?,
+    })
+}
+
+/// `value`, an instance of one of `GpuDeviceDescriptor`'s classes.
+pub(crate) fn decode_gpu_device_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::gpu_device::GpuDeviceDescriptor> {
+    let py = value.py();
+    if value.is_instance(vulkan_device_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::Vulkan(decode_vulkan_device_descriptor(value, name)?));
+    }
+
+    if value.is_instance(metal_device_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::Metal(decode_metal_device_descriptor(value, name)?));
+    }
+
+    if value.is_instance(d3d12_device_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::D3d12(decode_d3d12_device_descriptor(value, name)?));
+    }
+
+    if value.is_instance(crate::generated::render_target::wgl_context_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::Wgl(
+            crate::generated::render_target::decode_wgl_context_descriptor(value, name)?,
+        ));
+    }
+
+    if value.is_instance(crate::generated::render_target::egl_context_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::Egl(
+            crate::generated::render_target::decode_egl_context_descriptor(value, name)?,
+        ));
+    }
+
+    if value.is_instance(crate::generated::render_target::web_gl_context_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::WebGl(
+            crate::generated::render_target::decode_web_gl_context_descriptor(value, name)?,
+        ));
+    }
+
+    if value.is_instance(web_gpu_context_descriptor_class(py)?)? {
+        return Ok(api::gpu_device::GpuDeviceDescriptor::WebGpu(decode_web_gpu_context_descriptor(value, name)?));
+    }
+
+    Err(runtime::value::type_error(value, name, "a GpuDeviceDescriptor"))
+}
+
+/// The class `mln.gpu_device.VulkanDeviceContext`.
+pub(crate) fn vulkan_device_context_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.gpu_device", "VulkanDeviceContext")
+}
+
+/// `value` as an instance of `VulkanDeviceContext`.
+pub(crate) fn encode_vulkan_device_context(
     py: Python<'_>,
-    value: api::gpu_device::D3d12DeviceDescriptor,
+    value: api::gpu_device::VulkanDeviceContext,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [encode_vulkan_context_descriptor(py, value.context)?];
+    vulkan_device_context_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.gpu_device.D3d12DeviceContext`.
+pub(crate) fn d3d12_device_context_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.gpu_device", "D3d12DeviceContext")
+}
+
+/// `value` as an instance of `D3d12DeviceContext`.
+pub(crate) fn encode_d3d12_device_context(
+    py: Python<'_>,
+    value: api::gpu_device::D3d12DeviceContext,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_native_pointer(py, value.device)?,
         runtime::value::encode_native_pointer(py, value.command_queue)?,
     ];
-    d3d12_device_descriptor_class(py)?.call1(PyTuple::new(py, fields)?)
+    d3d12_device_context_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.gpu_device.GpuDeviceCapabilities`.

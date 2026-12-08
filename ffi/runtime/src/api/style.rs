@@ -940,7 +940,9 @@ impl Map {
         &self,
         options: StyleTransitionOptions,
     ) -> Result<Completion<MapUpdate>, Error> {
-        command_with(self, style::transition_options(options), mln_runtime::Map::set_style_transition_options)
+        command_with(self, style::transition_options(options), |map, (transition, host)| {
+            map.set_style_transition_options(transition, host)
+        })
     }
 
     /// Reads the default transition of the map's style.

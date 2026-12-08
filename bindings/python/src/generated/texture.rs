@@ -9,6 +9,26 @@ use pyo3::types::{PyTuple, PyType};
 
 use crate::runtime;
 
+/// The class `mln.texture.AcquiredFrameInfo`.
+pub(crate) fn acquired_frame_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.texture", "AcquiredFrameInfo")
+}
+
+/// `value` as an instance of `AcquiredFrameInfo`.
+pub(crate) fn encode_acquired_frame_info(
+    py: Python<'_>,
+    value: api::texture::AcquiredFrameInfo,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.width)?,
+        runtime::value::encode(py, value.height)?,
+        runtime::value::encode(py, value.scale_factor)?,
+        runtime::value::encode(py, value.slot)?,
+    ];
+    acquired_frame_info_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.texture.MetalTextureFrame`.
 pub(crate) fn metal_texture_frame_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -21,10 +41,6 @@ pub(crate) fn encode_metal_texture_frame(
     value: api::texture::MetalTextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode_native_pointer(py, value.texture)?,
         runtime::value::encode_native_pointer(py, value.device)?,
         runtime::value::encode(py, value.pixel_format)?,
@@ -46,10 +62,6 @@ pub(crate) fn encode_vulkan_texture_frame(
     value: api::texture::VulkanTextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         crate::generated::render_target::encode_vulkan_non_dispatchable_handle(py, value.image)?,
         crate::generated::render_target::encode_vulkan_non_dispatchable_handle(py, value.image_view)?,
         runtime::value::encode_native_pointer(py, value.device)?,
@@ -83,10 +95,6 @@ pub(crate) fn encode_web_gpu_texture_frame(
     value: api::texture::WebGpuTextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode_web_object(py, value.texture)?,
         runtime::value::encode_web_object(py, value.device)?,
         runtime::value::encode(py, value.format)?,
@@ -108,10 +116,6 @@ pub(crate) fn encode_open_gl_texture_frame(
     value: api::texture::OpenGlTextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode_native_id(py, value.texture)?,
         runtime::value::encode(py, value.target)?,
         runtime::value::encode_optional(py, value.depth_texture, runtime::value::encode_native_id)?,
@@ -132,10 +136,6 @@ pub(crate) fn encode_web_gl_texture_frame(
     value: api::texture::WebGlTextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode_web_object(py, value.texture)?,
         runtime::value::encode(py, value.target)?,
         runtime::value::encode_optional(py, value.depth_texture, runtime::value::encode_web_object)?,
@@ -154,13 +154,7 @@ pub(crate) fn encode_io_surface_frame(
     py: Python<'_>,
     value: api::texture::IoSurfaceFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
-        runtime::value::encode_native_pointer(py, value.surface)?,
-    ];
+    let fields = [runtime::value::encode_native_pointer(py, value.surface)?];
     io_surface_frame_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -189,10 +183,6 @@ pub(crate) fn dma_buf_frame_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 /// `value` as an instance of `DmaBufFrame`.
 pub(crate) fn encode_dma_buf_frame(py: Python<'_>, value: api::texture::DmaBufFrame) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode(py, value.fourcc)?,
         runtime::value::encode(py, value.modifier)?,
         runtime::value::encode_list(py, value.planes, encode_dma_buf_plane)?,
@@ -211,13 +201,7 @@ pub(crate) fn encode_android_hardware_buffer_frame(
     py: Python<'_>,
     value: api::texture::AndroidHardwareBufferFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
-        runtime::value::encode_native_pointer(py, value.buffer)?,
-    ];
+    let fields = [runtime::value::encode_native_pointer(py, value.buffer)?];
     android_hardware_buffer_frame_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -233,10 +217,6 @@ pub(crate) fn encode_d3d12_texture_frame(
     value: api::texture::D3d12TextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode_native_pointer(py, value.resource)?,
         runtime::value::encode_native_pointer(py, value.device)?,
         runtime::value::encode(py, value.format)?,
@@ -259,14 +239,7 @@ pub(crate) fn encode_dxgi_shared_texture_frame(
     py: Python<'_>,
     value: api::texture::DxgiSharedTextureFrame,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
-        runtime::value::encode(py, value.format)?,
-        runtime::value::encode_native_pointer(py, value.handle)?,
-    ];
+    let fields = [runtime::value::encode(py, value.format)?, runtime::value::encode_native_pointer(py, value.handle)?];
     dxgi_shared_texture_frame_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -279,10 +252,6 @@ pub(crate) fn opaque_fd_frame_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTyp
 /// `value` as an instance of `OpaqueFdFrame`.
 pub(crate) fn encode_opaque_fd_frame(py: Python<'_>, value: api::texture::OpaqueFdFrame) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-        runtime::value::encode(py, value.scale_factor)?,
-        runtime::value::encode(py, value.slot)?,
         runtime::value::encode(py, value.fd)?,
         runtime::value::encode(py, value.allocation_size)?,
         runtime::value::encode(py, value.dedicated)?,

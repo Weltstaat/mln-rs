@@ -121,6 +121,7 @@ public data class GestureDelta(val anchor: ScreenPoint? = null, val discrete: Bo
 public data class GestureFling(val anchor: ScreenPoint? = null, val pan: ScreenPoint, val zoom: Double, val bearing: Double, val pitch: Double)
 public data class GestureDeltaEnd(val fling: GestureFling? = null)
 public data class GestureDragDecision(val id: UInt, val dragAction: GestureDragAction)
+public data class GestureConfirmTap(val id: UInt)
 public sealed interface GestureInput
     public data class PointerDown(val value: GesturePointerDown) : GestureInput
     public data class PointerMove(val value: GesturePointer) : GestureInput
@@ -131,6 +132,7 @@ public sealed interface GestureInput
     public data class DeltaEnd(val value: GestureDeltaEnd) : GestureInput
     public data object DeltaCancel : GestureInput
     public data class DragDecision(val value: GestureDragDecision) : GestureInput
+    public data class ConfirmTap(val value: GestureConfirmTap) : GestureInput
 public data class GestureTap(val id: UInt, val position: ScreenPoint)
 public enum class GestureAxis(internal val value: UInt)
     ZOOM(0u)
@@ -163,20 +165,27 @@ public object Gesture
 
 public class GpuDevice internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     public fun getCapabilities(): GpuDeviceCapabilities
-    public fun getVulkanContext(): VulkanDeviceDescriptor
-    public fun getD3d12Context(): D3d12DeviceDescriptor
+    public fun getVulkanContext(): VulkanDeviceContext
+    public fun getD3d12Context(): D3d12DeviceContext
     override fun close(): Unit
     public companion object
         public fun create(backend: RenderBackend? = null, adapterIndex: UInt? = null, adapterUuid: ByteArray = ByteArray(0), adapterLuid: ByteArray = ByteArray(0), openGLClientApi: OpenGLClientApi? = null, openGLSingleContext: Boolean? = null, queueLock: QueueLockCallback? = null): GpuDevice
-        public fun wrapVulkan(descriptor: VulkanDeviceDescriptor, enabledExtensions: List<String> = emptyList(), queueLock: QueueLockCallback? = null): GpuDevice
-        public fun wrapMetal(descriptor: MetalDeviceDescriptor): GpuDevice
-        public fun wrapD3d12(descriptor: D3d12DeviceDescriptor): GpuDevice
-        public fun wrapOpenGL(descriptor: OpenGLContextDescriptor): GpuDevice
-        public fun wrapWebGpu(descriptor: WebGpuDeviceDescriptor): GpuDevice
-public data class VulkanDeviceDescriptor(val instance: Long, val physicalDevice: Long, val device: Long, val graphicsQueue: Long, val graphicsQueueFamilyIndex: UInt, val getInstanceProcAddr: Long? = null, val getDeviceProcAddr: Long? = null)
-public data class WebGpuDeviceDescriptor(val device: WebObject)
+        public fun wrap(descriptor: GpuDeviceDescriptor, queueLock: QueueLockCallback? = null): GpuDevice
+public data class VulkanContextDescriptor(val instance: Long, val physicalDevice: Long, val device: Long, val graphicsQueue: Long, val graphicsQueueFamilyIndex: UInt, val getInstanceProcAddr: Long? = null, val getDeviceProcAddr: Long? = null)
+public data class VulkanDeviceDescriptor(val context: VulkanContextDescriptor, val enabledExtensions: List<String>)
 public data class MetalDeviceDescriptor(val device: Long, val commandQueue: Long? = null)
 public data class D3d12DeviceDescriptor(val device: Long, val commandQueue: Long)
+public data class WebGpuContextDescriptor(val device: WebObject)
+public sealed interface GpuDeviceDescriptor
+    public data class Vulkan(val value: VulkanDeviceDescriptor) : GpuDeviceDescriptor
+    public data class Metal(val value: MetalDeviceDescriptor) : GpuDeviceDescriptor
+    public data class D3d12(val value: D3d12DeviceDescriptor) : GpuDeviceDescriptor
+    public data class Wgl(val value: WglContextDescriptor) : GpuDeviceDescriptor
+    public data class Egl(val value: EglContextDescriptor) : GpuDeviceDescriptor
+    public data class WebGL(val value: WebGLContextDescriptor) : GpuDeviceDescriptor
+    public data class WebGpu(val value: WebGpuContextDescriptor) : GpuDeviceDescriptor
+public data class VulkanDeviceContext(val context: VulkanContextDescriptor)
+public data class D3d12DeviceContext(val device: Long, val commandQueue: Long)
 public data class GpuDeviceCapabilities(val backend: RenderBackend, val targetKinds: RenderTargetKinds, val exportKinds: GpuExportKinds, val syncKinds: GpuSyncKinds, val depthStencilFormats: DepthStencilFormats, val depthExportKinds: GpuExportKinds)
 
 // Logging.kt
@@ -472,6 +481,7 @@ public class RenderSession internal constructor(internal val handle: ObjectHandl
     public suspend fun readTexture(): PremultipliedRgba8Image
     public companion object
         public const val FRAME_DEMAND_TOKEN_STILL_IMAGE: ULong
+        public const val FRAME_DEMAND_TOKEN_PACED: ULong
 public enum class RenderAbandonDisposition(internal val value: UInt)
     CLEAN(0u)
     QUARANTINED(1u)
@@ -506,6 +516,7 @@ public class AcquiredFrame internal constructor(internal val handle: ObjectHandl
     public fun release(consumerCompletion: GpuSync): Unit
     public fun discard(): Unit
     public fun viewBegin(): AcquiredFrameView
+    public fun getInfo(): AcquiredFrameInfo
     public fun getMetalTexture(): MetalTextureFrame
     public fun getVulkanTexture(): VulkanTextureFrame
     public fun getOpenGLTexture(): OpenGLTextureFrame
@@ -626,10 +637,6 @@ public fun interface QueueLockCallback
 public data class WglContextDescriptor(val deviceContext: Long, val shareContext: Long, val getProcAddress: Long? = null)
 public data class EglContextDescriptor(val display: Long, val config: Long, val shareContext: Long, val getProcAddress: Long? = null)
 public data class WebGLContextDescriptor(val context: WebObject)
-public sealed interface OpenGLContextDescriptor
-    public data class Wgl(val value: WglContextDescriptor) : OpenGLContextDescriptor
-    public data class Egl(val value: EglContextDescriptor) : OpenGLContextDescriptor
-    public data class WebGL(val value: WebGLContextDescriptor) : OpenGLContextDescriptor
 public enum class GpuExportKind(internal val value: UInt)
     NONE(0u)
     IO_SURFACE(1u)
@@ -766,6 +773,10 @@ public data class RuntimeEvent(val eventType: RuntimeEventType, val source: MapL
 public enum class NetworkStatus(internal val value: UInt)
     ONLINE(1u)
     OFFLINE(2u)
+public enum class NetworkMode(internal val value: UInt)
+    AUTOMATIC(1u)
+    ONLINE(2u)
+    OFFLINE(3u)
 public value class OfflineRegionId(/** The value that the type names. */ public val value: Long)
 public enum class OfflineRegionDownloadState(internal val value: UInt)
     INACTIVE(0u)
@@ -925,7 +936,7 @@ public class MapLibreRuntime internal constructor(internal val handle: ObjectHan
     public suspend fun setOfflineRegionDownloadState(regionId: OfflineRegionId, state: OfflineRegionDownloadState): Unit
     public suspend fun invalidateOfflineRegion(regionId: OfflineRegionId): Unit
     public suspend fun deleteOfflineRegion(regionId: OfflineRegionId): Unit
-    public suspend fun createMap(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = null, tileCacheEnabled: Boolean? = null, fallbackFontFaces: JsonElement = JsonNull, systemFontsEnabled: Boolean? = null, localIdeographsEnabled: Boolean? = null, terrainSkirtLength: TerrainSkirtLength? = null, terrainDrapeMemoryLimit: ULong? = null): MapLibreMap
+    public suspend fun createMap(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = null, tileCacheEnabled: Boolean? = null, fallbackFontFaces: JsonElement = JsonNull, systemFontsEnabled: Boolean? = null, localIdeographsEnabled: Boolean? = null, terrainSkirtLength: TerrainSkirtLength? = null, terrainDrapeMemoryLimit: ULong? = null, textLanguage: String? = null): MapLibreMap
     public fun events(): Flow<RuntimeEvent>
     public fun resourceRequests(routes: List<ResourceRoute> = emptyList()): Flow<ResourceRequested>
     public suspend fun clearResourceProvider(): Unit
@@ -941,7 +952,8 @@ public class MapLibreRuntime internal constructor(internal val handle: ObjectHan
     override fun close(): Unit
     public companion object
         public fun getNetworkStatus(): NetworkStatus
-        public fun setNetworkStatus(status: NetworkStatus): Unit
+        public fun getNetworkMode(): NetworkMode
+        public fun setNetworkMode(mode: NetworkMode): Unit
 
 // Style.kt
 
@@ -1005,18 +1017,19 @@ public class StyleExpression internal constructor(internal val handle: ObjectHan
 
 // Texture.kt
 
-public data class MetalTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: Long, val device: Long, val pixelFormat: ULong, val depthTexture: Long? = null, val depthPixelFormat: ULong)
-public data class VulkanTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val image: VulkanNonDispatchableHandle, val imageView: VulkanNonDispatchableHandle, val device: Long, val format: UInt, val layout: UInt, val depthImage: VulkanNonDispatchableHandle? = null, val depthImageView: VulkanNonDispatchableHandle? = null, val depthFormat: UInt, val depthLayout: UInt)
-public data class WebGpuTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: WebObject, val device: WebObject, val format: String, val depthTexture: WebObject? = null, val depthFormat: String? = null)
-public data class OpenGLTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: UInt, val target: UInt, val depthTexture: UInt? = null, val depthInternalFormat: UInt)
-public data class WebGLTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val texture: WebObject, val target: UInt, val depthTexture: WebObject? = null)
-public data class IOSurfaceFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val surface: Long)
+public data class AcquiredFrameInfo(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt)
+public data class MetalTextureFrame(val texture: Long, val device: Long, val pixelFormat: ULong, val depthTexture: Long? = null, val depthPixelFormat: ULong)
+public data class VulkanTextureFrame(val image: VulkanNonDispatchableHandle, val imageView: VulkanNonDispatchableHandle, val device: Long, val format: UInt, val layout: UInt, val depthImage: VulkanNonDispatchableHandle? = null, val depthImageView: VulkanNonDispatchableHandle? = null, val depthFormat: UInt, val depthLayout: UInt)
+public data class WebGpuTextureFrame(val texture: WebObject, val device: WebObject, val format: String, val depthTexture: WebObject? = null, val depthFormat: String? = null)
+public data class OpenGLTextureFrame(val texture: UInt, val target: UInt, val depthTexture: UInt? = null, val depthInternalFormat: UInt)
+public data class WebGLTextureFrame(val texture: WebObject, val target: UInt, val depthTexture: WebObject? = null)
+public data class IOSurfaceFrame(val surface: Long)
 public data class DmaBufPlane(val fd: Int, val offset: UInt, val stride: UInt)
-public data class DmaBufFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val fourcc: UInt, val modifier: ULong, val planes: List<DmaBufPlane>)
-public data class AndroidHardwareBufferFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val buffer: Long)
-public data class D3d12TextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val resource: Long, val device: Long, val format: UInt, val state: UInt, val depthResource: Long? = null, val depthFormat: UInt, val depthState: UInt)
-public data class DxgiSharedTextureFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val format: UInt, val handle: Long)
-public data class OpaqueFdFrame(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt, val fd: Int, val allocationSize: ULong, val dedicated: Boolean, val format: UInt, val depth: OpaqueFdDepth? = null)
+public data class DmaBufFrame(val fourcc: UInt, val modifier: ULong, val planes: List<DmaBufPlane>)
+public data class AndroidHardwareBufferFrame(val buffer: Long)
+public data class D3d12TextureFrame(val resource: Long, val device: Long, val format: UInt, val state: UInt, val depthResource: Long? = null, val depthFormat: UInt, val depthState: UInt)
+public data class DxgiSharedTextureFrame(val format: UInt, val handle: Long)
+public data class OpaqueFdFrame(val fd: Int, val allocationSize: ULong, val dedicated: Boolean, val format: UInt, val depth: OpaqueFdDepth? = null)
 public data class OpaqueFdDepth(val fd: Int, val allocationSize: ULong, val dedicated: Boolean, val format: UInt)
 
 // Left out: the model's items that this binding has no form for, and why.

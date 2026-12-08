@@ -204,33 +204,42 @@ fn finalize(key: JsValue) {
     });
 }
 
-/// `serveTileWorker(port, registry?)`: serves the tile workers of the map
-/// at the other end of `port`, a `MessagePort`, in this instance, a tile
-/// worker's Web Worker, and returns whether it does. Its tiles lay out with
-/// `registry`: a `Registry`, the `registrySteps` array of the map's message,
-/// which the module replays, or none, for the default registry. When the
-/// steps fail, the port gets `{setupError}` and closes, and it returns
-/// `false`.
+/// `serveTileWorker(port, registry?, dataCacheBytes?)`: serves the tile
+/// workers of the map at the other end of `port`, a `MessagePort`, in this
+/// instance, a tile worker's Web Worker, and returns whether it does. Its
+/// tiles lay out with `registry`: a `Registry`, the `registrySteps` array of
+/// the map's message, which the module replays, or none, for the default
+/// registry. `dataCacheBytes`, the map's message's, bounds the port's data
+/// caches, or a default bounds them without it. When the steps fail, the
+/// port gets `{setupError}` and closes, and it returns `false`.
 pub(crate) fn serve_tile_worker(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     let Some(port) = cx.js(args.get(0)).dyn_ref::<web_sys::MessagePort>().cloned() else {
         return Err(crate::runtime::value::type_error(cx, Name::Arg("port"), "a MessagePort"));
     };
+    // A budget that isn't a whole number of bytes that fits a `u32` takes
+    // the default.
+    let data_cache_bytes = cx
+        .js(args.get(2))
+        .as_f64()
+        .filter(|bytes| bytes.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(bytes))
+        .map(|bytes| bytes as u32);
     if let Some(steps) = cx.js(args.get(1)).dyn_ref::<Array>().cloned() {
-        let served = mln_ffi_runtime::web::serve_tile_worker(&port, Some(&steps)).is_ok();
+        let served = mln_ffi_runtime::web::serve_tile_worker(&port, Some(&steps), data_cache_bytes).is_ok();
         return cx.boolean(served);
     }
     let registry = crate::runtime::value::optional(cx, &args.get(1), |cx, value| {
         crate::generated::registry::decode_registry(cx, value, Name::Arg("registry"))
     })?;
     match registry {
-        Some(registry) => mln_runtime::web::tile_worker::serve_with_keep_alive(
+        Some(registry) => mln_runtime::web::tile_worker::serve_with_cache_bytes(
             &port,
             Arc::clone(registry.registry()),
             Some(Arc::new(registry)),
+            data_cache_bytes,
         ),
         None => {
             // The default registry's steps can't fail.
-            let _ = mln_ffi_runtime::web::serve_tile_worker(&port, None);
+            let _ = mln_ffi_runtime::web::serve_tile_worker(&port, None, data_cache_bytes);
         }
     }
     cx.boolean(true)

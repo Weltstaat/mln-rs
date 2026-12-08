@@ -113,19 +113,17 @@ function textureSize(
 ): [number, number, number] {
   const kind = session.getCapabilities().exportKind;
   switch (kind) {
-    case "io-surface": {
-      const surface = frame.getIoSurface();
-      assert.notEqual(surface.surface, 0n);
-      return [surface.width, surface.height, surface.scaleFactor];
-    }
-    case "opaque-fd": {
-      const memory = frame.getOpaqueFd();
-      assert.ok(memory.fd >= 0);
-      return [memory.width, memory.height, memory.scaleFactor];
-    }
+    case "io-surface":
+      assert.notEqual(frame.getIoSurface().surface, 0n);
+      break;
+    case "opaque-fd":
+      assert.ok(frame.getOpaqueFd().fd >= 0);
+      break;
     default:
       return assert.fail(`the ring exports ${kind}`);
   }
+  const info = frame.getInfo();
+  return [info.width, info.height, info.scaleFactor];
 }
 
 test("an exported ring lends its frames until a release or discard", async () => {
@@ -244,7 +242,7 @@ test("a borrowed ring of WebGL2 textures lends each frame's texture as the host'
   }
   let device: GpuDevice;
   try {
-    device = GpuDevice.wrapOpenGl({ kind: "web-gl", context: gl });
+    device = GpuDevice.wrap({ kind: "web-gl", context: gl });
   } catch (error) {
     if (error instanceof MapLibreError && error.kind === "unsupported") {
       skip("this build doesn't render with WebGL2");
@@ -292,7 +290,7 @@ test("a borrowed ring of WebGL2 textures lends each frame's texture as the host'
     textures.includes(lent.texture),
     "the texture is one of the ring's",
   );
-  assert.equal(lent.texture, textures[lent.slot]);
+  assert.equal(lent.texture, textures[frame.getInfo().slot]);
   assert.equal(lent.target, gl.TEXTURE_2D);
   // The frame's texture holds the map, which the host reads in its context.
   const framebuffer = gl.createFramebuffer();

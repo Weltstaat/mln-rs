@@ -42,9 +42,8 @@
 //!   library;
 //! - the process-wide services: what happens at process exit
 //!   (`process_exit`), the thread that parses for callers that wait
-//!   (`parse_thread`), the network status that every runtime follows
-//!   (`network`), the default registry and its built-ins (`registry`), and
-//!   the platform's setup (`platform`).
+//!   (`parse_thread`), the default registry and its built-ins
+//!   (`registry`), and the platform's setup (`platform`).
 //!
 //! `api` is the binding surface: the types and functions that every binding
 //! presents, annotated with the attributes of ffi/macros and made of the
@@ -74,7 +73,6 @@ pub mod gesture;
 pub mod gpu_device;
 pub mod logging;
 pub mod map;
-pub mod network;
 pub mod offline;
 pub mod parse_thread;
 #[expect(unsafe_code, reason = "Android's setup takes the JNI pointers of the app's Java VM")]

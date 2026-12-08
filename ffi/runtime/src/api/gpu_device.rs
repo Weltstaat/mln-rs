@@ -7,8 +7,8 @@ use mln_style::error::Error;
 use mln_style::error::ErrorKind;
 
 use crate::api::render_target::{
-    DepthStencilFormats, GpuExportKinds, GpuSyncKinds, OpenGlClientApi, OpenGlContextDescriptor, QueueLock,
-    RenderBackend, RenderTargetKinds,
+    DepthStencilFormats, EglContextDescriptor, GpuExportKinds, GpuSyncKinds, OpenGlClientApi, QueueLock, RenderBackend,
+    RenderTargetKinds, WebGlContextDescriptor, WglContextDescriptor,
 };
 #[cfg(doc)]
 use crate::api::render_target::{
@@ -75,28 +75,12 @@ pub struct GpuDeviceOptions {
     pub queue_lock: Option<QueueLock>,
 }
 
-/// Options for [`GpuDevice::wrap_vulkan`].
-#[ffi::options]
-#[derive(Default)]
-pub struct VulkanDeviceOptions {
-    /// The names of the device extensions that you enabled on the context's
-    /// device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way
-    /// to ask a device which extensions it has, so the device offers the
-    /// export kinds and [`GpuSyncKind::SyncFd`]
-    /// only when the extensions that they need are listed here, and none of
-    /// them when the list is empty.
-    pub enabled_extensions: Vec<String>,
-    /// Your lock on the context's graphics queue, when you submit to it
-    /// yourself.
-    pub queue_lock: Option<QueueLock>,
-}
-
-/// Your Vulkan instance, device, and graphics queue, as
-/// [`GpuDevice::wrap_vulkan`] takes them and
+/// Your Vulkan instance, device, and graphics queue, as a
+/// [Vulkan device descriptor](VulkanDeviceDescriptor) takes them and
 /// [`GpuDevice::get_vulkan_context`] reports them.
-#[ffi::record(sized)]
+#[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VulkanDeviceDescriptor {
+pub struct VulkanContextDescriptor {
     /// A `VkInstance`.
     pub instance: NativePointer,
     /// A `VkPhysicalDevice`.
@@ -115,38 +99,118 @@ pub struct VulkanDeviceDescriptor {
     pub get_device_proc_addr: Option<NativePointer>,
 }
 
-/// Your WebGPU device, for [`GpuDevice::wrap_web_gpu`].
-#[ffi::record(sized)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WebGpuDeviceDescriptor {
-    /// Your `GPUDevice`. Sessions submit to its `queue`.
-    pub device: WebObject,
+/// Your Vulkan device and queue, for [`GpuDevice::wrap`].
+///
+/// The device must have the extensions that its sessions use enabled:
+/// `VK_KHR_swapchain` for windows and Vulkan surfaces,
+/// `VK_KHR_external_semaphore_fd` for [`GpuSyncKind::SyncFd`],
+/// `VK_KHR_external_memory_fd` for [`GpuExportKind::OpaqueFd`], and that with
+/// `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier` for
+/// [`GpuExportKind::DmaBuf`]. List the ones you enabled in
+/// [`enabled_extensions`](Self::enabled_extensions). When the GPU supports
+/// timeline semaphores, also enable the `timelineSemaphore` feature, of Vulkan
+/// 1.2 or `VK_KHR_timeline_semaphore`: the device offers
+/// [`GpuSyncKind::VulkanTimelineSemaphore`] wherever the GPU supports it.
+#[ffi::record]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VulkanDeviceDescriptor {
+    pub context: VulkanContextDescriptor,
+    /// The names of the device extensions that you enabled on the context's
+    /// device, such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way
+    /// to ask a device which extensions it has, so the device offers the
+    /// export kinds and [`GpuSyncKind::SyncFd`] only when the extensions that
+    /// they need are listed here, and none of them when the list is empty.
+    pub enabled_extensions: Vec<String>,
 }
 
-/// Your Metal device and command queue, for [`GpuDevice::wrap_metal`].
-#[ffi::record(sized)]
+/// Your Metal device and command queue, for [`GpuDevice::wrap`].
+#[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetalDeviceDescriptor {
     /// Your `MTLDevice`.
     pub device: NativePointer,
-    /// Your `MTLCommandQueue` on `device`, or none for a
-    /// queue of the library's. With your queue, borrowed rings can use
+    /// Your `MTLCommandQueue` on `device`, or none for a queue of the
+    /// library's. With your queue, borrowed and exported rings can use
     /// [`GpuSyncKind::QueueOrder`].
     pub command_queue: Option<NativePointer>,
 }
 
-/// Your D3D12 device and direct command queue, as
-/// [`GpuDevice::wrap_d3d12`] takes them and
-/// [`GpuDevice::get_d3d12_context`] reports them.
-#[ffi::record(sized)]
+/// Your D3D12 device and direct command queue, for [`GpuDevice::wrap`].
+#[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct D3d12DeviceDescriptor {
     /// Your `ID3D12Device`.
     pub device: NativePointer,
     /// Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on
-    /// `device`, which sessions on the device submit to.
-    /// Submit your reads of a borrowed ring's textures to it for
+    /// `device`, which sessions on the device submit to. Submit your reads of
+    /// a borrowed or exported ring's textures to it for
     /// [`GpuSyncKind::QueueOrder`].
+    pub command_queue: NativePointer,
+}
+
+/// Your WebGPU device, for [`GpuDevice::wrap`].
+#[ffi::record]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebGpuContextDescriptor {
+    /// Your `GPUDevice`. Sessions submit to its `queue`.
+    pub device: WebObject,
+}
+
+/// Your GPU device or graphics context, for [`GpuDevice::wrap`]: one kind of
+/// device, and its descriptor.
+#[ffi::union(sized, c_kind = "gpu_device_kind")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GpuDeviceDescriptor {
+    /// Your Vulkan device and graphics queue.
+    #[ffi(platforms(android, freebsd, linux, macos, ohos, windows))]
+    Vulkan(VulkanDeviceDescriptor) = 1,
+    /// Your Metal device and optional command queue.
+    #[ffi(platforms(ios, macos, tvos, visionos))]
+    Metal(MetalDeviceDescriptor) = 2,
+    /// Your D3D12 device and direct command queue.
+    #[ffi(platforms(windows))]
+    D3d12(D3d12DeviceDescriptor) = 3,
+    /// Your WGL context, which each session's context shares objects with.
+    #[ffi(platforms(windows))]
+    Wgl(WglContextDescriptor) = 4,
+    /// Your EGL context, which each session's context shares objects with.
+    #[ffi(platforms(android, freebsd, linux, macos, ohos))]
+    Egl(EglContextDescriptor) = 5,
+    /// Your WebGL2 context.
+    #[ffi(platforms(web))]
+    WebGl(WebGlContextDescriptor) = 6,
+    /// Your WebGPU device.
+    #[ffi(platforms(web))]
+    WebGpu(WebGpuContextDescriptor) = 7,
+}
+
+/// Options for [`GpuDevice::wrap`].
+#[ffi::options]
+#[derive(Default)]
+pub struct GpuDeviceWrapOptions {
+    /// Your lock on a Vulkan context's graphics queue, when you submit to it
+    /// yourself. Only a Vulkan device takes one.
+    pub queue_lock: Option<QueueLock>,
+}
+
+/// The Vulkan objects of a device, as [`GpuDevice::get_vulkan_context`]
+/// reports them.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VulkanDeviceContext {
+    pub context: VulkanContextDescriptor,
+}
+
+/// The D3D12 objects of a device, as [`GpuDevice::get_d3d12_context`]
+/// reports them.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct D3d12DeviceContext {
+    /// The `ID3D12Device`.
+    pub device: NativePointer,
+    /// The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT`, which
+    /// sessions on the device submit to.
     pub command_queue: NativePointer,
 }
 
@@ -210,125 +274,49 @@ impl GpuDevice {
         crate::gpu_device::create(options).map(Self::new)
     }
 
-    /// Wraps your Vulkan device and queue, so that sessions render on them.
+    /// Wraps your GPU device or graphics context, so that sessions render on
+    /// it.
     ///
-    /// Sessions on the device render into your images, present to your
-    /// surfaces, and submit to your queue, under your queue lock when you
-    /// give one. Sessions of several devices that wrap one queue never submit
-    /// to it at once.
+    /// For Vulkan, sessions render into your images, present to your
+    /// surfaces, and submit to your queue, under your queue lock when you give
+    /// one; sessions of several devices that wrap one queue never submit to it
+    /// at once. For Metal and D3D12, sessions render into your textures and
+    /// submit to your queue. For WGL and EGL, each session makes a context of
+    /// its own that shares objects with yours, so that it can render into your
+    /// textures and present to your surfaces. WebGL has no share groups: its
+    /// sessions render in your context into a borrowed ring of your
+    /// `WebGLTexture`s, or present to a web canvas target whose canvas is the
+    /// context's own, and take turns in the context; the library resets the
+    /// context's state that it tracks at the start of each frame, and leaves it
+    /// undefined after.
     ///
-    /// The device must have the extensions that its sessions use enabled:
-    /// `VK_KHR_swapchain` for windows and Vulkan surfaces,
-    /// `VK_KHR_external_semaphore_fd` for
-    /// [`GpuSyncKind::SyncFd`],
-    /// `VK_KHR_external_memory_fd` for [`GpuExportKind::OpaqueFd`], and that
-    /// with `VK_EXT_external_memory_dma_buf` and
-    /// `VK_EXT_image_drm_format_modifier` for [`GpuExportKind::DmaBuf`]. List
-    /// the ones you enabled in
-    /// [`enabled_extensions`](VulkanDeviceOptions::enabled_extensions). When
-    /// the GPU supports timeline semaphores, also enable the
-    /// `timelineSemaphore` feature, of Vulkan 1.2 or
-    /// `VK_KHR_timeline_semaphore`: the device offers
-    /// [`GpuSyncKind::VulkanTimelineSemaphore`]
-    /// wherever the GPU supports it.
-    ///
-    /// Keep the objects that the descriptor names alive until every session on
-    /// the device detaches or is released, or is abandoned, and the device
-    /// is released.
+    /// A Metal or D3D12 device retains or references the objects that the
+    /// descriptor names until every session on it ends and the device is
+    /// released. For Vulkan, WGL, EGL, and WebGL, keep the objects that the
+    /// descriptor names alive until every session on the device detaches or
+    /// is released, or is abandoned, and the device is released.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidArgument`] when an extension's name holds a NUL.
-    /// - [`ErrorKind::Unsupported`] when [`supported_render_backends`] lacks
-    ///   [`RenderBackend::Vulkan`].
-    /// - [`ErrorKind::Failed`] when the library can't load the device's
-    ///   functions.
-    #[ffi(platforms(android, freebsd, linux, macos, ohos, windows))]
-    pub fn wrap_vulkan(descriptor: VulkanDeviceDescriptor, options: VulkanDeviceOptions) -> Result<Self, Error> {
-        crate::gpu_device::wrap_vulkan(descriptor, options).map(Self::new)
-    }
-
-    /// Wraps your Metal device and command queue, so that sessions render on
-    /// them.
-    ///
-    /// The device retains the objects that the descriptor names until every
-    /// session on it ends and the device is released.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::Unsupported`] when [`supported_render_backends`] lacks
-    ///   [`RenderBackend::Metal`].
-    #[ffi(platforms(ios, macos, tvos, visionos))]
-    pub fn wrap_metal(descriptor: MetalDeviceDescriptor) -> Result<Self, Error> {
-        crate::gpu_device::wrap_metal(descriptor).map(Self::new)
-    }
-
-    /// Wraps your D3D12 device and direct command queue, so that sessions
-    /// render on them.
-    ///
-    /// Sessions on the device render into your textures and submit to your
-    /// queue. The device references the objects that the descriptor names
-    /// until every session on it ends and the device is released.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::Unsupported`] when [`supported_render_backends`] lacks
-    ///   [`RenderBackend::D3d12`], when the device runs no shader model 6.0,
-    ///   when the command queue isn't a direct queue of the device, or when
-    ///   the library can't load DXC (`dxcompiler.dll`) to compile its
-    ///   shaders.
-    /// - [`ErrorKind::InvalidArgument`] when the device or the command queue
-    ///   isn't of its interface.
-    #[ffi(platforms(windows))]
-    pub fn wrap_d3d12(descriptor: D3d12DeviceDescriptor) -> Result<Self, Error> {
-        crate::gpu_device::wrap_d3d12(descriptor).map(Self::new)
-    }
-
-    /// Makes an OpenGL device whose share group is your context's.
-    ///
-    /// Each session on the device makes a context of its own that shares
-    /// objects with yours, so that it can render into your textures and
-    /// present to your surfaces. A device that the library creates is a share
-    /// group of its own.
-    ///
-    /// WebGL has no share groups: a WebGL device is your context. Its
-    /// sessions render into a borrowed ring of your `WebGLTexture`s in that
-    /// context, or present to a web canvas target whose canvas is the
-    /// context's own, and take turns in the context. The library resets the
-    /// context's state that it tracks at the start of each frame, and leaves
-    /// it undefined after.
-    ///
-    /// Keep the objects that the descriptor names alive until every session on
-    /// the device detaches or is released, or is abandoned, and the device
-    /// is released.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::Unsupported`] when
-    ///   [`open_gl_supported_context_providers`] lacks the context's platform.
-    /// - [`ErrorKind::InvalidArgument`] when a WebGL context names no
-    ///   `WebGL2RenderingContext`.
-    /// - [`ErrorKind::Failed`] when the platform rejects the context.
-    pub fn wrap_open_gl(descriptor: OpenGlContextDescriptor) -> Result<Self, Error> {
-        crate::gpu_device::wrap_open_gl(descriptor).map(Self::new)
-    }
-
-    /// Wraps your WebGPU device, so that sessions render on it, into your
-    /// textures and your canvases.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::Unsupported`] in every build: the library's WebGPU
-    ///   (wgpu) can't wrap a `GPUDevice` yet
+    /// - [`ErrorKind::InvalidArgument`] when an extension's name holds a NUL, a
+    ///   D3D12 device or command queue isn't of its interface, or a WebGL
+    ///   context names no `WebGL2RenderingContext`.
+    /// - [`ErrorKind::Unsupported`] when this build or platform lacks the
+    ///   descriptor's backend or OpenGL context provider
+    ///   ([`supported_render_backends`],
+    ///   [`open_gl_supported_context_providers`]), when a D3D12 device runs no
+    ///   shader model 6.0, when its command queue isn't a direct queue of the
+    ///   device, when the library can't load DXC (`dxcompiler.dll`) to compile
+    ///   D3D12 shaders, or for [`GpuDeviceDescriptor::WebGpu`] in every build:
+    ///   the library's WebGPU can't wrap a `GPUDevice` yet
     ///   (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web
     ///   canvas target without a device, and the session asks the browser for
-    ///   one.
-    #[ffi(platforms(web))]
-    pub fn wrap_web_gpu(descriptor: WebGpuDeviceDescriptor) -> Result<Self, Error> {
-        let _ = descriptor;
-        Err(Error::unsupported(
-            "this library's WebGPU can't wrap a GPUDevice yet (https://github.com/maplibre/mln-rs/issues/263)",
-        ))
+    ///   one; or when the options give a device other than a Vulkan device a
+    ///   queue lock.
+    /// - [`ErrorKind::Failed`] when the library can't load a Vulkan device's
+    ///   functions, or the platform rejects an OpenGL context.
+    pub fn wrap(descriptor: GpuDeviceDescriptor, options: GpuDeviceWrapOptions) -> Result<Self, Error> {
+        crate::gpu_device::wrap(descriptor, options).map(Self::new)
     }
 
     /// Reads what the device can do.
@@ -354,8 +342,8 @@ impl GpuDevice {
     ///
     /// - [`ErrorKind::Unsupported`] when the device doesn't render with
     ///   Vulkan.
-    #[ffi(platforms(android, freebsd, linux, macos, ohos, windows))]
-    pub fn get_vulkan_context(&self) -> Result<VulkanDeviceDescriptor, Error> {
+    #[ffi(platforms(android, freebsd, linux, macos, ohos, windows), c_result = "result")]
+    pub fn get_vulkan_context(&self) -> Result<VulkanDeviceContext, Error> {
         crate::gpu_device::vulkan_context(&self.0)
     }
 
@@ -370,8 +358,8 @@ impl GpuDevice {
     /// # Errors
     ///
     /// - [`ErrorKind::Unsupported`] when the device doesn't render with D3D12.
-    #[ffi(platforms(windows))]
-    pub fn get_d3d12_context(&self) -> Result<D3d12DeviceDescriptor, Error> {
+    #[ffi(platforms(windows), c_result = "result")]
+    pub fn get_d3d12_context(&self) -> Result<D3d12DeviceContext, Error> {
         crate::gpu_device::d3d12_context(&self.0)
     }
 }

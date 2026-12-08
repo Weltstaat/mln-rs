@@ -138,6 +138,8 @@ static void runtime_calls_reject_a_value_that_names_no_runtime(void) {
   expect_runtime_calls_reject(released, MLN_STATUS_INVALID_STATE);
   MLN_TEST_INVALID(mln_runtime_dispose(MLN_HANDLE_NULL, NULL));
   MLN_TEST_INVALID(mln_runtime_dispose(map, NULL));
+  MLN_TEST_INVALID(mln_map_dispose(MLN_HANDLE_NULL, NULL));
+  MLN_TEST_INVALID(mln_map_dispose(live, NULL));
 
   MLN_TEST_OK(mln_test_map_request_repaint(map));
   mln_test_destroy_map(map);
@@ -417,14 +419,26 @@ static void disposal_waits_for_children_and_retires_callback_state(void) {
 // handle retired.
 static void dispose_after_a_teardown_succeeds(void) {
   const mln_completion discard = mln_test_discard_completion();
-  mln_runtime released = mln_test_create_runtime();
-  mln_test_destroy_runtime(released);
-  MLN_TEST_OK(mln_runtime_dispose(released, NULL));
+  const mln_map_options map_options = mln_test_map_options();
+  mln_runtime runtime = create_untracked_runtime();
+  mln_map released_map = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &released_map));
+  MLN_TEST_OK(mln_test_map_release(released_map));
+  MLN_TEST_OK(mln_map_dispose(released_map, NULL));
 
-  mln_runtime disposed = create_untracked_runtime();
-  MLN_TEST_OK(mln_runtime_dispose(disposed, NULL));
-  MLN_TEST_OK(mln_runtime_dispose(disposed, NULL));
-  MLN_TEST_INVALID_STATE(mln_runtime_release(disposed, &discard, NULL));
+  mln_map disposed_map = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &disposed_map));
+  MLN_TEST_OK(mln_map_dispose(disposed_map, NULL));
+  MLN_TEST_OK(mln_map_dispose(disposed_map, NULL));
+  MLN_TEST_INVALID_STATE(mln_map_release(disposed_map, &discard, NULL));
+
+  MLN_TEST_OK(mln_runtime_dispose(runtime, NULL));
+  MLN_TEST_OK(mln_runtime_dispose(runtime, NULL));
+  MLN_TEST_INVALID_STATE(mln_runtime_release(runtime, &discard, NULL));
+
+  mln_runtime released_runtime = mln_test_create_runtime();
+  mln_test_destroy_runtime(released_runtime);
+  MLN_TEST_OK(mln_runtime_dispose(released_runtime, NULL));
 }
 
 typedef struct retirement_wait {

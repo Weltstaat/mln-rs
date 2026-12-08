@@ -178,6 +178,13 @@ pub(crate) fn feature_state_json(state: FeatureState) -> Json {
     Json(mln_style::conversion::value_to_json(&Value::Object(state)).to_string())
 }
 
+/// Whether `tag` is spelled as a BCP 47 language tag: subtags of one to
+/// eight ASCII letters and digits, joined by hyphens. A POSIX locale, such
+/// as `en_US.UTF-8`, isn't.
+pub(crate) fn is_language_tag(tag: &str) -> bool {
+    tag.split('-').all(|subtag| (1..=8).contains(&subtag.len()) && subtag.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 /// Checks the fallback font faces that `json` names on the parse thread, so
 /// that a caller can reject them before it creates a map with them. `name`
 /// names them in diagnostics.

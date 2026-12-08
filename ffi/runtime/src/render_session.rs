@@ -4,9 +4,10 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use mln_runtime::frame_pacer::{FramePacer, Limit};
-use mln_runtime::{AttachOptions, BackendType, Device, Driver, DriverWork, RenderSessionState};
+use mln_runtime::{AttachOptions, BackendType, Device, Driver, DriverWork, RenderSessionState, ServiceOutcome};
 use mln_style::error::{Error, ErrorKind};
 use mln_style::hash::HashMap;
 
@@ -51,14 +52,22 @@ pub(crate) fn attach(
     device: Option<&GpuDevice>,
     options: RenderSessionAttachOptions,
 ) -> Result<Started<RenderSession>, Error> {
+    let RenderSessionAttachOptions {
+        driver,
+        producer_sync_kinds,
+        frame_wake,
+        redraw_wake,
+        driver_work_wake,
+        keep_depth,
+    } = options;
     target.validate()?;
     let size = target.logical_size();
     let scale_factor = map.inner().scale_factor();
     crate::render_target::physical_size(LogicalExtent { width: size.width, height: size.height, scale_factor })?;
-    if options.keep_depth && !matches!(target, RenderTarget::ExportedRing(_)) {
+    if keep_depth && !matches!(target, RenderTarget::ExportedRing(_)) {
         return Err(Error::unsupported("only an exported ring keeps depth for the host"));
     }
-    check_driver(&target, options.driver)?;
+    check_driver(&target, driver)?;
     let device = device.map(|device| device.inner().clone());
     check_device(&target, device.as_ref())?;
     let target = match realize(target)? {
@@ -77,25 +86,28 @@ pub(crate) fn attach(
             mln_runtime::RenderTarget::Borrowed { size, ring, device }
         }
         Realized::Exported(mut ring) => {
-            ring.keep_depth = options.keep_depth;
+            ring.keep_depth = keep_depth;
             mln_runtime::RenderTarget::Exported { size, ring, device }
         }
     };
     let attach = AttachOptions {
-        driver: match options.driver {
+        driver: match driver {
             RenderDriverKind::CoreWorker => Driver::CoreWorker,
             RenderDriverKind::CallerGraphicsThread => Driver::CallerThread,
         },
-        frame_wake: options.frame_wake.runtime(),
-        redraw_wake: options.redraw_wake.runtime(),
-        driver_work_wake: options.driver_work_wake.runtime(),
-        producer_sync_kinds: options.producer_sync_kinds.into(),
+        frame_wake: frame_wake.runtime(),
+        redraw_wake: redraw_wake.runtime(),
+        driver_work_wake: driver_work_wake.runtime(),
+        producer_sync_kinds: producer_sync_kinds.into(),
     };
     let (session, ready) = map.inner().attach(target, attach)?;
-    // The session holds the wakes, so that the host's user data lives as long
-    // as the session: a core worker never runs the driver work's.
-    let wakes =
-        SessionWakes { frame: options.frame_wake, redraw: options.redraw_wake, driver_work: options.driver_work_wake };
+    // The runtime keeps the wakes until the session's teardown retires them,
+    // before the release completes, so the session holds them weakly.
+    let wakes = SessionWakes {
+        frame: frame_wake.downgrade(),
+        redraw: redraw_wake.downgrade(),
+        driver_work: driver_work_wake.downgrade(),
+    };
     Ok(Started { object: RenderSession::new(session, map.clone(), wakes), ready })
 }
 
@@ -176,15 +188,13 @@ fn no_ring_device() -> Error {
     Error::unsupported("a borrowed ring renders on the device of its textures")
 }
 
-/// Gives `session` the window, surface, or borrowed ring `target`, as
+/// Gives `session` the window, surface, or ring `target`, as
 /// [`RenderSession::set_target`] says.
 pub(crate) fn set_target(session: &RenderSession, target: RenderTarget) -> Result<Completion<Option<GpuSync>>, Error> {
     target.validate()?;
     let size = target.logical_size();
-    match target {
-        RenderTarget::Offscreen(_) => return Err(Error::unsupported("an offscreen target replaces no window")),
-        RenderTarget::ExportedRing(_) => return Err(no_replacement_ring()),
-        _ => {}
+    if let RenderTarget::Offscreen(_) = target {
+        return Err(Error::unsupported("an offscreen target replaces no window"));
     }
     let scale_factor = session.inner().snapshot()?.extent.scale_factor;
     crate::render_target::physical_size(LogicalExtent { width: size.width, height: size.height, scale_factor })?;
@@ -200,14 +210,10 @@ pub(crate) fn set_target(session: &RenderSession, target: RenderTarget) -> Resul
         | Realized::HostSurface(surface)
         | Realized::Canvas(surface)
         | Realized::Composition(surface) => surface,
+        Realized::Exported(ring) => return Ok(session.inner().set_exported(size, &ring)?.map(|_| None)),
         Realized::Offscreen => return Err(Error::unsupported("an offscreen target replaces no window")),
-        Realized::Exported(_) => return Err(no_replacement_ring()),
     };
     Ok(session.inner().set_surface(size, surface)?.map(|_| None))
-}
-
-fn no_replacement_ring() -> Error {
-    Error::unsupported("an exported ring is no replacement target: resize the session instead")
 }
 
 // MARK: - Driver work
@@ -239,10 +245,13 @@ impl Drop for Drivers {
 /// [`RenderSession::service_driver_work`] says: the first service takes the
 /// session's driver work, and the thread keeps it until it finishes.
 pub(crate) fn service(session: &RenderSession) -> Result<(), Error> {
-    serviced(session).or_else(|error| ended_service(session, error))
+    match serviced(session)? {
+        ServiceOutcome::Ran => Ok(()),
+        ServiceOutcome::Ended => ended_service(session),
+    }
 }
 
-fn serviced(session: &RenderSession) -> Result<(), Error> {
+fn serviced(session: &RenderSession) -> Result<ServiceOutcome, Error> {
     let id = session.id();
     let taken = DRIVERS.with(|drivers| drivers.0.borrow().get(&id).cloned());
     let work = if let Some(work) = taken {
@@ -250,6 +259,9 @@ fn serviced(session: &RenderSession) -> Result<(), Error> {
     } else {
         if session.inner().capabilities()?.driver == Driver::CoreWorker {
             return Err(Error::invalid_state("render session is driven by its own core worker"));
+        }
+        if session.driver_work_ended().load(Ordering::Acquire) {
+            return Ok(ServiceOutcome::Ended);
         }
         let work = Rc::new(session.inner().take_driver_work()?);
         DRIVERS.with(|drivers| drivers.0.borrow_mut().insert(id, Rc::clone(&work)));
@@ -259,27 +271,19 @@ fn serviced(session: &RenderSession) -> Result<(), Error> {
     // of this thread: nothing here is borrowed meanwhile.
     let serviced = session.wakes().driver_work.answer(|| work.service());
     if work.is_finished() {
+        session.driver_work_ended().store(true, Ordering::Release);
         DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&id));
     }
     serviced
 }
 
-/// What a service of `session` that failed with `error` reports instead
-/// when the session's driver work ended: nothing to do for a detached
-/// session, and a lost target for an abandoned one.
-fn ended_service(session: &RenderSession, error: Error) -> Result<(), Error> {
-    if error.kind != ErrorKind::InvalidState {
-        return Err(error);
-    }
-    let caller_driven =
-        session.inner().capabilities().is_ok_and(|capabilities| capabilities.driver == Driver::CallerThread);
-    if !caller_driven {
-        return Err(error);
-    }
+/// What a service of `session` reports once its driver work ended: nothing
+/// to do for a detached session, and a lost target for an abandoned one.
+fn ended_service(session: &RenderSession) -> Result<(), Error> {
     match session.inner().snapshot().map(|snapshot| snapshot.state) {
         Ok(RenderSessionState::Detached) => Ok(()),
         Ok(RenderSessionState::Abandoned) => Err(Error::new(ErrorKind::TargetLost, "the render session was abandoned")),
-        _ => Err(error),
+        _ => Err(Error::invalid_state("the render session ended")),
     }
 }
 
@@ -292,6 +296,7 @@ mod tests {
     use super::*;
     use crate::api::map::MapOptions;
     use crate::api::runtime::{Runtime, RuntimeOptions};
+    use crate::vocab::Wake;
 
     /// What a caller-driven session told its host: how many times its
     /// driver-work wake ran, and which of its completions completed.
@@ -399,6 +404,69 @@ mod tests {
         host.hear("release", session.release().unwrap());
         host.service_until(&session, |host| host.completed("release"));
         assert_eq!(service(&session).unwrap_err().kind, ErrorKind::InvalidState);
+        drop(session);
+        end(&runtime, &map);
+    }
+
+    /// The release of a caller-driven session lets go of its host's wakes
+    /// before it completes.
+    #[test]
+    fn a_caller_driven_sessions_release_retires_its_wakes_before_it_completes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// Counts its drops, as a host counts its released wakes.
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let runtime = Runtime::create(RuntimeOptions::default()).unwrap();
+        let extent = LogicalExtent { width: 16, height: 16, scale_factor: 1.0 };
+        let created = runtime.create_map(MapOptions { initial_extent: extent, ..Default::default() }).unwrap();
+        created.ready.wait().unwrap();
+        let map = created.object;
+        let host = Arc::new(Host::default());
+        let released = Arc::new(AtomicUsize::new(0));
+        let counted = || Counted(Arc::clone(&released));
+        let (frame_held, redraw_held, driver_held) = (counted(), counted(), counted());
+        let frame = Wake::new(move || {
+            let _ = &frame_held;
+        });
+        let redraw = Wake::new(move || {
+            let _ = &redraw_held;
+        });
+        let woken = Arc::clone(&host);
+        let driver_work = Wake::new(move || {
+            let _ = &driver_held;
+            woken.tell(|told| told.wakes += 1);
+        });
+        let options = AttachOptions {
+            driver: Driver::CallerThread,
+            frame_wake: frame.runtime(),
+            redraw_wake: redraw.runtime(),
+            driver_work_wake: driver_work.runtime(),
+            ..AttachOptions::default()
+        };
+        let wakes =
+            SessionWakes { frame: frame.downgrade(), redraw: redraw.downgrade(), driver_work: driver_work.downgrade() };
+        // Only the runtime holds the wakes now.
+        drop((frame, redraw, driver_work));
+        let target = mln_runtime::RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
+        let (session, attached) = map.inner().attach(target, options).unwrap();
+        let session = RenderSession::new(session, map.clone(), wakes);
+        host.hear("attach", attached);
+        host.service_until(&session, |host| host.completed("attach"));
+
+        let at_release = Arc::new(Mutex::new(None));
+        let (seen, counter, told) = (Arc::clone(&at_release), Arc::clone(&released), Arc::clone(&host));
+        session.release().unwrap().on_complete(move |_| {
+            *seen.lock() = Some(counter.load(Ordering::SeqCst));
+            told.tell(|told| told.completed.push("release"));
+        });
+        host.service_until(&session, |host| host.completed("release"));
+        assert_eq!(*at_release.lock(), Some(3), "every wake goes before the release completes");
         drop(session);
         end(&runtime, &map);
     }

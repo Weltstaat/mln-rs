@@ -181,7 +181,7 @@ impl From<Reason> for ResourceErrorReason {
             Reason::Server => Self::Server,
             Reason::Connection => Self::Connection,
             Reason::RateLimit => Self::RateLimit,
-            Reason::Success | Reason::Other => Self::Other,
+            Reason::Other => Self::Other,
         }
     }
 }
@@ -256,9 +256,9 @@ impl From<&Resource> for ResourceRequestInfo {
             resolved_url: resource.url.clone(),
             kind: resource.kind.into(),
             loading_method: match resource.loading_method {
-                LoadingMethod::CACHE => ResourceLoadingMethod::CacheOnly,
-                LoadingMethod::NETWORK => ResourceLoadingMethod::NetworkOnly,
-                _ => ResourceLoadingMethod::All,
+                LoadingMethod::CacheOnly => ResourceLoadingMethod::CacheOnly,
+                LoadingMethod::NetworkOnly => ResourceLoadingMethod::NetworkOnly,
+                LoadingMethod::All => ResourceLoadingMethod::All,
             },
             priority: resource.priority,
             usage: resource.usage,

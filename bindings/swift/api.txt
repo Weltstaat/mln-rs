@@ -330,6 +330,9 @@ public struct GestureDragDecision: Hashable, Sendable
   public var id: UInt32
   public var dragAction: GestureDragAction
   public init(id: UInt32, dragAction: GestureDragAction)
+public struct GestureConfirmTap: Hashable, Sendable
+  public var id: UInt32
+  public init(id: UInt32)
 public enum GestureInput: Hashable, Sendable
   case pointerDown(GesturePointerDown)
   case pointerMove(GesturePointer)
@@ -340,6 +343,7 @@ public enum GestureInput: Hashable, Sendable
   case deltaEnd(GestureDeltaEnd)
   case deltaCancel
   case dragDecision(GestureDragDecision)
+  case confirmTap(GestureConfirmTap)
 public struct GestureTap: Hashable, Sendable
   public var id: UInt32
   public var position: ScreenPoint
@@ -397,14 +401,10 @@ public final class GPUDevice: Hashable, Sendable
   public static func == (lhs: GPUDevice, rhs: GPUDevice) -> Bool
   public func hash(into hasher: inout Hasher)
   public static func create(_ options: GPUDeviceOptions = .init()) throws(MapLibreError) -> GPUDevice
-  public static func wrapVulkan(_ descriptor: VulkanDeviceDescriptor, options: VulkanDeviceOptions = .init()) throws(MapLibreError) -> GPUDevice
-  public static func wrapMetal(_ descriptor: MetalDeviceDescriptor) throws(MapLibreError) -> GPUDevice
-  public static func wrapD3D12(_ descriptor: D3D12DeviceDescriptor) throws(MapLibreError) -> GPUDevice
-  public static func wrapOpenGL(_ descriptor: OpenGLContextDescriptor) throws(MapLibreError) -> GPUDevice
-  public static func wrapWebGPU(_ descriptor: WebGPUDeviceDescriptor) throws(MapLibreError) -> GPUDevice
+  public static func wrap(_ descriptor: GPUDeviceDescriptor, options: GPUDeviceWrapOptions = .init()) throws(MapLibreError) -> GPUDevice
   public func capabilities() throws(MapLibreError) -> GPUDeviceCapabilities
-  public func vulkanContext() throws(MapLibreError) -> VulkanDeviceDescriptor
-  public func d3d12Context() throws(MapLibreError) -> D3D12DeviceDescriptor
+  public func vulkanContext() throws(MapLibreError) -> VulkanDeviceContext
+  public func d3d12Context() throws(MapLibreError) -> D3D12DeviceContext
 public struct GPUDeviceOptions: Sendable
   public var backend: RenderBackend?
   public var adapterIndex: UInt32?
@@ -414,11 +414,7 @@ public struct GPUDeviceOptions: Sendable
   public var openGLSingleContext: Bool?
   public var queueLock: QueueLock?
   public init(backend: RenderBackend? = nil, adapterIndex: UInt32? = nil, adapterUUID: [UInt8] = [], adapterLuid: [UInt8] = [], openGLClientAPI: OpenGLClientAPI? = nil, openGLSingleContext: Bool? = nil, queueLock: QueueLock? = nil)
-public struct VulkanDeviceOptions: Sendable
-  public var enabledExtensions: [String]
-  public var queueLock: QueueLock?
-  public init(enabledExtensions: [String] = [], queueLock: QueueLock? = nil)
-public struct VulkanDeviceDescriptor: Hashable, Sendable
+public struct VulkanContextDescriptor: Hashable, Sendable
   public var instance: NativePointer
   public var physicalDevice: NativePointer
   public var device: NativePointer
@@ -427,14 +423,36 @@ public struct VulkanDeviceDescriptor: Hashable, Sendable
   public var getInstanceProcAddr: NativePointer?
   public var getDeviceProcAddr: NativePointer?
   public init(instance: NativePointer, physicalDevice: NativePointer, device: NativePointer, graphicsQueue: NativePointer, graphicsQueueFamilyIndex: UInt32, getInstanceProcAddr: NativePointer? = nil, getDeviceProcAddr: NativePointer? = nil)
-public struct WebGPUDeviceDescriptor: Hashable, Sendable
-  public var device: WebObject
-  public init(device: WebObject)
+public struct VulkanDeviceDescriptor: Hashable, Sendable
+  public var context: VulkanContextDescriptor
+  public var enabledExtensions: [String]
+  public init(context: VulkanContextDescriptor, enabledExtensions: [String] = [])
 public struct MetalDeviceDescriptor: Hashable, Sendable
   public var device: NativePointer
   public var commandQueue: NativePointer?
   public init(device: NativePointer, commandQueue: NativePointer? = nil)
 public struct D3D12DeviceDescriptor: Hashable, Sendable
+  public var device: NativePointer
+  public var commandQueue: NativePointer
+  public init(device: NativePointer, commandQueue: NativePointer)
+public struct WebGPUContextDescriptor: Hashable, Sendable
+  public var device: WebObject
+  public init(device: WebObject)
+public enum GPUDeviceDescriptor: Hashable, Sendable
+  case vulkan(VulkanDeviceDescriptor)
+  case metal(MetalDeviceDescriptor)
+  case d3d12(D3D12DeviceDescriptor)
+  case wgl(WglContextDescriptor)
+  case egl(EGLContextDescriptor)
+  case webGL(WebGLContextDescriptor)
+  case webGPU(WebGPUContextDescriptor)
+public struct GPUDeviceWrapOptions: Sendable
+  public var queueLock: QueueLock?
+  public init(queueLock: QueueLock? = nil)
+public struct VulkanDeviceContext: Hashable, Sendable
+  public var context: VulkanContextDescriptor
+  public init(context: VulkanContextDescriptor)
+public struct D3D12DeviceContext: Hashable, Sendable
   public var device: NativePointer
   public var commandQueue: NativePointer
   public init(device: NativePointer, commandQueue: NativePointer)
@@ -682,7 +700,8 @@ public struct MapOptions: Hashable, Sendable
   public var localIdeographsEnabled: Bool?
   public var terrainSkirtLength: TerrainSkirtLength?
   public var terrainDrapeMemoryLimit: UInt64?
-  public init(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = nil, tileCacheEnabled: Bool? = nil, fallbackFontFaces: String? = nil, systemFontsEnabled: Bool? = nil, localIdeographsEnabled: Bool? = nil, terrainSkirtLength: TerrainSkirtLength? = nil, terrainDrapeMemoryLimit: UInt64? = nil)
+  public var textLanguage: String?
+  public init(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = nil, tileCacheEnabled: Bool? = nil, fallbackFontFaces: String? = nil, systemFontsEnabled: Bool? = nil, localIdeographsEnabled: Bool? = nil, terrainSkirtLength: TerrainSkirtLength? = nil, terrainDrapeMemoryLimit: UInt64? = nil, textLanguage: String? = nil)
 public struct MapUpdate: Hashable, Sendable
   public var generation: UInt64
   public var renderUpdateGeneration: UInt64
@@ -955,6 +974,7 @@ public struct PluginWebModule: Hashable, Sendable
 // Generated/RenderSession.swift
 
 public let frameDemandTokenStillImage: UInt64 = 18446744073709551615
+public let frameDemandTokenPaced: UInt64 = 18446744073709551614
 public struct RenderSessionAttachOptions: Hashable, Sendable
   public var driver: RenderDriverKind
   public var producerSyncKinds: GPUSyncKinds
@@ -1185,10 +1205,6 @@ public struct EGLContextDescriptor: Hashable, Sendable
 public struct WebGLContextDescriptor: Hashable, Sendable
   public var context: WebObject
   public init(context: WebObject)
-public enum OpenGLContextDescriptor: Hashable, Sendable
-  case wgl(WglContextDescriptor)
-  case egl(EGLContextDescriptor)
-  case webGL(WebGLContextDescriptor)
 public struct GPUExportKind: RawRepresentable, Hashable, Sendable
   public var rawValue: UInt32
   public init(rawValue: UInt32)
@@ -1489,6 +1505,12 @@ public struct NetworkStatus: RawRepresentable, Hashable, Sendable
   public init(rawValue: UInt32)
   public static let online = NetworkStatus(rawValue: 1)
   public static let offline = NetworkStatus(rawValue: 2)
+public struct NetworkMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let automatic = NetworkMode(rawValue: 1)
+  public static let online = NetworkMode(rawValue: 2)
+  public static let offline = NetworkMode(rawValue: 3)
 public struct OfflineRegionID: RawRepresentable, Hashable, Sendable
   public var rawValue: Int64
   public init(rawValue: Int64)
@@ -1740,7 +1762,8 @@ public final class Runtime: Hashable, Sendable
   public func dispose() throws(MapLibreError)
 extension Runtime
   public static func networkStatus() -> NetworkStatus
-  public static func setNetworkStatus(_ status: NetworkStatus)
+  public static func networkMode() -> NetworkMode
+  public static func setNetworkMode(_ mode: NetworkMode)
 
 // Generated/Style.swift
 
@@ -1977,22 +2000,20 @@ public final class StyleExpression: Hashable, Sendable
 
 // Generated/Texture.swift
 
-public struct MetalTextureFrame: Hashable, Sendable
+public struct AcquiredFrameInfo: Hashable, Sendable
   public var width: UInt32
   public var height: UInt32
   public var scaleFactor: Double
   public var slot: UInt32
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32)
+public struct MetalTextureFrame: Hashable, Sendable
   public var texture: NativePointer
   public var device: NativePointer
   public var pixelFormat: UInt64
   public var depthTexture: NativePointer?
   public var depthPixelFormat: UInt64
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: NativePointer, device: NativePointer, pixelFormat: UInt64, depthTexture: NativePointer? = nil, depthPixelFormat: UInt64)
+  public init(texture: NativePointer, device: NativePointer, pixelFormat: UInt64, depthTexture: NativePointer? = nil, depthPixelFormat: UInt64)
 public struct VulkanTextureFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var image: VulkanNonDispatchableHandle
   public var imageView: VulkanNonDispatchableHandle
   public var device: NativePointer
@@ -2002,70 +2023,42 @@ public struct VulkanTextureFrame: Hashable, Sendable
   public var depthImageView: VulkanNonDispatchableHandle?
   public var depthFormat: UInt32
   public var depthLayout: UInt32
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, image: VulkanNonDispatchableHandle, imageView: VulkanNonDispatchableHandle, device: NativePointer, format: UInt32, layout: UInt32, depthImage: VulkanNonDispatchableHandle? = nil, depthImageView: VulkanNonDispatchableHandle? = nil, depthFormat: UInt32, depthLayout: UInt32)
+  public init(image: VulkanNonDispatchableHandle, imageView: VulkanNonDispatchableHandle, device: NativePointer, format: UInt32, layout: UInt32, depthImage: VulkanNonDispatchableHandle? = nil, depthImageView: VulkanNonDispatchableHandle? = nil, depthFormat: UInt32, depthLayout: UInt32)
 public struct WebGPUTextureFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var texture: WebObject
   public var device: WebObject
   public var format: String
   public var depthTexture: WebObject?
   public var depthFormat: String?
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: WebObject, device: WebObject, format: String, depthTexture: WebObject? = nil, depthFormat: String? = nil)
+  public init(texture: WebObject, device: WebObject, format: String, depthTexture: WebObject? = nil, depthFormat: String? = nil)
 public struct OpenGLTextureFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var texture: UInt32
   public var target: UInt32
   public var depthTexture: UInt32?
   public var depthInternalFormat: UInt32
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: UInt32, target: UInt32, depthTexture: UInt32? = nil, depthInternalFormat: UInt32)
+  public init(texture: UInt32, target: UInt32, depthTexture: UInt32? = nil, depthInternalFormat: UInt32)
 public struct WebGLTextureFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var texture: WebObject
   public var target: UInt32
   public var depthTexture: WebObject?
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: WebObject, target: UInt32, depthTexture: WebObject? = nil)
+  public init(texture: WebObject, target: UInt32, depthTexture: WebObject? = nil)
 public struct IOSurfaceFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var surface: NativePointer
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, surface: NativePointer)
+  public init(surface: NativePointer)
 public struct DMABufPlane: Hashable, Sendable
   public var fd: Int32
   public var offset: UInt32
   public var stride: UInt32
   public init(fd: Int32, offset: UInt32, stride: UInt32)
 public struct DMABufFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var fourcc: UInt32
   public var modifier: UInt64
   public var planes: [DMABufPlane]
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, fourcc: UInt32, modifier: UInt64, planes: [DMABufPlane] = [])
+  public init(fourcc: UInt32, modifier: UInt64, planes: [DMABufPlane] = [])
 public struct AndroidHardwareBufferFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var buffer: NativePointer
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, buffer: NativePointer)
+  public init(buffer: NativePointer)
 public struct D3D12TextureFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var resource: NativePointer
   public var device: NativePointer
   public var format: UInt32
@@ -2073,26 +2066,18 @@ public struct D3D12TextureFrame: Hashable, Sendable
   public var depthResource: NativePointer?
   public var depthFormat: UInt32
   public var depthState: UInt32
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, resource: NativePointer, device: NativePointer, format: UInt32, state: UInt32, depthResource: NativePointer? = nil, depthFormat: UInt32, depthState: UInt32)
+  public init(resource: NativePointer, device: NativePointer, format: UInt32, state: UInt32, depthResource: NativePointer? = nil, depthFormat: UInt32, depthState: UInt32)
 public struct DXGISharedTextureFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var format: UInt32
   public var handle: NativePointer
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, format: UInt32, handle: NativePointer)
+  public init(format: UInt32, handle: NativePointer)
 public struct OpaqueFdFrame: Hashable, Sendable
-  public var width: UInt32
-  public var height: UInt32
-  public var scaleFactor: Double
-  public var slot: UInt32
   public var fd: Int32
   public var allocationSize: UInt64
   public var dedicated: Bool
   public var format: UInt32
   public var depth: OpaqueFdDepth?
-  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, fd: Int32, allocationSize: UInt64, dedicated: Bool, format: UInt32, depth: OpaqueFdDepth? = nil)
+  public init(fd: Int32, allocationSize: UInt64, dedicated: Bool, format: UInt32, depth: OpaqueFdDepth? = nil)
 public struct OpaqueFdDepth: Hashable, Sendable
   public var fd: Int32
   public var allocationSize: UInt64
@@ -2102,6 +2087,7 @@ public struct OpaqueFdDepth: Hashable, Sendable
 extension RenderSession
   public func readTexture() async throws(MapLibreError) -> PremultipliedRGBA8Image
 extension AcquiredFrame
+  public func info() throws(MapLibreError) -> AcquiredFrameInfo
   public func metalTexture() throws(MapLibreError) -> MetalTextureFrame
   public func vulkanTexture() throws(MapLibreError) -> VulkanTextureFrame
   public func openGLTexture() throws(MapLibreError) -> OpenGLTextureFrame

@@ -6,7 +6,7 @@ use mln_style::error::Error;
 use mln_style::error::ErrorKind;
 
 #[cfg(doc)]
-use crate::api::gpu_device::{GpuDevice, GpuDeviceOptions, VulkanDeviceOptions};
+use crate::api::gpu_device::{GpuDevice, GpuDeviceOptions, GpuDeviceWrapOptions};
 use crate::api::map::{LogicalExtent, LogicalSize};
 #[cfg(doc)]
 use crate::api::render_session::RenderSession;
@@ -259,7 +259,7 @@ pub trait QueueLockCallback: Send + Sync {
 
 /// Your lock on a Vulkan queue that you and the render sessions of a GPU
 /// device all submit to, for [`GpuDeviceOptions::queue_lock`] and
-/// [`VulkanDeviceOptions::queue_lock`].
+/// [`GpuDeviceWrapOptions::queue_lock`].
 ///
 /// Give every device that wraps the queue the same lock. A device drops the
 /// lock once the device and every session on it are gone.
@@ -304,24 +304,6 @@ pub struct EglContextDescriptor {
 pub struct WebGlContextDescriptor {
     /// Your `WebGL2RenderingContext`.
     pub context: WebObject,
-}
-
-/// Your OpenGL context, for [`GpuDevice::wrap_open_gl`]: the root of the
-/// share group that the device's sessions join, by the platform API that
-/// provides it.
-#[ffi::union(c_kind = "open_gl_context_platform")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum OpenGlContextDescriptor {
-    /// A WGL context, on Windows.
-    #[ffi(platforms(windows))]
-    Wgl(WglContextDescriptor) = 1,
-    /// An EGL context.
-    #[ffi(platforms(android, freebsd, linux, macos, ohos))]
-    Egl(EglContextDescriptor) = 2,
-    /// A WebGL2 context, in a browser.
-    #[ffi(platforms(web))]
-    WebGl(WebGlContextDescriptor) = 3,
 }
 
 /// A way to share a texture's memory with another API or process.
@@ -897,12 +879,12 @@ pub struct DmaBufFormat {
 ///   acquired frame gives its buffer.
 /// - [`GpuExportKind::DxgiSharedHandle`]: textures of the format
 ///   `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader
-///   resources and render targets: D3D11 textures on a Vulkan device, and
-///   committed D3D12 resources in a shared heap on a D3D12 device, which each
-///   frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or D3D12
-///   device of the same adapter, which you pick with the device options'
-///   adapter LUID. An acquired frame gives its texture, and on a D3D12 device
-///   its resource.
+///   resources and render targets: D3D11 textures on a Vulkan or OpenGL
+///   device, and committed D3D12 resources in a shared heap on a D3D12
+///   device, which each frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open
+///   them on a D3D11 or D3D12 device of the same adapter, which you pick with
+///   the device options' adapter LUID on Vulkan and D3D12. An acquired frame
+///   gives its texture, and on a D3D12 device its resource.
 /// - [`GpuExportKind::DmaBuf`]: dmabufs of a format and modifier from
 ///   [`dma_buf_formats`](Self::dma_buf_formats). An acquired frame gives its
 ///   buffer.
@@ -917,14 +899,16 @@ pub struct DmaBufFormat {
 /// the first of the platform's backends whose device exports one of
 /// [`export_kinds`](Self::export_kinds).
 ///
-/// Each frame hands over finished on the CPU, or with the GPU synchronization
-/// that crosses APIs on its platform: a Metal shared event for an IOSurface, a
-/// D3D12 fence for a DXGI shared texture, and a sync file descriptor for the
-/// others, where the device has them. For a reader that waits on neither, such
-/// as a Wayland compositor without explicit synchronization or Flutter's
-/// `copyPixelBuffer`, leave them out of the producer sync kinds of the attach
-/// options, so that each frame finishes before you acquire it, and release each frame only once the
-/// reader is done with its texture. Give the ring 3 textures, so the session
+/// Each frame hands over finished on the CPU, in queue order on a D3D12
+/// device or a Metal device that wraps your command queue, or with the GPU
+/// synchronization that crosses APIs on its platform: a Metal shared event for
+/// an IOSurface, a D3D12 fence for a DXGI shared texture, and a sync file
+/// descriptor for the others, where the device has them. For a reader that
+/// waits on none of them, such as a Wayland compositor without explicit
+/// synchronization or Flutter's `copyPixelBuffer`, leave them out of the
+/// producer sync kinds of the attach options, so that each frame finishes
+/// before you acquire it, and release each frame only once the reader is done
+/// with its texture. Give the ring 3 textures, so the session
 /// can render while you hold two frames.
 #[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]

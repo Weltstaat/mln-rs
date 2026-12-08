@@ -171,15 +171,13 @@ def texture_size(
     """The size in pixels and scale factor of the frame's exported texture."""
     match session.get_capabilities().export_kind:
         case render_target.GpuExportKind.IO_SURFACE:
-            surface = frame.get_io_surface()
-            assert surface.surface != 0
-            return (surface.width, surface.height, surface.scale_factor)
+            assert frame.get_io_surface().surface != 0
         case render_target.GpuExportKind.OPAQUE_FD:
-            memory = frame.get_opaque_fd()
-            assert memory.fd >= 0
-            return (memory.width, memory.height, memory.scale_factor)
+            assert frame.get_opaque_fd().fd >= 0
         case kind:
             raise AssertionError(f"the ring exports {kind!r}")
+    info = frame.get_info()
+    return (info.width, info.height, info.scale_factor)
 
 
 async def test_an_exported_ring_lends_its_frames_until_a_release_or_discard() -> None:

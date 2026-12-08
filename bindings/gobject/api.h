@@ -166,6 +166,15 @@ void maplibre_wake_close(MapLibreWake* self);
 #define MAPLIBRE_FRAME_DEMAND_TOKEN_STILL_IMAGE 18446744073709551615
 
 /**
+ * MAPLIBRE_FRAME_DEMAND_TOKEN_PACED:
+ *
+ * The token of the frame results of the demands of a session's frame pacing,
+ * which [method@MapLibre.RenderSession.set_frame_pacing] sets. Your own demands
+ * can't use it.
+ */
+#define MAPLIBRE_FRAME_DEMAND_TOKEN_PACED 18446744073709551614
+
+/**
  * MAPLIBRE_TEXTURE_RING_MAX_DEPTH:
  *
  * The most textures that a borrowed or exported ring holds.
@@ -394,6 +403,10 @@ GType maplibre_gesture_modes_get_type(void);
  *   slop is crossed or in response to a
  *   [ctor@MapLibre.GestureEvent.new_drag_pending]. Ignored when the pointer is
  *   no longer waiting on a decision.
+ * @MAPLIBRE_GESTURE_INPUT_KIND_CONFIRM_TAP: Confirms a pending tap at once,
+ *   reporting [ctor@MapLibre.GestureEvent.new_single_tap] now instead of
+ *   waiting for the double-tap interval, and keeping a later press from pairing
+ *   with it. Ignored when that tap is no longer pending.
  *
  * The kinds of [struct@MapLibre.GestureInput].
  */
@@ -407,6 +420,7 @@ typedef enum {
   MAPLIBRE_GESTURE_INPUT_KIND_DELTA_END = 7,
   MAPLIBRE_GESTURE_INPUT_KIND_DELTA_CANCEL = 8,
   MAPLIBRE_GESTURE_INPUT_KIND_DRAG_DECISION = 9,
+  MAPLIBRE_GESTURE_INPUT_KIND_CONFIRM_TAP = 10,
 } MapLibreGestureInputKind;
 
 #define MAPLIBRE_TYPE_GESTURE_INPUT_KIND \
@@ -447,8 +461,9 @@ GType maplibre_gesture_axis_get_type(void);
  *   is down, or on its lift without a tick in time.
  * @MAPLIBRE_GESTURE_EVENT_KIND_SINGLE_TAP: A tap confirmed not to be the
  *   first tap of a double tap or double-tap drag, once the double-tap interval
- *   elapses, or immediately on lift when that interval is zero, or when a later
- *   press can't pair with it.
+ *   elapses, or immediately on lift when that interval is zero, when the host
+ *   sends [ctor@MapLibre.GestureInput.new_confirm_tap], or when a later press
+ *   can't pair with it.
  * @MAPLIBRE_GESTURE_EVENT_KIND_DRAG_PENDING: A pointer pressed with
  *   %MAPLIBRE_GESTURE_DRAG_ACTION_DEFER crossed its slop and waits for a drag
  *   decision ([ctor@MapLibre.GestureInput.new_drag_decision]), even when
@@ -477,7 +492,8 @@ GType maplibre_gesture_event_kind_get_type(void);
  *   or a gesture, its glide, or its snap may reach a notch.
  * @MAPLIBRE_GESTURE_NEXT_TICK_AT: At the time
  *   ([method@MapLibre.GestureResult.get_next_tick_ms]), on the inputs' clock:
- *   when a press becomes a long press, or idle deltas end.
+ *   when a press becomes a long press, a pending tap confirms as a single tap,
+ *   or idle deltas end.
  *
  * When a gesture recognizer next needs a tick
  * ([method@MapLibre.GestureRecognizer.tick]).
@@ -490,6 +506,37 @@ typedef enum {
 
 #define MAPLIBRE_TYPE_GESTURE_NEXT_TICK (maplibre_gesture_next_tick_get_type())
 GType maplibre_gesture_next_tick_get_type(void);
+
+/**
+ * MapLibreGpuDeviceDescriptorKind:
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_VULKAN: Your Vulkan device and
+ *   graphics queue.
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_METAL: Your Metal device and optional
+ *   command queue.
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_D3D12: Your D3D12 device and direct
+ *   command queue.
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WGL: Your WGL context, which each
+ *   session's context shares objects with.
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_EGL: Your EGL context, which each
+ *   session's context shares objects with.
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WEB_GL: Your WebGL2 context.
+ * @MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WEB_GPU: Your WebGPU device.
+ *
+ * The kinds of [struct@MapLibre.GpuDeviceDescriptor].
+ */
+typedef enum {
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_VULKAN = 1,
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_METAL = 2,
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_D3D12 = 3,
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WGL = 4,
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_EGL = 5,
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WEB_GL = 6,
+  MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WEB_GPU = 7,
+} MapLibreGpuDeviceDescriptorKind;
+
+#define MAPLIBRE_TYPE_GPU_DEVICE_DESCRIPTOR_KIND \
+  (maplibre_gpu_device_descriptor_kind_get_type())
+GType maplibre_gpu_device_descriptor_kind_get_type(void);
 
 /**
  * MapLibreLogSeverity:
@@ -1241,25 +1288,6 @@ typedef enum {
 GType maplibre_open_gl_context_providers_get_type(void);
 
 /**
- * MapLibreOpenGlContextDescriptorKind:
- * @MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WGL: A WGL context, on Windows.
- * @MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_EGL: An EGL context.
- * @MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WEB_GL: A WebGL2 context, in a
- *   browser.
- *
- * The kinds of [struct@MapLibre.OpenGlContextDescriptor].
- */
-typedef enum {
-  MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WGL = 1,
-  MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_EGL = 2,
-  MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WEB_GL = 3,
-} MapLibreOpenGlContextDescriptorKind;
-
-#define MAPLIBRE_TYPE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND \
-  (maplibre_open_gl_context_descriptor_kind_get_type())
-GType maplibre_open_gl_context_descriptor_kind_get_type(void);
-
-/**
  * MapLibreGpuExportKind:
  * @MAPLIBRE_GPU_EXPORT_KIND_NONE: The texture isn't shared.
  * @MAPLIBRE_GPU_EXPORT_KIND_IO_SURFACE: An `IOSurfaceRef`.
@@ -1574,6 +1602,27 @@ typedef enum {
 
 #define MAPLIBRE_TYPE_NETWORK_STATUS (maplibre_network_status_get_type())
 GType maplibre_network_status_get_type(void);
+
+/**
+ * MapLibreNetworkMode:
+ * @MAPLIBRE_NETWORK_MODE_AUTOMATIC: Follows the operating system's network
+ *   reachability while a runtime is alive, and assumes online where the
+ *   platform can't report it.
+ * @MAPLIBRE_NETWORK_MODE_ONLINE: Permits network requests whatever the
+ *   operating system's reachability.
+ * @MAPLIBRE_NETWORK_MODE_OFFLINE: Disables network requests whatever the
+ *   operating system's reachability.
+ *
+ * How the library decides whether it may use the network.
+ */
+typedef enum {
+  MAPLIBRE_NETWORK_MODE_AUTOMATIC = 1,
+  MAPLIBRE_NETWORK_MODE_ONLINE = 2,
+  MAPLIBRE_NETWORK_MODE_OFFLINE = 3,
+} MapLibreNetworkMode;
+
+#define MAPLIBRE_TYPE_NETWORK_MODE (maplibre_network_mode_get_type())
+GType maplibre_network_mode_get_type(void);
 
 /**
  * MapLibreOfflineRegionDownloadState:
@@ -2375,6 +2424,26 @@ struct _MapLibreGestureDragDecision {
 #define MAPLIBRE_TYPE_GESTURE_DRAG_DECISION \
   (maplibre_gesture_drag_decision_get_type())
 GType maplibre_gesture_drag_decision_get_type(void);
+
+/**
+ * MapLibreGestureConfirmTap:
+ * @id: the ID
+ *
+ * Confirms the pending tap of pointer `id` as a
+ * [ctor@MapLibre.GestureEvent.new_single_tap] now, so that later presses don't
+ * pair with it into a double tap or a double-tap drag. Confirmations match by
+ * pointer ID, so don't reuse an ID across taps while an earlier tap's
+ * confirmation may still arrive.
+ */
+typedef struct _MapLibreGestureConfirmTap MapLibreGestureConfirmTap;
+
+struct _MapLibreGestureConfirmTap {
+  guint32 id;
+};
+
+#define MAPLIBRE_TYPE_GESTURE_CONFIRM_TAP \
+  (maplibre_gesture_confirm_tap_get_type())
+GType maplibre_gesture_confirm_tap_get_type(void);
 
 /**
  * MapLibreGestureTap:
@@ -3405,11 +3474,34 @@ typedef struct _MapLibreGestureResult MapLibreGestureResult;
 GType maplibre_gesture_result_get_type(void);
 
 /**
+ * MapLibreVulkanContextDescriptor:
+ *
+ * Your Vulkan instance, device, and graphics queue, as a Vulkan device
+ * descriptor ([struct@MapLibre.VulkanDeviceDescriptor]) takes them and
+ * [method@MapLibre.GpuDevice.get_vulkan_context] reports them.
+ */
+typedef struct _MapLibreVulkanContextDescriptor MapLibreVulkanContextDescriptor;
+
+#define MAPLIBRE_TYPE_VULKAN_CONTEXT_DESCRIPTOR \
+  (maplibre_vulkan_context_descriptor_get_type())
+GType maplibre_vulkan_context_descriptor_get_type(void);
+
+/**
  * MapLibreVulkanDeviceDescriptor:
  *
- * Your Vulkan instance, device, and graphics queue, as
- * [ctor@MapLibre.GpuDevice.wrap_vulkan] takes them and
- * [method@MapLibre.GpuDevice.get_vulkan_context] reports them.
+ * Your Vulkan device and queue, for [ctor@MapLibre.GpuDevice.wrap].
+ *
+ * The device must have the extensions that its sessions use enabled:
+ * `VK_KHR_swapchain` for windows and Vulkan surfaces,
+ * `VK_KHR_external_semaphore_fd` for %MAPLIBRE_GPU_SYNC_KIND_SYNC_FD,
+ * `VK_KHR_external_memory_fd` for %MAPLIBRE_GPU_EXPORT_KIND_OPAQUE_FD, and that
+ * with `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier`
+ * for %MAPLIBRE_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
+ * [method@MapLibre.VulkanDeviceDescriptor.get_enabled_extensions]. When the GPU
+ * supports timeline semaphores, also enable the `timelineSemaphore` feature, of
+ * Vulkan 1.2 or `VK_KHR_timeline_semaphore`: the device offers
+ * %MAPLIBRE_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports
+ * it.
  */
 typedef struct _MapLibreVulkanDeviceDescriptor MapLibreVulkanDeviceDescriptor;
 
@@ -3420,8 +3512,7 @@ GType maplibre_vulkan_device_descriptor_get_type(void);
 /**
  * MapLibreMetalDeviceDescriptor:
  *
- * Your Metal device and command queue, for
- * [ctor@MapLibre.GpuDevice.wrap_metal].
+ * Your Metal device and command queue, for [ctor@MapLibre.GpuDevice.wrap].
  */
 typedef struct _MapLibreMetalDeviceDescriptor MapLibreMetalDeviceDescriptor;
 
@@ -3432,15 +3523,50 @@ GType maplibre_metal_device_descriptor_get_type(void);
 /**
  * MapLibreD3d12DeviceDescriptor:
  *
- * Your D3D12 device and direct command queue, as
- * [ctor@MapLibre.GpuDevice.wrap_d3d12] takes them and
- * [method@MapLibre.GpuDevice.get_d3d12_context] reports them.
+ * Your D3D12 device and direct command queue, for
+ * [ctor@MapLibre.GpuDevice.wrap].
  */
 typedef struct _MapLibreD3d12DeviceDescriptor MapLibreD3d12DeviceDescriptor;
 
 #define MAPLIBRE_TYPE_D3D12_DEVICE_DESCRIPTOR \
   (maplibre_d3d12_device_descriptor_get_type())
 GType maplibre_d3d12_device_descriptor_get_type(void);
+
+/**
+ * MapLibreGpuDeviceDescriptor:
+ *
+ * Your GPU device or graphics context, for [ctor@MapLibre.GpuDevice.wrap]: one
+ * kind of device, and its descriptor.
+ */
+typedef struct _MapLibreGpuDeviceDescriptor MapLibreGpuDeviceDescriptor;
+
+#define MAPLIBRE_TYPE_GPU_DEVICE_DESCRIPTOR \
+  (maplibre_gpu_device_descriptor_get_type())
+GType maplibre_gpu_device_descriptor_get_type(void);
+
+/**
+ * MapLibreVulkanDeviceContext:
+ *
+ * The Vulkan objects of a device, as
+ * [method@MapLibre.GpuDevice.get_vulkan_context] reports them.
+ */
+typedef struct _MapLibreVulkanDeviceContext MapLibreVulkanDeviceContext;
+
+#define MAPLIBRE_TYPE_VULKAN_DEVICE_CONTEXT \
+  (maplibre_vulkan_device_context_get_type())
+GType maplibre_vulkan_device_context_get_type(void);
+
+/**
+ * MapLibreD3d12DeviceContext:
+ *
+ * The D3D12 objects of a device, as
+ * [method@MapLibre.GpuDevice.get_d3d12_context] reports them.
+ */
+typedef struct _MapLibreD3d12DeviceContext MapLibreD3d12DeviceContext;
+
+#define MAPLIBRE_TYPE_D3D12_DEVICE_CONTEXT \
+  (maplibre_d3d12_device_context_get_type())
+GType maplibre_d3d12_device_context_get_type(void);
 
 /**
  * MapLibreGpuDeviceCapabilities:
@@ -3811,19 +3937,6 @@ typedef struct _MapLibreEglContextDescriptor MapLibreEglContextDescriptor;
 GType maplibre_egl_context_descriptor_get_type(void);
 
 /**
- * MapLibreOpenGlContextDescriptor:
- *
- * Your OpenGL context, for [ctor@MapLibre.GpuDevice.wrap_open_gl]: the root of
- * the share group that the device's sessions join, by the platform API that
- * provides it.
- */
-typedef struct _MapLibreOpenGlContextDescriptor MapLibreOpenGlContextDescriptor;
-
-#define MAPLIBRE_TYPE_OPEN_GL_CONTEXT_DESCRIPTOR \
-  (maplibre_open_gl_context_descriptor_get_type())
-GType maplibre_open_gl_context_descriptor_get_type(void);
-
-/**
  * MapLibreRenderTarget:
  *
  * What a render session renders into: one kind of target, and its descriptor.
@@ -4183,12 +4296,12 @@ GType maplibre_d3d12_composition_target_get_type(void);
  *   acquired frame gives its buffer.
  * - %MAPLIBRE_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE: textures of the format
  *   `DXGI_FORMAT_B8G8R8A8_UNORM` on the device's GPU, which bind as shader
- *   resources and render targets: D3D11 textures on a Vulkan device, and
- *   committed D3D12 resources in a shared heap on a D3D12 device, which each
- *   frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or
+ *   resources and render targets: D3D11 textures on a Vulkan or OpenGL device,
+ *   and committed D3D12 resources in a shared heap on a D3D12 device, which
+ *   each frame leaves in `D3D12_RESOURCE_STATE_COMMON`. Open them on a D3D11 or
  *   D3D12 device of the same adapter, which you pick with the device options'
- *   adapter LUID. An acquired frame gives its texture, and on a D3D12 device
- *   its resource.
+ *   adapter LUID on Vulkan and D3D12. An acquired frame gives its texture, and
+ *   on a D3D12 device its resource.
  * - %MAPLIBRE_GPU_EXPORT_KIND_DMA_BUF: dmabufs of a format and modifier from
  *   [method@MapLibre.ExportedRingTarget.get_dma_buf_formats]. An acquired frame
  *   gives its buffer.
@@ -4201,15 +4314,17 @@ GType maplibre_d3d12_composition_target_get_type(void);
  * session driven by a core worker. Without a device, the session renders on the
  * first of the platform's backends whose device exports one of
  * [method@MapLibre.ExportedRingTarget.get_export_kinds].
- * Each frame hands over finished on the CPU, or with the GPU synchronization
- * that crosses APIs on its platform: a Metal shared event for an IOSurface, a
- * D3D12 fence for a DXGI shared texture, and a sync file descriptor for the
- * others, where the device has them. For a reader that waits on neither, such
- * as a Wayland compositor without explicit synchronization or Flutter's
- * `copyPixelBuffer`, leave them out of the producer sync kinds of the attach
- * options, so that each frame finishes before you acquire it, and release each
- * frame only once the reader is done with its texture. Give the ring 3
- * textures, so the session can render while you hold two frames.
+ * Each frame hands over finished on the CPU, in queue order on a D3D12 device
+ * or a Metal device that wraps your command queue, or with the GPU
+ * synchronization that crosses APIs on its platform: a Metal shared event for
+ * an IOSurface, a D3D12 fence for a DXGI shared texture, and a sync file
+ * descriptor for the others, where the device has them. For a reader that waits
+ * on none of them, such as a Wayland compositor without explicit
+ * synchronization or Flutter's `copyPixelBuffer`, leave them out of the
+ * producer sync kinds of the attach options, so that each frame finishes before
+ * you acquire it, and release each frame only once the reader is done with its
+ * texture. Give the ring 3 textures, so the session can render while you hold
+ * two frames.
  */
 typedef struct _MapLibreExportedRingTarget MapLibreExportedRingTarget;
 
@@ -4538,6 +4653,17 @@ typedef struct _MapLibreStyleExpressionInfo MapLibreStyleExpressionInfo;
 #define MAPLIBRE_TYPE_STYLE_EXPRESSION_INFO \
   (maplibre_style_expression_info_get_type())
 GType maplibre_style_expression_info_get_type(void);
+
+/**
+ * MapLibreAcquiredFrameInfo:
+ *
+ * The texture of an acquired frame, whatever its render backend.
+ */
+typedef struct _MapLibreAcquiredFrameInfo MapLibreAcquiredFrameInfo;
+
+#define MAPLIBRE_TYPE_ACQUIRED_FRAME_INFO \
+  (maplibre_acquired_frame_info_get_type())
+GType maplibre_acquired_frame_info_get_type(void);
 
 /**
  * MapLibreMetalTextureFrame:
@@ -6399,26 +6525,16 @@ G_DECLARE_FINAL_TYPE(
  */
 
 /**
- * MapLibreVulkanDeviceOptions:
+ * MapLibreGpuDeviceWrapOptions:
  *
- * Options for [ctor@MapLibre.GpuDevice.wrap_vulkan].
+ * Options for [ctor@MapLibre.GpuDevice.wrap].
  */
-#define MAPLIBRE_TYPE_VULKAN_DEVICE_OPTIONS \
-  (maplibre_vulkan_device_options_get_type())
+#define MAPLIBRE_TYPE_GPU_DEVICE_WRAP_OPTIONS \
+  (maplibre_gpu_device_wrap_options_get_type())
 G_DECLARE_FINAL_TYPE(
-  MapLibreVulkanDeviceOptions, maplibre_vulkan_device_options, MAPLIBRE,
-  VULKAN_DEVICE_OPTIONS, GObject
+  MapLibreGpuDeviceWrapOptions, maplibre_gpu_device_wrap_options, MAPLIBRE,
+  GPU_DEVICE_WRAP_OPTIONS, GObject
 )
-
-/**
- * MapLibreVulkanDeviceOptions:enabled-extensions:
- *
- * The names of the device extensions that you enabled on the context's device,
- * such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask a device
- * which extensions it has, so the device offers the export kinds and
- * %MAPLIBRE_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
- * listed here, and none of them when the list is empty.
- */
 
 /**
  * MapLibreCameraOptions:
@@ -6668,6 +6784,17 @@ G_DECLARE_FINAL_TYPE(
  *
  * Whether [property@MapLibre.MapOptions:terrain-drape-memory-limit] is set:
  * unset, it holds its default.
+ */
+/**
+ * MapLibreMapOptions:text-language:
+ *
+ * The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`. Fonts
+ * that draw some letters in forms of their own for a language, such as Serbian
+ * Cyrillic's or Traditional Chinese's, draw the text in that language's forms.
+ * It applies to the text that the map shapes with font files: a style's
+ * `font-faces`, the fallback font faces
+ * ([property@MapLibre.MapOptions:fallback-font-faces]) and the system's fonts.
+ * Without it, each font's default forms.
  */
 
 /**
@@ -7075,10 +7202,10 @@ G_DECLARE_FINAL_TYPE(
  * the device, and its opaque file descriptor shares it across APIs when
  * [method@MapLibre.GpuDeviceCapabilities.get_depth_export_kinds] has the ring's
  * kind. Keeping depth costs memory bandwidth, most on tile-based GPUs. A
- * borrowed ring keeps depth in the textures that you give it instead, and the
- * other targets keep none, so an attach to them with
- * [property@MapLibre.RenderSessionAttachOptions:keep-depth] fails as
- * unsupported.
+ * borrowed ring keeps depth in the textures that you give it instead, a DXGI
+ * exported ring on OpenGL keeps none, and the other targets keep none, so an
+ * attach to them with [property@MapLibre.RenderSessionAttachOptions:keep-depth]
+ * fails as unsupported.
  */
 
 /**
@@ -8402,6 +8529,26 @@ MapLibreGestureDragDecision* maplibre_gesture_drag_decision_copy(
 void maplibre_gesture_drag_decision_free(MapLibreGestureDragDecision* self);
 
 /**
+ * maplibre_gesture_confirm_tap_copy:
+ * @self: a gesture confirm tap
+ *
+ * Copies a gesture confirm tap.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreGestureConfirmTap* maplibre_gesture_confirm_tap_copy(
+  const MapLibreGestureConfirmTap* self
+);
+
+/**
+ * maplibre_gesture_confirm_tap_free:
+ * @self: a gesture confirm tap
+ *
+ * Frees a gesture confirm tap.
+ */
+void maplibre_gesture_confirm_tap_free(MapLibreGestureConfirmTap* self);
+
+/**
  * maplibre_gesture_input_new_pointer_down:
  * @pointer_down: A pointer went down.
  * @error: return location for a #GError, or %NULL
@@ -8549,6 +8696,27 @@ MapLibreGestureInput* maplibre_gesture_input_new_drag_decision(
 );
 
 /**
+ * maplibre_gesture_input_new_confirm_tap:
+ * @confirm_tap: Confirms a pending tap at once, reporting
+ *   [ctor@MapLibre.GestureEvent.new_single_tap] now instead of waiting for the
+ *   double-tap interval, and keeping a later press from pairing with it.
+ *   Ignored when that tap is no longer pending.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a gesture input of the kind %MAPLIBRE_GESTURE_INPUT_KIND_CONFIRM_TAP.
+ *
+ * Confirms a pending tap at once, reporting
+ * [ctor@MapLibre.GestureEvent.new_single_tap] now instead of waiting for the
+ * double-tap interval, and keeping a later press from pairing with it. Ignored
+ * when that tap is no longer pending.
+ *
+ * Returns: (transfer full): a new gesture input
+ */
+MapLibreGestureInput* maplibre_gesture_input_new_confirm_tap(
+  const MapLibreGestureConfirmTap* confirm_tap, GError** error
+);
+
+/**
  * maplibre_gesture_input_get_kind:
  * @self: a gesture input
  *
@@ -8669,6 +8837,20 @@ const MapLibreGestureDeltaEnd* maplibre_gesture_input_get_delta_end(
  *   another kind
  */
 const MapLibreGestureDragDecision* maplibre_gesture_input_get_drag_decision(
+  const MapLibreGestureInput* self
+);
+
+/**
+ * maplibre_gesture_input_get_confirm_tap:
+ * @self: a gesture input
+ *
+ * Reads the payload of a gesture input of the kind
+ * %MAPLIBRE_GESTURE_INPUT_KIND_CONFIRM_TAP.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibreGestureConfirmTap* maplibre_gesture_input_get_confirm_tap(
   const MapLibreGestureInput* self
 );
 
@@ -8844,14 +9026,18 @@ MapLibreGestureEvent* maplibre_gesture_event_new_long_press(
  * maplibre_gesture_event_new_single_tap:
  * @single_tap: A tap confirmed not to be the first tap of a double tap or
  *   double-tap drag, once the double-tap interval elapses, or immediately on
- *   lift when that interval is zero, or when a later press can't pair with it.
+ *   lift when that interval is zero, when the host sends
+ *   [ctor@MapLibre.GestureInput.new_confirm_tap], or when a later press can't
+ *   pair with it.
  * @error: return location for a #GError, or %NULL
  *
  * Creates a gesture event of the kind %MAPLIBRE_GESTURE_EVENT_KIND_SINGLE_TAP.
  *
  * A tap confirmed not to be the first tap of a double tap or double-tap drag,
  * once the double-tap interval elapses, or immediately on lift when that
- * interval is zero, or when a later press can't pair with it.
+ * interval is zero, when the host sends
+ * [ctor@MapLibre.GestureInput.new_confirm_tap], or when a later press can't
+ * pair with it.
  *
  * Returns: (transfer full): a new gesture event
  */
@@ -9165,9 +9351,9 @@ MapLibreGestureResult* maplibre_gesture_recognizer_handle_input(
  * @time_ms: the time ms
  * @error: return location for a #GError, or %NULL
  *
- * Times long presses, steps the eases of discrete deltas, ends deltas once they
- * idle, and samples the camera for notches, at `time_ms` on the inputs' clock.
- * Call it when the last result's next tick
+ * Times long presses and single-tap confirmations, steps the eases of discrete
+ * deltas, ends deltas once they idle, and samples the camera for notches, at
+ * `time_ms` on the inputs' clock. Call it when the last result's next tick
  * ([method@MapLibre.GestureResult.get_next_tick]) says: on the next display
  * frame, or at its time with a frame or a timer. A tick at any other time does
  * no harm.
@@ -9222,135 +9408,56 @@ MapLibreGpuDevice* maplibre_gpu_device_new(
 );
 
 /**
- * maplibre_gpu_device_wrap_vulkan:
+ * maplibre_gpu_device_wrap:
  * @descriptor: the descriptor
- * @options: (nullable): the Vulkan device options, or %NULL for their
+ * @options: (nullable): the GPU device wrap options, or %NULL for their
  *   defaults
  * @error: return location for a #GError, or %NULL
  *
- * Wraps your Vulkan device and queue, so that sessions render on them.
+ * Wraps your GPU device or graphics context, so that sessions render on it.
  *
- * Sessions on the device render into your images, present to your surfaces, and
- * submit to your queue, under your queue lock when you give one. Sessions of
- * several devices that wrap one queue never submit to it at once.
- * The device must have the extensions that its sessions use enabled:
- * `VK_KHR_swapchain` for windows and Vulkan surfaces,
- * `VK_KHR_external_semaphore_fd` for %MAPLIBRE_GPU_SYNC_KIND_SYNC_FD,
- * `VK_KHR_external_memory_fd` for %MAPLIBRE_GPU_EXPORT_KIND_OPAQUE_FD, and that
- * with `VK_EXT_external_memory_dma_buf` and `VK_EXT_image_drm_format_modifier`
- * for %MAPLIBRE_GPU_EXPORT_KIND_DMA_BUF. List the ones you enabled in
- * [property@MapLibre.VulkanDeviceOptions:enabled-extensions]. When the GPU
- * supports timeline semaphores, also enable the `timelineSemaphore` feature, of
- * Vulkan 1.2 or `VK_KHR_timeline_semaphore`: the device offers
- * %MAPLIBRE_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE wherever the GPU supports
- * it.
- * Keep the objects that the descriptor names alive until every session on the
- * device detaches or is released, or is abandoned, and the device is released.
- *
- * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows. Elsewhere,
- * it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
+ * For Vulkan, sessions render into your images, present to your surfaces, and
+ * submit to your queue, under your queue lock when you give one; sessions of
+ * several devices that wrap one queue never submit to it at once. For Metal and
+ * D3D12, sessions render into your textures and submit to your queue. For WGL
+ * and EGL, each session makes a context of its own that shares objects with
+ * yours, so that it can render into your textures and present to your surfaces.
+ * WebGL has no share groups: its sessions render in your context into a
+ * borrowed ring of your `WebGLTexture`s, or present to a web canvas target
+ * whose canvas is the context's own, and take turns in the context; the library
+ * resets the context's state that it tracks at the start of each frame, and
+ * leaves it undefined after.
+ * A Metal or D3D12 device retains or references the objects that the descriptor
+ * names until every session on it ends and the device is released. For Vulkan,
+ * WGL, EGL, and WebGL, keep the objects that the descriptor names alive until
+ * every session on the device detaches or is released, or is abandoned, and the
+ * device is released.
  *
  * It sets @error to:
  *
- * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when an extension's name holds a NUL.
- * - %MAPLIBRE_ERROR_UNSUPPORTED when
- *   [type_func@MapLibre.RenderTarget.supported_render_backends] lacks
- *   %MAPLIBRE_RENDER_BACKEND_VULKAN.
- * - %MAPLIBRE_ERROR_FAILED when the library can't load the device's functions.
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when an extension's name holds a NUL, a
+ *   D3D12 device or command queue isn't of its interface, or a WebGL context
+ *   names no `WebGL2RenderingContext`.
+ * - %MAPLIBRE_ERROR_UNSUPPORTED when this build or platform lacks the
+ *   descriptor's backend or OpenGL context provider
+ *   ([type_func@MapLibre.RenderTarget.supported_render_backends],
+ *   [type_func@MapLibre.RenderTarget.open_gl_supported_context_providers]),
+ *   when a D3D12 device runs no shader model 6.0, when its command queue isn't
+ *   a direct queue of the device, when the library can't load DXC
+ *   (`dxcompiler.dll`) to compile D3D12 shaders, or for
+ *   [ctor@MapLibre.GpuDeviceDescriptor.new_web_gpu] in every build: the
+ *   library's WebGPU can't wrap a `GPUDevice` yet
+ *   (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas
+ *   target without a device, and the session asks the browser for one; or when
+ *   the options give a device other than a Vulkan device a queue lock.
+ * - %MAPLIBRE_ERROR_FAILED when the library can't load a Vulkan device's
+ *   functions, or the platform rejects an OpenGL context.
  *
  * Returns: (transfer full): a new GPU device
  */
-MapLibreGpuDevice* maplibre_gpu_device_wrap_vulkan(
-  const MapLibreVulkanDeviceDescriptor* descriptor,
-  MapLibreVulkanDeviceOptions* options, GError** error
-);
-
-/**
- * maplibre_gpu_device_wrap_metal:
- * @descriptor: the descriptor
- * @error: return location for a #GError, or %NULL
- *
- * Wraps your Metal device and command queue, so that sessions render on them.
- *
- * The device retains the objects that the descriptor names until every session
- * on it ends and the device is released.
- *
- * Only on iOS, macOS, tvOS and visionOS. Elsewhere, it fails with
- * %MAPLIBRE_ERROR_UNSUPPORTED.
- *
- * It sets @error to:
- *
- * - %MAPLIBRE_ERROR_UNSUPPORTED when
- *   [type_func@MapLibre.RenderTarget.supported_render_backends] lacks
- *   %MAPLIBRE_RENDER_BACKEND_METAL.
- *
- * Returns: (transfer full): a new GPU device
- */
-MapLibreGpuDevice* maplibre_gpu_device_wrap_metal(
-  const MapLibreMetalDeviceDescriptor* descriptor, GError** error
-);
-
-/**
- * maplibre_gpu_device_wrap_d3d12:
- * @descriptor: the descriptor
- * @error: return location for a #GError, or %NULL
- *
- * Wraps your D3D12 device and direct command queue, so that sessions render on
- * them.
- *
- * Sessions on the device render into your textures and submit to your queue.
- * The device references the objects that the descriptor names until every
- * session on it ends and the device is released.
- *
- * Only on Windows. Elsewhere, it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
- *
- * It sets @error to:
- *
- * - %MAPLIBRE_ERROR_UNSUPPORTED when
- *   [type_func@MapLibre.RenderTarget.supported_render_backends] lacks
- *   %MAPLIBRE_RENDER_BACKEND_D3D12, when the device runs no shader model 6.0,
- *   when the command queue isn't a direct queue of the device, or when the
- *   library can't load DXC (`dxcompiler.dll`) to compile its shaders.
- * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the device or the command queue isn't
- *   of its interface.
- *
- * Returns: (transfer full): a new GPU device
- */
-MapLibreGpuDevice* maplibre_gpu_device_wrap_d3d12(
-  const MapLibreD3d12DeviceDescriptor* descriptor, GError** error
-);
-
-/**
- * maplibre_gpu_device_wrap_open_gl:
- * @descriptor: the descriptor
- * @error: return location for a #GError, or %NULL
- *
- * Makes an OpenGL device whose share group is your context's.
- *
- * Each session on the device makes a context of its own that shares objects
- * with yours, so that it can render into your textures and present to your
- * surfaces. A device that the library creates is a share group of its own.
- * WebGL has no share groups: a WebGL device is your context. Its sessions
- * render into a borrowed ring of your `WebGLTexture`s in that context, or
- * present to a web canvas target whose canvas is the context's own, and take
- * turns in the context. The library resets the context's state that it tracks
- * at the start of each frame, and leaves it undefined after.
- * Keep the objects that the descriptor names alive until every session on the
- * device detaches or is released, or is abandoned, and the device is released.
- *
- * It sets @error to:
- *
- * - %MAPLIBRE_ERROR_UNSUPPORTED when
- *   [type_func@MapLibre.RenderTarget.open_gl_supported_context_providers] lacks
- *   the context's platform.
- * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when a WebGL context names no
- *   `WebGL2RenderingContext`.
- * - %MAPLIBRE_ERROR_FAILED when the platform rejects the context.
- *
- * Returns: (transfer full): a new GPU device
- */
-MapLibreGpuDevice* maplibre_gpu_device_wrap_open_gl(
-  const MapLibreOpenGlContextDescriptor* descriptor, GError** error
+MapLibreGpuDevice* maplibre_gpu_device_wrap(
+  const MapLibreGpuDeviceDescriptor* descriptor,
+  MapLibreGpuDeviceWrapOptions* options, GError** error
 );
 
 /**
@@ -9392,7 +9499,7 @@ MapLibreGpuDeviceCapabilities* maplibre_gpu_device_get_capabilities(
  *
  * Returns: (transfer full): the result
  */
-MapLibreVulkanDeviceDescriptor* maplibre_gpu_device_get_vulkan_context(
+MapLibreVulkanDeviceContext* maplibre_gpu_device_get_vulkan_context(
   MapLibreGpuDevice* self, GError** error
 );
 
@@ -9416,7 +9523,7 @@ MapLibreVulkanDeviceDescriptor* maplibre_gpu_device_get_vulkan_context(
  *
  * Returns: (transfer full): the result
  */
-MapLibreD3d12DeviceDescriptor* maplibre_gpu_device_get_d3d12_context(
+MapLibreD3d12DeviceContext* maplibre_gpu_device_get_d3d12_context(
   MapLibreGpuDevice* self, GError** error
 );
 
@@ -9430,21 +9537,12 @@ MapLibreD3d12DeviceDescriptor* maplibre_gpu_device_get_d3d12_context(
 MapLibreGpuDeviceOptions* maplibre_gpu_device_options_new(void);
 
 /**
- * maplibre_vulkan_device_options_new:
- *
- * Creates Vulkan device options at their defaults, which its properties change.
- *
- * Returns: (transfer full): new Vulkan device options
- */
-MapLibreVulkanDeviceOptions* maplibre_vulkan_device_options_new(void);
-
-/**
- * maplibre_vulkan_device_descriptor_new:
+ * maplibre_vulkan_context_descriptor_new:
  * @instance: A `VkInstance`.
  * @physical_device: A `VkPhysicalDevice`.
  * @device: A `VkDevice`.
  * @graphics_queue: A `VkQueue` from
- *   [method@MapLibre.VulkanDeviceDescriptor.get_graphics_queue_family_index]
+ *   [method@MapLibre.VulkanContextDescriptor.get_graphics_queue_family_index]
  *   that supports graphics. If you submit to it too, give the device your
  *   `queue_lock`.
  * @graphics_queue_family_index: the graphics queue family index
@@ -9454,112 +9552,185 @@ MapLibreVulkanDeviceOptions* maplibre_vulkan_device_options_new(void);
  *   look it up from the instance.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a Vulkan device descriptor.
+ * Creates a Vulkan context descriptor.
  *
- * Returns: (transfer full): a new Vulkan device descriptor
+ * Returns: (transfer full): a new Vulkan context descriptor
  */
-MapLibreVulkanDeviceDescriptor* maplibre_vulkan_device_descriptor_new(
+MapLibreVulkanContextDescriptor* maplibre_vulkan_context_descriptor_new(
   gpointer instance, gpointer physical_device, gpointer device,
   gpointer graphics_queue, guint32 graphics_queue_family_index,
   gpointer get_instance_proc_addr, gpointer get_device_proc_addr, GError** error
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_instance:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_instance:
+ * @self: a Vulkan context descriptor
  *
- * Reads the instance of a Vulkan device descriptor.
+ * Reads the instance of a Vulkan context descriptor.
  *
  * A `VkInstance`.
  *
  * Returns: the instance
  */
-gpointer maplibre_vulkan_device_descriptor_get_instance(
-  const MapLibreVulkanDeviceDescriptor* self
+gpointer maplibre_vulkan_context_descriptor_get_instance(
+  const MapLibreVulkanContextDescriptor* self
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_physical_device:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_physical_device:
+ * @self: a Vulkan context descriptor
  *
- * Reads the physical device of a Vulkan device descriptor.
+ * Reads the physical device of a Vulkan context descriptor.
  *
  * A `VkPhysicalDevice`.
  *
  * Returns: the physical device
  */
-gpointer maplibre_vulkan_device_descriptor_get_physical_device(
-  const MapLibreVulkanDeviceDescriptor* self
+gpointer maplibre_vulkan_context_descriptor_get_physical_device(
+  const MapLibreVulkanContextDescriptor* self
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_device:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_device:
+ * @self: a Vulkan context descriptor
  *
- * Reads the device of a Vulkan device descriptor.
+ * Reads the device of a Vulkan context descriptor.
  *
  * A `VkDevice`.
  *
  * Returns: the device
  */
-gpointer maplibre_vulkan_device_descriptor_get_device(
-  const MapLibreVulkanDeviceDescriptor* self
+gpointer maplibre_vulkan_context_descriptor_get_device(
+  const MapLibreVulkanContextDescriptor* self
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_graphics_queue:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_graphics_queue:
+ * @self: a Vulkan context descriptor
  *
- * Reads the graphics queue of a Vulkan device descriptor.
+ * Reads the graphics queue of a Vulkan context descriptor.
  *
  * A `VkQueue` from
- * [method@MapLibre.VulkanDeviceDescriptor.get_graphics_queue_family_index] that
- * supports graphics. If you submit to it too, give the device your
+ * [method@MapLibre.VulkanContextDescriptor.get_graphics_queue_family_index]
+ * that supports graphics. If you submit to it too, give the device your
  * `queue_lock`.
  *
  * Returns: the graphics queue
  */
-gpointer maplibre_vulkan_device_descriptor_get_graphics_queue(
-  const MapLibreVulkanDeviceDescriptor* self
+gpointer maplibre_vulkan_context_descriptor_get_graphics_queue(
+  const MapLibreVulkanContextDescriptor* self
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_graphics_queue_family_index:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_graphics_queue_family_index:
+ * @self: a Vulkan context descriptor
  *
- * Reads the graphics queue family index of a Vulkan device descriptor.
+ * Reads the graphics queue family index of a Vulkan context descriptor.
  *
  * Returns: the graphics queue family index
  */
-guint32 maplibre_vulkan_device_descriptor_get_graphics_queue_family_index(
-  const MapLibreVulkanDeviceDescriptor* self
+guint32 maplibre_vulkan_context_descriptor_get_graphics_queue_family_index(
+  const MapLibreVulkanContextDescriptor* self
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_get_instance_proc_addr:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_get_instance_proc_addr:
+ * @self: a Vulkan context descriptor
  *
- * Reads the get instance proc addr of a Vulkan device descriptor.
+ * Reads the get instance proc addr of a Vulkan context descriptor.
  *
  * Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's.
  *
  * Returns: (nullable): the get instance proc addr
  */
-gpointer maplibre_vulkan_device_descriptor_get_get_instance_proc_addr(
-  const MapLibreVulkanDeviceDescriptor* self
+gpointer maplibre_vulkan_context_descriptor_get_get_instance_proc_addr(
+  const MapLibreVulkanContextDescriptor* self
 );
 
 /**
- * maplibre_vulkan_device_descriptor_get_get_device_proc_addr:
- * @self: a Vulkan device descriptor
+ * maplibre_vulkan_context_descriptor_get_get_device_proc_addr:
+ * @self: a Vulkan context descriptor
  *
- * Reads the get device proc addr of a Vulkan device descriptor.
+ * Reads the get device proc addr of a Vulkan context descriptor.
  *
  * Your `vkGetDeviceProcAddr`, or none to look it up from the instance.
  *
  * Returns: (nullable): the get device proc addr
  */
-gpointer maplibre_vulkan_device_descriptor_get_get_device_proc_addr(
+gpointer maplibre_vulkan_context_descriptor_get_get_device_proc_addr(
+  const MapLibreVulkanContextDescriptor* self
+);
+
+/**
+ * maplibre_vulkan_context_descriptor_copy:
+ * @self: a Vulkan context descriptor
+ *
+ * Copies a Vulkan context descriptor.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreVulkanContextDescriptor* maplibre_vulkan_context_descriptor_copy(
+  const MapLibreVulkanContextDescriptor* self
+);
+
+/**
+ * maplibre_vulkan_context_descriptor_free:
+ * @self: a Vulkan context descriptor
+ *
+ * Frees a Vulkan context descriptor.
+ */
+void maplibre_vulkan_context_descriptor_free(
+  MapLibreVulkanContextDescriptor* self
+);
+
+/**
+ * maplibre_vulkan_device_descriptor_new:
+ * @context: the context
+ * @enabled_extensions: (array zero-terminated=1) (nullable): The names of the
+ *   device extensions that you enabled on the context's device, such as
+ *   `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask a device which
+ *   extensions it has, so the device offers the export kinds and
+ *   %MAPLIBRE_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
+ *   listed here, and none of them when the list is empty.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a Vulkan device descriptor.
+ *
+ * Returns: (transfer full): a new Vulkan device descriptor
+ */
+MapLibreVulkanDeviceDescriptor* maplibre_vulkan_device_descriptor_new(
+  const MapLibreVulkanContextDescriptor* context,
+  const gchar* const* enabled_extensions, GError** error
+);
+
+/**
+ * maplibre_vulkan_device_descriptor_get_context:
+ * @self: a Vulkan device descriptor
+ *
+ * Reads the context of a Vulkan device descriptor.
+ *
+ * Returns: (transfer none): the context
+ */
+const MapLibreVulkanContextDescriptor*
+maplibre_vulkan_device_descriptor_get_context(
+  const MapLibreVulkanDeviceDescriptor* self
+);
+
+/**
+ * maplibre_vulkan_device_descriptor_get_enabled_extensions:
+ * @self: a Vulkan device descriptor
+ *
+ * Reads the enabled extensions of a Vulkan device descriptor.
+ *
+ * The names of the device extensions that you enabled on the context's device,
+ * such as `VK_KHR_external_semaphore_fd`. Vulkan offers no way to ask a device
+ * which extensions it has, so the device offers the export kinds and
+ * %MAPLIBRE_GPU_SYNC_KIND_SYNC_FD only when the extensions that they need are
+ * listed here, and none of them when the list is empty.
+ *
+ * Returns: (transfer none) (array zero-terminated=1): the enabled extensions
+ */
+const gchar* const* maplibre_vulkan_device_descriptor_get_enabled_extensions(
   const MapLibreVulkanDeviceDescriptor* self
 );
 
@@ -9589,8 +9760,8 @@ void maplibre_vulkan_device_descriptor_free(
  * maplibre_metal_device_descriptor_new:
  * @device: Your `MTLDevice`.
  * @command_queue: (nullable): Your `MTLCommandQueue` on `device`, or none for
- *   a queue of the library's. With your queue, borrowed rings can use
- *   %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
+ *   a queue of the library's. With your queue, borrowed and exported rings can
+ *   use %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
  * @error: return location for a #GError, or %NULL
  *
  * Creates a Metal device descriptor.
@@ -9622,7 +9793,8 @@ gpointer maplibre_metal_device_descriptor_get_device(
  * Reads the command queue of a Metal device descriptor.
  *
  * Your `MTLCommandQueue` on `device`, or none for a queue of the library's.
- * With your queue, borrowed rings can use %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
+ * With your queue, borrowed and exported rings can use
+ * %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
  *
  * Returns: (nullable): the command queue
  */
@@ -9655,8 +9827,8 @@ void maplibre_metal_device_descriptor_free(MapLibreMetalDeviceDescriptor* self);
  * @device: Your `ID3D12Device`.
  * @command_queue: Your `ID3D12CommandQueue` of
  *   `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`, which sessions on the device
- *   submit to. Submit your reads of a borrowed ring's textures to it for
- *   %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
+ *   submit to. Submit your reads of a borrowed or exported ring's textures to
+ *   it for %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
  * @error: return location for a #GError, or %NULL
  *
  * Creates a D3D12 device descriptor.
@@ -9688,8 +9860,8 @@ gpointer maplibre_d3d12_device_descriptor_get_device(
  * Reads the command queue of a D3D12 device descriptor.
  *
  * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
- * which sessions on the device submit to. Submit your reads of a borrowed
- * ring's textures to it for %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
+ * which sessions on the device submit to. Submit your reads of a borrowed or
+ * exported ring's textures to it for %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
  *
  * Returns: the command queue
  */
@@ -9716,6 +9888,293 @@ MapLibreD3d12DeviceDescriptor* maplibre_d3d12_device_descriptor_copy(
  * Frees a D3D12 device descriptor.
  */
 void maplibre_d3d12_device_descriptor_free(MapLibreD3d12DeviceDescriptor* self);
+
+/**
+ * maplibre_gpu_device_descriptor_new_vulkan:
+ * @vulkan: Your Vulkan device and graphics queue.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_VULKAN.
+ *
+ * Your Vulkan device and graphics queue.
+ *
+ * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows. Elsewhere,
+ * it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): a new GPU device descriptor
+ */
+MapLibreGpuDeviceDescriptor* maplibre_gpu_device_descriptor_new_vulkan(
+  const MapLibreVulkanDeviceDescriptor* vulkan, GError** error
+);
+
+/**
+ * maplibre_gpu_device_descriptor_new_metal:
+ * @metal: Your Metal device and optional command queue.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_METAL.
+ *
+ * Your Metal device and optional command queue.
+ *
+ * Only on iOS, macOS, tvOS and visionOS. Elsewhere, it fails with
+ * %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): a new GPU device descriptor
+ */
+MapLibreGpuDeviceDescriptor* maplibre_gpu_device_descriptor_new_metal(
+  const MapLibreMetalDeviceDescriptor* metal, GError** error
+);
+
+/**
+ * maplibre_gpu_device_descriptor_new_d3d12:
+ * @d3d12: Your D3D12 device and direct command queue.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_D3D12.
+ *
+ * Your D3D12 device and direct command queue.
+ *
+ * Only on Windows. Elsewhere, it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): a new GPU device descriptor
+ */
+MapLibreGpuDeviceDescriptor* maplibre_gpu_device_descriptor_new_d3d12(
+  const MapLibreD3d12DeviceDescriptor* d3d12, GError** error
+);
+
+/**
+ * maplibre_gpu_device_descriptor_new_wgl:
+ * @wgl: Your WGL context, which each session's context shares objects with.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WGL.
+ *
+ * Your WGL context, which each session's context shares objects with.
+ *
+ * Only on Windows. Elsewhere, it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): a new GPU device descriptor
+ */
+MapLibreGpuDeviceDescriptor* maplibre_gpu_device_descriptor_new_wgl(
+  const MapLibreWglContextDescriptor* wgl, GError** error
+);
+
+/**
+ * maplibre_gpu_device_descriptor_new_egl:
+ * @egl: Your EGL context, which each session's context shares objects with.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_EGL.
+ *
+ * Your EGL context, which each session's context shares objects with.
+ *
+ * Only on Android, FreeBSD, Linux, macOS and OpenHarmony. Elsewhere, it fails
+ * with %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): a new GPU device descriptor
+ */
+MapLibreGpuDeviceDescriptor* maplibre_gpu_device_descriptor_new_egl(
+  const MapLibreEglContextDescriptor* egl, GError** error
+);
+
+/**
+ * maplibre_gpu_device_descriptor_get_kind:
+ * @self: a GPU device descriptor
+ *
+ * Reads the kind of a GPU device descriptor.
+ *
+ * Returns: the kind of @self
+ */
+MapLibreGpuDeviceDescriptorKind maplibre_gpu_device_descriptor_get_kind(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_get_vulkan:
+ * @self: a GPU device descriptor
+ *
+ * Reads the payload of a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_VULKAN.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibreVulkanDeviceDescriptor* maplibre_gpu_device_descriptor_get_vulkan(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_get_metal:
+ * @self: a GPU device descriptor
+ *
+ * Reads the payload of a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_METAL.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibreMetalDeviceDescriptor* maplibre_gpu_device_descriptor_get_metal(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_get_d3d12:
+ * @self: a GPU device descriptor
+ *
+ * Reads the payload of a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_D3D12.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibreD3d12DeviceDescriptor* maplibre_gpu_device_descriptor_get_d3d12(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_get_wgl:
+ * @self: a GPU device descriptor
+ *
+ * Reads the payload of a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WGL.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibreWglContextDescriptor* maplibre_gpu_device_descriptor_get_wgl(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_get_egl:
+ * @self: a GPU device descriptor
+ *
+ * Reads the payload of a GPU device descriptor of the kind
+ * %MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_EGL.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibreEglContextDescriptor* maplibre_gpu_device_descriptor_get_egl(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_copy:
+ * @self: a GPU device descriptor
+ *
+ * Copies a GPU device descriptor.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreGpuDeviceDescriptor* maplibre_gpu_device_descriptor_copy(
+  const MapLibreGpuDeviceDescriptor* self
+);
+
+/**
+ * maplibre_gpu_device_descriptor_free:
+ * @self: a GPU device descriptor
+ *
+ * Frees a GPU device descriptor.
+ */
+void maplibre_gpu_device_descriptor_free(MapLibreGpuDeviceDescriptor* self);
+
+/**
+ * maplibre_gpu_device_wrap_options_new:
+ *
+ * Creates GPU device wrap options at their defaults, which its properties
+ * change.
+ *
+ * Returns: (transfer full): new GPU device wrap options
+ */
+MapLibreGpuDeviceWrapOptions* maplibre_gpu_device_wrap_options_new(void);
+
+/**
+ * maplibre_vulkan_device_context_get_context:
+ * @self: a Vulkan device context
+ *
+ * Reads the context of a Vulkan device context.
+ *
+ * Returns: (transfer none): the context
+ */
+const MapLibreVulkanContextDescriptor*
+maplibre_vulkan_device_context_get_context(
+  const MapLibreVulkanDeviceContext* self
+);
+
+/**
+ * maplibre_vulkan_device_context_copy:
+ * @self: a Vulkan device context
+ *
+ * Copies a Vulkan device context.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreVulkanDeviceContext* maplibre_vulkan_device_context_copy(
+  const MapLibreVulkanDeviceContext* self
+);
+
+/**
+ * maplibre_vulkan_device_context_free:
+ * @self: a Vulkan device context
+ *
+ * Frees a Vulkan device context.
+ */
+void maplibre_vulkan_device_context_free(MapLibreVulkanDeviceContext* self);
+
+/**
+ * maplibre_d3d12_device_context_get_device:
+ * @self: a D3D12 device context
+ *
+ * Reads the device of a D3D12 device context.
+ *
+ * The `ID3D12Device`.
+ *
+ * Returns: the device
+ */
+gpointer maplibre_d3d12_device_context_get_device(
+  const MapLibreD3d12DeviceContext* self
+);
+
+/**
+ * maplibre_d3d12_device_context_get_command_queue:
+ * @self: a D3D12 device context
+ *
+ * Reads the command queue of a D3D12 device context.
+ *
+ * The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT`, which sessions
+ * on the device submit to.
+ *
+ * Returns: the command queue
+ */
+gpointer maplibre_d3d12_device_context_get_command_queue(
+  const MapLibreD3d12DeviceContext* self
+);
+
+/**
+ * maplibre_d3d12_device_context_copy:
+ * @self: a D3D12 device context
+ *
+ * Copies a D3D12 device context.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreD3d12DeviceContext* maplibre_d3d12_device_context_copy(
+  const MapLibreD3d12DeviceContext* self
+);
+
+/**
+ * maplibre_d3d12_device_context_free:
+ * @self: a D3D12 device context
+ *
+ * Frees a D3D12 device context.
+ */
+void maplibre_d3d12_device_context_free(MapLibreD3d12DeviceContext* self);
 
 /**
  * maplibre_gpu_device_capabilities_get_backend:
@@ -16614,18 +17073,19 @@ gboolean maplibre_render_session_release_in_background(
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
  *
- * Gives the session a window, surface, or borrowed ring to render to in place
- * of its target, and resizes the map to it.
+ * Gives the session a window, surface, or ring to render to in place of its
+ * target, and resizes the map to it.
  *
  * Use it to give the session a target again after
  * [method@MapLibre.RenderSession.release_target_async], to move it to another
- * window or surface, or to give a borrowed ring new textures, such as of a new
- * size. The session renders to `target` with the device that it attached with.
- * Once the replacement completes, the session no longer uses the old target. A
- * borrowed ring takes only a ring of the kind it attached with, with as many
- * textures, with depth textures only when it attached with them, and with the
- * same formats, final layouts, and owner. Release every acquired frame of a
- * borrowed ring first.
+ * window or surface, or to give a ring new textures, such as of a new size. The
+ * session renders to `target` with the device that it attached with. Once the
+ * replacement completes, the session no longer uses the old target. A borrowed
+ * ring takes only a ring of the kind it attached with, with as many textures,
+ * with depth textures only when it attached with them, and with the same
+ * formats, final layouts, and owner. An exported ring takes only an exported
+ * ring of the kind it attached with, with as many textures, and allocates new
+ * ones of `target`'s size. Release every acquired frame of a ring first.
  * For a borrowed ring, the replacement completes with a
  * [struct@MapLibre.GpuSync]: wait for it before you reuse or destroy the
  * textures that the new ring doesn't have, as
@@ -16657,17 +17117,16 @@ void maplibre_render_session_set_target_async(
  * It sets @error to:
  *
  * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the target breaks a rule of its kind,
- *   when its size at the session's scale factor is too large, or when a
- *   borrowed ring gets more or fewer textures than it attached with, or depth
- *   textures but not one for each texture.
+ *   when its size at the session's scale factor is too large, when a ring gets
+ *   more or fewer textures than it attached with, when a borrowed ring gets
+ *   depth textures but not one for each texture, or when an exported ring gets
+ *   export kinds without its own.
  * - %MAPLIBRE_ERROR_INVALID_STATE when a window is minimized or has no client
- *   area, or while you hold one of a borrowed ring's acquired frames.
- * - %MAPLIBRE_ERROR_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring, when `target` is offscreen or an exported ring, when a
- *   session that presents gets a borrowed ring or a borrowed ring gets anything
- *   else, or when no backend of this build renders to the target's kind. An
- *   exported ring takes a new size from
- *   [method@MapLibre.RenderSession.resize_async] instead.
+ *   area, or while you hold one of a ring's acquired frames.
+ * - %MAPLIBRE_ERROR_UNSUPPORTED when the session renders offscreen, when
+ *   `target` is offscreen, when a session that presents gets a ring, a borrowed
+ *   ring gets anything else, or an exported ring gets anything else, or when no
+ *   backend of this build renders to the target's kind.
  * - %MAPLIBRE_ERROR_INVALID_STATE when a window was minimized or had no client
  *   area when the replacement ran.
  * - %MAPLIBRE_ERROR_UNSUPPORTED when the session's device can't render to
@@ -16809,8 +17268,9 @@ gchar* maplibre_render_session_get_failure(
  * It sets @error to:
  *
  * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the token is
- *   [const@MapLibre.FRAME_DEMAND_TOKEN_STILL_IMAGE], or the flags both force
- *   and wait for an update.
+ *   [const@MapLibre.FRAME_DEMAND_TOKEN_STILL_IMAGE] or
+ *   [const@MapLibre.FRAME_DEMAND_TOKEN_PACED], or the flags both force and wait
+ *   for an update.
  * - %MAPLIBRE_ERROR_TARGET_LOST when the session failed because it lost its
  *   target.
  * - %MAPLIBRE_ERROR_FAILED when the session failed for another reason.
@@ -16831,9 +17291,11 @@ gboolean maplibre_render_session_demand_frame(
  *
  * Paces the session's frames to the display.
  *
- * At the first display refresh after the session has something new to draw, the
- * library demands a frame without flags and with token 0, unless you demanded
- * one first. Each call replaces the session's pacing, which
+ * At the first display refresh after the session has something new to draw (or
+ * immediately when an update lands just after an active follow-up refresh), the
+ * library demands a frame without flags and with
+ * [const@MapLibre.FRAME_DEMAND_TOKEN_PACED], unless you demanded one first.
+ * Each call replaces the session's pacing, which
  * [method@MapLibre.RenderSession.stop_frame_pacing] stops. You can call it once
  * the attach call returns.
  * On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of
@@ -17018,8 +17480,7 @@ void maplibre_render_session_release_target_async(
  *
  * It sets @error to:
  *
- * - %MAPLIBRE_ERROR_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring.
+ * - %MAPLIBRE_ERROR_UNSUPPORTED when the session renders offscreen.
  * - %MAPLIBRE_ERROR_TARGET_LOST when the session loses its target before the
  *   release runs.
  * - %MAPLIBRE_ERROR_FAILED when the session can't submit its work on a borrowed
@@ -17311,7 +17772,9 @@ void maplibre_render_abandon_result_free(MapLibreRenderAbandonResult* self);
 /**
  * maplibre_frame_demand_new:
  * @flags: the flags
- * @token: A value of your choice that the demand's frame result carries.
+ * @token: A value of your choice that the demand's frame result carries,
+ *   other than [const@MapLibre.FRAME_DEMAND_TOKEN_STILL_IMAGE] and
+ *   [const@MapLibre.FRAME_DEMAND_TOKEN_PACED].
  * @error: return location for a #GError, or %NULL
  *
  * Creates a frame demand.
@@ -17340,7 +17803,9 @@ MapLibreFrameDemandFlags maplibre_frame_demand_get_flags(
  *
  * Reads the token of a frame demand.
  *
- * A value of your choice that the demand's frame result carries.
+ * A value of your choice that the demand's frame result carries, other than
+ * [const@MapLibre.FRAME_DEMAND_TOKEN_STILL_IMAGE] and
+ * [const@MapLibre.FRAME_DEMAND_TOKEN_PACED].
  *
  * Returns: the token
  */
@@ -17392,6 +17857,11 @@ MapLibreRenderResult maplibre_render_frame_result_get_disposition(
  * @self: a render frame result
  *
  * Reads the token of a render frame result.
+ *
+ * The token of your demand, [const@MapLibre.FRAME_DEMAND_TOKEN_PACED] for a
+ * demand of the session's frame pacing, or
+ * [const@MapLibre.FRAME_DEMAND_TOKEN_STILL_IMAGE] for the session's demand of a
+ * still image.
  *
  * Returns: the token
  */
@@ -17758,6 +18228,26 @@ MapLibreAcquiredFrameView* maplibre_acquired_frame_view_begin(
 );
 
 /**
+ * maplibre_acquired_frame_get_info:
+ * @self: an acquired frame
+ * @error: return location for a #GError, or %NULL
+ *
+ * Reads the size, scale factor, and ring slot of the frame's texture.
+ *
+ * It succeeds until you release or discard the frame, whatever the session's
+ * state.
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_UNSUPPORTED when the frame has no texture.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreAcquiredFrameInfo* maplibre_acquired_frame_get_info(
+  MapLibreAcquiredFrame* self, GError** error
+);
+
+/**
  * maplibre_acquired_frame_get_metal_texture:
  * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
@@ -17798,10 +18288,14 @@ MapLibreMetalTextureFrame* maplibre_acquired_frame_get_metal_texture(
  *
  * It gets a borrowed ring's image, or an exported ring's on a Vulkan device:
  * the image whose memory the ring shares, and the frame's depth image with
- * [property@MapLibre.RenderSessionAttachOptions:keep-depth]. An exported ring's
- * frame releases them to `VK_QUEUE_FAMILY_EXTERNAL`, so acquire them from
- * there. Wait for [method@MapLibre.AcquiredFrame.get_producer_sync] before you
- * use them.
+ * [property@MapLibre.RenderSessionAttachOptions:keep-depth]. A borrowed ring's
+ * frame leaves them with the queue family that its
+ * [enum@MapLibre.VulkanImageOwner] names. An exported ring's frame releases
+ * them to `VK_QUEUE_FAMILY_FOREIGN_EXT` for Android hardware buffers, and for
+ * dmabufs on a device with `VK_EXT_queue_family_foreign`, and to
+ * `VK_QUEUE_FAMILY_EXTERNAL` otherwise. Acquire them from that queue family.
+ * Wait for [method@MapLibre.AcquiredFrame.get_producer_sync] before you use
+ * them.
  * The image, view, and device stay valid until you release or discard the
  * frame, or the session is abandoned or disposed. A view from
  * [method@MapLibre.AcquiredFrame.view_begin] keeps them valid until it ends.
@@ -17829,14 +18323,14 @@ MapLibreVulkanTextureFrame* maplibre_acquired_frame_get_vulkan_texture(
  *
  * Gets the OpenGL texture of the frame.
  *
- * It gets a borrowed ring's texture, or an exported ring's on an OpenGL device:
- * the texture of the dmabuf that [method@MapLibre.AcquiredFrame.get_dma_buf]
- * gets, and the frame's depth texture with
+ * It gets a borrowed ring's texture, or an exported ring's on an OpenGL device
+ * whose shared memory stays bound as an OpenGL texture while acquired (a dmabuf
+ * or an Android hardware buffer), and the frame's depth texture with
  * [property@MapLibre.RenderSessionAttachOptions:keep-depth], in the device's
  * share group. An exported ring's textures hold the frame upside down from
- * OpenGL's rows, top row first, as a dmabuf's readers take it, so negate clip y
- * to draw into them. Wait for [method@MapLibre.AcquiredFrame.get_producer_sync]
- * before you use them.
+ * OpenGL's rows, top row first, as the exported buffer's readers take it, so
+ * negate clip y to draw into them. Wait for
+ * [method@MapLibre.AcquiredFrame.get_producer_sync] before you use them.
  * The textures stay valid until you release or discard the frame, or the
  * session is abandoned or disposed. A view from
  * [method@MapLibre.AcquiredFrame.view_begin] keeps them valid until it ends.
@@ -17844,7 +18338,8 @@ MapLibreVulkanTextureFrame* maplibre_acquired_frame_get_vulkan_texture(
  * It sets @error to:
  *
  * - %MAPLIBRE_ERROR_UNSUPPORTED when the frame's texture is of a different
- *   render backend.
+ *   render backend, or for a DXGI exported ring on Windows: read it with
+ *   [method@MapLibre.AcquiredFrame.get_dxgi_shared_texture] instead.
  * - %MAPLIBRE_ERROR_TARGET_LOST when the session failed, or you detached,
  *   abandoned, or disposed it.
  *
@@ -18426,106 +18921,6 @@ MapLibreEglContextDescriptor* maplibre_egl_context_descriptor_copy(
  * Frees an EGL context descriptor.
  */
 void maplibre_egl_context_descriptor_free(MapLibreEglContextDescriptor* self);
-
-/**
- * maplibre_open_gl_context_descriptor_new_wgl:
- * @wgl: A WGL context, on Windows.
- * @error: return location for a #GError, or %NULL
- *
- * Creates an OpenGL context descriptor of the kind
- * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WGL.
- *
- * A WGL context, on Windows.
- *
- * Only on Windows. Elsewhere, it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
- *
- * Returns: (transfer full): a new OpenGL context descriptor
- */
-MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_wgl(
-  const MapLibreWglContextDescriptor* wgl, GError** error
-);
-
-/**
- * maplibre_open_gl_context_descriptor_new_egl:
- * @egl: An EGL context.
- * @error: return location for a #GError, or %NULL
- *
- * Creates an OpenGL context descriptor of the kind
- * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_EGL.
- *
- * An EGL context.
- *
- * Only on Android, FreeBSD, Linux, macOS and OpenHarmony. Elsewhere, it fails
- * with %MAPLIBRE_ERROR_UNSUPPORTED.
- *
- * Returns: (transfer full): a new OpenGL context descriptor
- */
-MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_egl(
-  const MapLibreEglContextDescriptor* egl, GError** error
-);
-
-/**
- * maplibre_open_gl_context_descriptor_get_kind:
- * @self: an OpenGL context descriptor
- *
- * Reads the kind of an OpenGL context descriptor.
- *
- * Returns: the kind of @self
- */
-MapLibreOpenGlContextDescriptorKind
-maplibre_open_gl_context_descriptor_get_kind(
-  const MapLibreOpenGlContextDescriptor* self
-);
-
-/**
- * maplibre_open_gl_context_descriptor_get_wgl:
- * @self: an OpenGL context descriptor
- *
- * Reads the payload of an OpenGL context descriptor of the kind
- * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WGL.
- *
- * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
- *   another kind
- */
-const MapLibreWglContextDescriptor* maplibre_open_gl_context_descriptor_get_wgl(
-  const MapLibreOpenGlContextDescriptor* self
-);
-
-/**
- * maplibre_open_gl_context_descriptor_get_egl:
- * @self: an OpenGL context descriptor
- *
- * Reads the payload of an OpenGL context descriptor of the kind
- * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_EGL.
- *
- * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
- *   another kind
- */
-const MapLibreEglContextDescriptor* maplibre_open_gl_context_descriptor_get_egl(
-  const MapLibreOpenGlContextDescriptor* self
-);
-
-/**
- * maplibre_open_gl_context_descriptor_copy:
- * @self: an OpenGL context descriptor
- *
- * Copies an OpenGL context descriptor.
- *
- * Returns: (transfer full): a copy of @self
- */
-MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_copy(
-  const MapLibreOpenGlContextDescriptor* self
-);
-
-/**
- * maplibre_open_gl_context_descriptor_free:
- * @self: an OpenGL context descriptor
- *
- * Frees an OpenGL context descriptor.
- */
-void maplibre_open_gl_context_descriptor_free(
-  MapLibreOpenGlContextDescriptor* self
-);
 
 /**
  * maplibre_render_target_new_offscreen:
@@ -24492,54 +24887,81 @@ GVariant* maplibre_style_expression_evaluate(
 );
 
 /**
- * maplibre_metal_texture_frame_get_width:
- * @self: a Metal texture frame
+ * maplibre_acquired_frame_info_get_width:
+ * @self: an acquired frame info
  *
- * Reads the width of a Metal texture frame.
+ * Reads the width of an acquired frame info.
+ *
+ * The texture's width in pixels.
  *
  * Returns: the width
  */
-guint32 maplibre_metal_texture_frame_get_width(
-  const MapLibreMetalTextureFrame* self
+guint32 maplibre_acquired_frame_info_get_width(
+  const MapLibreAcquiredFrameInfo* self
 );
 
 /**
- * maplibre_metal_texture_frame_get_height:
- * @self: a Metal texture frame
+ * maplibre_acquired_frame_info_get_height:
+ * @self: an acquired frame info
  *
- * Reads the height of a Metal texture frame.
+ * Reads the height of an acquired frame info.
+ *
+ * The texture's height in pixels.
  *
  * Returns: the height
  */
-guint32 maplibre_metal_texture_frame_get_height(
-  const MapLibreMetalTextureFrame* self
+guint32 maplibre_acquired_frame_info_get_height(
+  const MapLibreAcquiredFrameInfo* self
 );
 
 /**
- * maplibre_metal_texture_frame_get_scale_factor:
- * @self: a Metal texture frame
+ * maplibre_acquired_frame_info_get_scale_factor:
+ * @self: an acquired frame info
  *
- * Reads the scale factor of a Metal texture frame.
+ * Reads the scale factor of an acquired frame info.
+ *
+ * The map's scale factor in the frame.
  *
  * Returns: the scale factor
  */
-gdouble maplibre_metal_texture_frame_get_scale_factor(
-  const MapLibreMetalTextureFrame* self
+gdouble maplibre_acquired_frame_info_get_scale_factor(
+  const MapLibreAcquiredFrameInfo* self
 );
 
 /**
- * maplibre_metal_texture_frame_get_slot:
- * @self: a Metal texture frame
+ * maplibre_acquired_frame_info_get_slot:
+ * @self: an acquired frame info
  *
- * Reads the slot of a Metal texture frame.
+ * Reads the slot of an acquired frame info.
  *
- * The texture's index in the descriptor's `textures`.
+ * The texture's index in its ring: in a borrowed ring's descriptor's
+ * `textures`, or among an exported ring's textures.
  *
  * Returns: the slot
  */
-guint32 maplibre_metal_texture_frame_get_slot(
-  const MapLibreMetalTextureFrame* self
+guint32 maplibre_acquired_frame_info_get_slot(
+  const MapLibreAcquiredFrameInfo* self
 );
+
+/**
+ * maplibre_acquired_frame_info_copy:
+ * @self: an acquired frame info
+ *
+ * Copies an acquired frame info.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibreAcquiredFrameInfo* maplibre_acquired_frame_info_copy(
+  const MapLibreAcquiredFrameInfo* self
+);
+
+/**
+ * maplibre_acquired_frame_info_free:
+ * @self: an acquired frame info
+ *
+ * Frees an acquired frame info.
+ */
+void maplibre_acquired_frame_info_free(MapLibreAcquiredFrameInfo* self);
 
 /**
  * maplibre_metal_texture_frame_get_texture:
@@ -24630,56 +25052,6 @@ MapLibreMetalTextureFrame* maplibre_metal_texture_frame_copy(
  * Frees a Metal texture frame.
  */
 void maplibre_metal_texture_frame_free(MapLibreMetalTextureFrame* self);
-
-/**
- * maplibre_vulkan_texture_frame_get_width:
- * @self: a Vulkan texture frame
- *
- * Reads the width of a Vulkan texture frame.
- *
- * Returns: the width
- */
-guint32 maplibre_vulkan_texture_frame_get_width(
-  const MapLibreVulkanTextureFrame* self
-);
-
-/**
- * maplibre_vulkan_texture_frame_get_height:
- * @self: a Vulkan texture frame
- *
- * Reads the height of a Vulkan texture frame.
- *
- * Returns: the height
- */
-guint32 maplibre_vulkan_texture_frame_get_height(
-  const MapLibreVulkanTextureFrame* self
-);
-
-/**
- * maplibre_vulkan_texture_frame_get_scale_factor:
- * @self: a Vulkan texture frame
- *
- * Reads the scale factor of a Vulkan texture frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_vulkan_texture_frame_get_scale_factor(
-  const MapLibreVulkanTextureFrame* self
-);
-
-/**
- * maplibre_vulkan_texture_frame_get_slot:
- * @self: a Vulkan texture frame
- *
- * Reads the slot of a Vulkan texture frame.
- *
- * The image's index in the descriptor's `textures`.
- *
- * Returns: the slot
- */
-guint32 maplibre_vulkan_texture_frame_get_slot(
-  const MapLibreVulkanTextureFrame* self
-);
 
 /**
  * maplibre_vulkan_texture_frame_get_image:
@@ -24828,56 +25200,6 @@ MapLibreVulkanTextureFrame* maplibre_vulkan_texture_frame_copy(
 void maplibre_vulkan_texture_frame_free(MapLibreVulkanTextureFrame* self);
 
 /**
- * maplibre_open_gl_texture_frame_get_width:
- * @self: an OpenGL texture frame
- *
- * Reads the width of an OpenGL texture frame.
- *
- * Returns: the width
- */
-guint32 maplibre_open_gl_texture_frame_get_width(
-  const MapLibreOpenGlTextureFrame* self
-);
-
-/**
- * maplibre_open_gl_texture_frame_get_height:
- * @self: an OpenGL texture frame
- *
- * Reads the height of an OpenGL texture frame.
- *
- * Returns: the height
- */
-guint32 maplibre_open_gl_texture_frame_get_height(
-  const MapLibreOpenGlTextureFrame* self
-);
-
-/**
- * maplibre_open_gl_texture_frame_get_scale_factor:
- * @self: an OpenGL texture frame
- *
- * Reads the scale factor of an OpenGL texture frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_open_gl_texture_frame_get_scale_factor(
-  const MapLibreOpenGlTextureFrame* self
-);
-
-/**
- * maplibre_open_gl_texture_frame_get_slot:
- * @self: an OpenGL texture frame
- *
- * Reads the slot of an OpenGL texture frame.
- *
- * The texture's index in the descriptor's `textures`.
- *
- * Returns: the slot
- */
-guint32 maplibre_open_gl_texture_frame_get_slot(
-  const MapLibreOpenGlTextureFrame* self
-);
-
-/**
  * maplibre_open_gl_texture_frame_get_texture:
  * @self: an OpenGL texture frame
  *
@@ -24951,52 +25273,6 @@ MapLibreOpenGlTextureFrame* maplibre_open_gl_texture_frame_copy(
 void maplibre_open_gl_texture_frame_free(MapLibreOpenGlTextureFrame* self);
 
 /**
- * maplibre_io_surface_frame_get_width:
- * @self: an IOSurface frame
- *
- * Reads the width of an IOSurface frame.
- *
- * Returns: the width
- */
-guint32 maplibre_io_surface_frame_get_width(const MapLibreIoSurfaceFrame* self);
-
-/**
- * maplibre_io_surface_frame_get_height:
- * @self: an IOSurface frame
- *
- * Reads the height of an IOSurface frame.
- *
- * Returns: the height
- */
-guint32 maplibre_io_surface_frame_get_height(
-  const MapLibreIoSurfaceFrame* self
-);
-
-/**
- * maplibre_io_surface_frame_get_scale_factor:
- * @self: an IOSurface frame
- *
- * Reads the scale factor of an IOSurface frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_io_surface_frame_get_scale_factor(
-  const MapLibreIoSurfaceFrame* self
-);
-
-/**
- * maplibre_io_surface_frame_get_slot:
- * @self: an IOSurface frame
- *
- * Reads the slot of an IOSurface frame.
- *
- * The surface's index in the ring.
- *
- * Returns: the slot
- */
-guint32 maplibre_io_surface_frame_get_slot(const MapLibreIoSurfaceFrame* self);
-
-/**
  * maplibre_io_surface_frame_get_surface:
  * @self: an IOSurface frame
  *
@@ -25049,50 +25325,6 @@ MapLibreDmaBufPlane* maplibre_dma_buf_plane_copy(
  * Frees a DMA-BUF plane.
  */
 void maplibre_dma_buf_plane_free(MapLibreDmaBufPlane* self);
-
-/**
- * maplibre_dma_buf_frame_get_width:
- * @self: a DMA-BUF frame
- *
- * Reads the width of a DMA-BUF frame.
- *
- * Returns: the width
- */
-guint32 maplibre_dma_buf_frame_get_width(const MapLibreDmaBufFrame* self);
-
-/**
- * maplibre_dma_buf_frame_get_height:
- * @self: a DMA-BUF frame
- *
- * Reads the height of a DMA-BUF frame.
- *
- * Returns: the height
- */
-guint32 maplibre_dma_buf_frame_get_height(const MapLibreDmaBufFrame* self);
-
-/**
- * maplibre_dma_buf_frame_get_scale_factor:
- * @self: a DMA-BUF frame
- *
- * Reads the scale factor of a DMA-BUF frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_dma_buf_frame_get_scale_factor(
-  const MapLibreDmaBufFrame* self
-);
-
-/**
- * maplibre_dma_buf_frame_get_slot:
- * @self: a DMA-BUF frame
- *
- * Reads the slot of a DMA-BUF frame.
- *
- * The buffer's index in the ring.
- *
- * Returns: the slot
- */
-guint32 maplibre_dma_buf_frame_get_slot(const MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_dma_buf_frame_get_fourcc:
@@ -25152,56 +25384,6 @@ MapLibreDmaBufFrame* maplibre_dma_buf_frame_copy(
 void maplibre_dma_buf_frame_free(MapLibreDmaBufFrame* self);
 
 /**
- * maplibre_android_hardware_buffer_frame_get_width:
- * @self: an Android hardware buffer frame
- *
- * Reads the width of an Android hardware buffer frame.
- *
- * Returns: the width
- */
-guint32 maplibre_android_hardware_buffer_frame_get_width(
-  const MapLibreAndroidHardwareBufferFrame* self
-);
-
-/**
- * maplibre_android_hardware_buffer_frame_get_height:
- * @self: an Android hardware buffer frame
- *
- * Reads the height of an Android hardware buffer frame.
- *
- * Returns: the height
- */
-guint32 maplibre_android_hardware_buffer_frame_get_height(
-  const MapLibreAndroidHardwareBufferFrame* self
-);
-
-/**
- * maplibre_android_hardware_buffer_frame_get_scale_factor:
- * @self: an Android hardware buffer frame
- *
- * Reads the scale factor of an Android hardware buffer frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_android_hardware_buffer_frame_get_scale_factor(
-  const MapLibreAndroidHardwareBufferFrame* self
-);
-
-/**
- * maplibre_android_hardware_buffer_frame_get_slot:
- * @self: an Android hardware buffer frame
- *
- * Reads the slot of an Android hardware buffer frame.
- *
- * The buffer's index in the ring.
- *
- * Returns: the slot
- */
-guint32 maplibre_android_hardware_buffer_frame_get_slot(
-  const MapLibreAndroidHardwareBufferFrame* self
-);
-
-/**
  * maplibre_android_hardware_buffer_frame_get_buffer:
  * @self: an Android hardware buffer frame
  *
@@ -25235,56 +25417,6 @@ MapLibreAndroidHardwareBufferFrame* maplibre_android_hardware_buffer_frame_copy(
  */
 void maplibre_android_hardware_buffer_frame_free(
   MapLibreAndroidHardwareBufferFrame* self
-);
-
-/**
- * maplibre_d3d12_texture_frame_get_width:
- * @self: a D3D12 texture frame
- *
- * Reads the width of a D3D12 texture frame.
- *
- * Returns: the width
- */
-guint32 maplibre_d3d12_texture_frame_get_width(
-  const MapLibreD3d12TextureFrame* self
-);
-
-/**
- * maplibre_d3d12_texture_frame_get_height:
- * @self: a D3D12 texture frame
- *
- * Reads the height of a D3D12 texture frame.
- *
- * Returns: the height
- */
-guint32 maplibre_d3d12_texture_frame_get_height(
-  const MapLibreD3d12TextureFrame* self
-);
-
-/**
- * maplibre_d3d12_texture_frame_get_scale_factor:
- * @self: a D3D12 texture frame
- *
- * Reads the scale factor of a D3D12 texture frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_d3d12_texture_frame_get_scale_factor(
-  const MapLibreD3d12TextureFrame* self
-);
-
-/**
- * maplibre_d3d12_texture_frame_get_slot:
- * @self: a D3D12 texture frame
- *
- * Reads the slot of a D3D12 texture frame.
- *
- * The texture's index in the descriptor's `textures`, or in the ring.
- *
- * Returns: the slot
- */
-guint32 maplibre_d3d12_texture_frame_get_slot(
-  const MapLibreD3d12TextureFrame* self
 );
 
 /**
@@ -25406,56 +25538,6 @@ MapLibreD3d12TextureFrame* maplibre_d3d12_texture_frame_copy(
 void maplibre_d3d12_texture_frame_free(MapLibreD3d12TextureFrame* self);
 
 /**
- * maplibre_dxgi_shared_texture_frame_get_width:
- * @self: a DXGI shared texture frame
- *
- * Reads the width of a DXGI shared texture frame.
- *
- * Returns: the width
- */
-guint32 maplibre_dxgi_shared_texture_frame_get_width(
-  const MapLibreDxgiSharedTextureFrame* self
-);
-
-/**
- * maplibre_dxgi_shared_texture_frame_get_height:
- * @self: a DXGI shared texture frame
- *
- * Reads the height of a DXGI shared texture frame.
- *
- * Returns: the height
- */
-guint32 maplibre_dxgi_shared_texture_frame_get_height(
-  const MapLibreDxgiSharedTextureFrame* self
-);
-
-/**
- * maplibre_dxgi_shared_texture_frame_get_scale_factor:
- * @self: a DXGI shared texture frame
- *
- * Reads the scale factor of a DXGI shared texture frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_dxgi_shared_texture_frame_get_scale_factor(
-  const MapLibreDxgiSharedTextureFrame* self
-);
-
-/**
- * maplibre_dxgi_shared_texture_frame_get_slot:
- * @self: a DXGI shared texture frame
- *
- * Reads the slot of a DXGI shared texture frame.
- *
- * The texture's index in the ring.
- *
- * Returns: the slot
- */
-guint32 maplibre_dxgi_shared_texture_frame_get_slot(
-  const MapLibreDxgiSharedTextureFrame* self
-);
-
-/**
  * maplibre_dxgi_shared_texture_frame_get_format:
  * @self: a DXGI shared texture frame
  *
@@ -25504,50 +25586,6 @@ MapLibreDxgiSharedTextureFrame* maplibre_dxgi_shared_texture_frame_copy(
 void maplibre_dxgi_shared_texture_frame_free(
   MapLibreDxgiSharedTextureFrame* self
 );
-
-/**
- * maplibre_opaque_fd_frame_get_width:
- * @self: an opaque FD frame
- *
- * Reads the width of an opaque FD frame.
- *
- * Returns: the width
- */
-guint32 maplibre_opaque_fd_frame_get_width(const MapLibreOpaqueFdFrame* self);
-
-/**
- * maplibre_opaque_fd_frame_get_height:
- * @self: an opaque FD frame
- *
- * Reads the height of an opaque FD frame.
- *
- * Returns: the height
- */
-guint32 maplibre_opaque_fd_frame_get_height(const MapLibreOpaqueFdFrame* self);
-
-/**
- * maplibre_opaque_fd_frame_get_scale_factor:
- * @self: an opaque FD frame
- *
- * Reads the scale factor of an opaque FD frame.
- *
- * Returns: the scale factor
- */
-gdouble maplibre_opaque_fd_frame_get_scale_factor(
-  const MapLibreOpaqueFdFrame* self
-);
-
-/**
- * maplibre_opaque_fd_frame_get_slot:
- * @self: an opaque FD frame
- *
- * Reads the slot of an opaque FD frame.
- *
- * The texture's index in the ring.
- *
- * Returns: the slot
- */
-guint32 maplibre_opaque_fd_frame_get_slot(const MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_frame_get_fd:
@@ -25824,28 +25862,42 @@ maplibre_render_target_open_gl_supported_context_providers(void);
 /**
  * maplibre_runtime_get_network_status:
  *
- * Reads whether the library may use the network.
+ * Reads whether the library may currently use the network.
+ *
+ * In %MAPLIBRE_NETWORK_MODE_AUTOMATIC, it's the operating system's latest
+ * reachability while a runtime is alive, and %MAPLIBRE_NETWORK_STATUS_ONLINE
+ * otherwise.
  *
  * Returns: the result
  */
 MapLibreNetworkStatus maplibre_runtime_get_network_status(void);
 
 /**
- * maplibre_runtime_set_network_status:
- * @status: the status
+ * maplibre_runtime_get_network_mode:
+ *
+ * Reads how the library decides whether it may use the network.
+ *
+ * Returns: the result
+ */
+MapLibreNetworkMode maplibre_runtime_get_network_mode(void);
+
+/**
+ * maplibre_runtime_set_network_mode:
+ * @mode: the mode
  * @error: return location for a #GError, or %NULL
  *
- * Tells the library whether it may use the network.
+ * Sets how the library decides whether it may use the network.
  *
- * While the status is %MAPLIBRE_NETWORK_STATUS_OFFLINE, the library starts no
- * network requests. The requests that wait start when the status returns to
- * %MAPLIBRE_NETWORK_STATUS_ONLINE. The status starts as online and applies to
- * every runtime in the process.
+ * The mode starts as %MAPLIBRE_NETWORK_MODE_AUTOMATIC and applies to every
+ * runtime in the process. While the status is %MAPLIBRE_NETWORK_STATUS_OFFLINE,
+ * the library starts no network requests. The requests that wait retry when the
+ * status returns to %MAPLIBRE_NETWORK_STATUS_ONLINE or the active network path
+ * changes.
  *
  * Returns: %TRUE when the call succeeded
  */
-gboolean maplibre_runtime_set_network_status(
-  MapLibreNetworkStatus status, GError** error
+gboolean maplibre_runtime_set_network_mode(
+  MapLibreNetworkMode mode, GError** error
 );
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
@@ -25869,6 +25921,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreGestureDragDecision, maplibre_gesture_drag_decision_free
 )
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibreGestureConfirmTap, maplibre_gesture_confirm_tap_free
+)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreGestureInput, maplibre_gesture_input_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreGestureTap, maplibre_gesture_tap_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
@@ -25882,6 +25937,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreGestureResult, maplibre_gesture_result_free
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibreVulkanContextDescriptor, maplibre_vulkan_context_descriptor_free
+)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreVulkanDeviceDescriptor, maplibre_vulkan_device_descriptor_free
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
@@ -25889,6 +25947,15 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreD3d12DeviceDescriptor, maplibre_d3d12_device_descriptor_free
+)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibreGpuDeviceDescriptor, maplibre_gpu_device_descriptor_free
+)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibreVulkanDeviceContext, maplibre_vulkan_device_context_free
+)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibreD3d12DeviceContext, maplibre_d3d12_device_context_free
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreGpuDeviceCapabilities, maplibre_gpu_device_capabilities_free
@@ -26018,9 +26085,6 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreEglContextDescriptor, maplibre_egl_context_descriptor_free
-)
-G_DEFINE_AUTOPTR_CLEANUP_FUNC(
-  MapLibreOpenGlContextDescriptor, maplibre_open_gl_context_descriptor_free
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibreRenderTarget, maplibre_render_target_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
@@ -26194,6 +26258,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreStyleExpressionInfo, maplibre_style_expression_info_free
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibreAcquiredFrameInfo, maplibre_acquired_frame_info_free
+)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreMetalTextureFrame, maplibre_metal_texture_frame_free
 )
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
@@ -26229,7 +26296,7 @@ G_END_DECLS
 /*
  * Left out of the binding, with the reason:
  *
- * - web_gpu_device_descriptor: its field `device` is a web host's object,
+ * - web_gpu_context_descriptor: its field `device` is a web host's object,
  *   which the GObject emitter generates no form for yet
  * - plugin_web_module: its field `module` is a web host's object, which the
  *   GObject emitter generates no form for yet
@@ -26251,12 +26318,15 @@ G_END_DECLS
  *   the GObject emitter generates no form for yet
  * - web_gl_texture_frame: its field `texture` is a web host's object, which
  *   the GObject emitter generates no form for yet
+ * - gpu_device_descriptor.web_gl: its payload is `web_gl_context_descriptor`,
+ *   whose field `context` is a web host's object, which the GObject emitter
+ *   generates no form for yet
+ * - gpu_device_descriptor.web_gpu: its payload is
+ *   `web_gpu_context_descriptor`, whose field `device` is a web host's object,
+ *   which the GObject emitter generates no form for yet
  * - plugin_module.web_module: its payload is `plugin_web_module`, whose field
  *   `module` is a web host's object, which the GObject emitter generates no
  *   form for yet
- * - open_gl_context_descriptor.web_gl: its payload is
- *   `web_gl_context_descriptor`, whose field `context` is a web host's object,
- *   which the GObject emitter generates no form for yet
  * - render_target.web_gpu_borrowed_textures: its payload is
  *   `web_gpu_borrowed_textures_target`, whose field `textures` is
  *   `web_gpu_borrowed_texture`, whose field `texture` is a web host's object,
@@ -26267,9 +26337,6 @@ G_END_DECLS
  * - render_target.web_gl_borrowed_textures: its payload is
  *   `web_gl_borrowed_textures_target`, whose field `textures` is
  *   `web_gl_borrowed_texture`, whose field `texture` is a web host's object,
- *   which the GObject emitter generates no form for yet
- * - gpu_device.wrap_web_gpu: its parameter `descriptor` is
- *   `web_gpu_device_descriptor`, whose field `device` is a web host's object,
  *   which the GObject emitter generates no form for yet
  * - acquired_frame.get_web_gl_texture: its result is `web_gl_texture_frame`,
  *   whose field `texture` is a web host's object, which the GObject emitter

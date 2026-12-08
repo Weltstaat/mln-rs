@@ -23,6 +23,22 @@
 extern "C" {
 #endif
 
+/** The texture of an acquired frame, whatever its render backend. */
+typedef struct mln_acquired_frame_info {
+  uint32_t size;
+  /** The texture's width in pixels. */
+  uint32_t width;
+  /** The texture's height in pixels. */
+  uint32_t height;
+  /** The map's scale factor in the frame. */
+  double scale_factor;
+  /**
+   * The texture's index in its ring: in a borrowed ring's descriptor's
+   * `textures`, or among an exported ring's textures.
+   */
+  uint32_t slot;
+} mln_acquired_frame_info;
+
 /**
  * The Metal texture of an acquired frame.
  *
@@ -33,11 +49,6 @@ extern "C" {
  */
 typedef struct mln_metal_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the descriptor's `textures`. */
-  uint32_t slot;
   /** The `MTLTexture`. */
   void* texture;
   /** The texture's `MTLDevice`. */
@@ -58,11 +69,6 @@ typedef struct mln_metal_texture_frame {
  */
 typedef struct mln_vulkan_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The image's index in the descriptor's `textures`. */
-  uint32_t slot;
   /** The `VkImage`. */
   mln_vulkan_non_dispatchable_handle image;
   /** The `VkImageView`. */
@@ -91,11 +97,6 @@ typedef struct mln_vulkan_texture_frame {
  */
 typedef struct mln_web_gpu_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the descriptor's `textures`. */
-  uint32_t slot;
   /** The `GPUTexture`. */
   mln_web_object texture;
   /** The texture's `GPUDevice`. */
@@ -116,11 +117,6 @@ typedef struct mln_web_gpu_texture_frame {
  */
 typedef struct mln_open_gl_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the descriptor's `textures`. */
-  uint32_t slot;
   uint32_t texture;
   uint32_t target;
   /** The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil. */
@@ -140,11 +136,6 @@ typedef struct mln_open_gl_texture_frame {
  */
 typedef struct mln_web_gl_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the descriptor's `textures`. */
-  uint32_t slot;
   /** The `WebGLTexture`. */
   mln_web_object texture;
   /** The texture's target (`GL_TEXTURE_2D`). */
@@ -156,11 +147,6 @@ typedef struct mln_web_gl_texture_frame {
 /** The IOSurface of an exported ring's acquired frame. */
 typedef struct mln_io_surface_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The surface's index in the ring. */
-  uint32_t slot;
   /** The `IOSurfaceRef`. */
   void* surface;
 } mln_io_surface_frame;
@@ -181,11 +167,6 @@ typedef struct mln_dma_buf_plane {
 /** The dmabuf of an exported ring's acquired frame. */
 typedef struct mln_dma_buf_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The buffer's index in the ring. */
-  uint32_t slot;
   uint32_t fourcc;
   uint64_t modifier;
   /**
@@ -200,11 +181,6 @@ typedef struct mln_dma_buf_frame {
 /** The Android hardware buffer of an exported ring's acquired frame. */
 typedef struct mln_android_hardware_buffer_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The buffer's index in the ring. */
-  uint32_t slot;
   /** The `AHardwareBuffer*`. */
   void* buffer;
 } mln_android_hardware_buffer_frame;
@@ -217,11 +193,6 @@ typedef struct mln_android_hardware_buffer_frame {
  */
 typedef struct mln_d3d12_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the descriptor's `textures`, or in the ring. */
-  uint32_t slot;
   /** The `ID3D12Resource`. */
   void* resource;
   /** The resource's `ID3D12Device`. */
@@ -241,11 +212,6 @@ typedef struct mln_d3d12_texture_frame {
 /** The DXGI shared texture of an exported ring's acquired frame. */
 typedef struct mln_dxgi_shared_texture_frame {
   uint32_t size;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the ring. */
-  uint32_t slot;
   /** The texture's `DXGI_FORMAT`. */
   uint32_t format;
   /** The texture's shared NT `HANDLE`. */
@@ -304,11 +270,6 @@ typedef uint32_t mln_opaque_fd_frame_fields;
 typedef struct mln_opaque_fd_frame {
   uint32_t size;
   mln_opaque_fd_frame_fields fields;
-  uint32_t width;
-  uint32_t height;
-  double scale_factor;
-  /** The texture's index in the ring. */
-  uint32_t slot;
   /** The file descriptor of the image's memory. */
   int32_t fd;
   /** The size of the memory in bytes. */
@@ -357,6 +318,20 @@ MLN_API mln_status mln_render_session_read_texture(
 ) MLN_NOEXCEPT;
 
 /**
+ * Reads the size, scale factor, and ring slot of the frame's texture.
+ *
+ * It succeeds until you release or discard the frame, whatever the session's
+ * state.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED when the frame has no texture.
+ */
+MLN_API mln_status mln_acquired_frame_get_info(
+  mln_acquired_frame frame, mln_acquired_frame_info* out_info,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
  * Gets the Metal texture of the frame.
  *
  * It gets a borrowed ring's texture, or an exported ring's on a Metal device:
@@ -388,9 +363,13 @@ MLN_API mln_status mln_acquired_frame_get_metal_texture(
  *
  * It gets a borrowed ring's image, or an exported ring's on a Vulkan device:
  * the image whose memory the ring shares, and the frame's depth image with
- * mln_render_session_attach_options.keep_depth. An exported ring's frame
- * releases them to `VK_QUEUE_FAMILY_EXTERNAL`, so acquire them from there. Wait
- * for mln_acquired_frame_get_producer_sync() before you use them.
+ * mln_render_session_attach_options.keep_depth. A borrowed ring's frame leaves
+ * them with the queue family that its mln_vulkan_image_owner names. An exported
+ * ring's frame releases them to `VK_QUEUE_FAMILY_FOREIGN_EXT` for Android
+ * hardware buffers, and for dmabufs on a device with
+ * `VK_EXT_queue_family_foreign`, and to `VK_QUEUE_FAMILY_EXTERNAL` otherwise.
+ * Acquire them from that queue family. Wait for
+ * mln_acquired_frame_get_producer_sync() before you use them.
  *
  * The image, view, and device stay valid until you release or discard the
  * frame, or the session is abandoned or disposed. A view from
@@ -413,13 +392,14 @@ MLN_API mln_status mln_acquired_frame_get_vulkan_texture(
 /**
  * Gets the OpenGL texture of the frame.
  *
- * It gets a borrowed ring's texture, or an exported ring's on an OpenGL device:
- * the texture of the dmabuf that mln_acquired_frame_get_dma_buf() gets, and the
- * frame's depth texture with mln_render_session_attach_options.keep_depth, in
- * the device's share group. An exported ring's textures hold the frame upside
- * down from OpenGL's rows, top row first, as a dmabuf's readers take it, so
- * negate clip y to draw into them. Wait for
- * mln_acquired_frame_get_producer_sync() before you use them.
+ * It gets a borrowed ring's texture, or an exported ring's on an OpenGL device
+ * whose shared memory stays bound as an OpenGL texture while acquired (a dmabuf
+ * or an Android hardware buffer), and the frame's depth texture with
+ * mln_render_session_attach_options.keep_depth, in the device's share group. An
+ * exported ring's textures hold the frame upside down from OpenGL's rows, top
+ * row first, as the exported buffer's readers take it, so negate clip y to draw
+ * into them. Wait for mln_acquired_frame_get_producer_sync() before you use
+ * them.
  *
  * The textures stay valid until you release or discard the frame, or the
  * session is abandoned or disposed. A view from mln_acquired_frame_view_begin()
@@ -427,7 +407,8 @@ MLN_API mln_status mln_acquired_frame_get_vulkan_texture(
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the frame's texture is of a different render
- *   backend.
+ *   backend, or for a DXGI exported ring on Windows: read it with
+ *   mln_acquired_frame_get_dxgi_shared_texture() instead.
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
  *   or disposed it.
  */

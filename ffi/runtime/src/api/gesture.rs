@@ -570,6 +570,16 @@ pub struct GestureDragDecision {
     pub drag_action: GestureDragAction,
 }
 
+/// Confirms the pending tap of pointer `id` as a [`GestureEvent::SingleTap`]
+/// now, so that later presses don't pair with it into a double tap or a
+/// double-tap drag. Confirmations match by pointer ID, so don't reuse an ID
+/// across taps while an earlier tap's confirmation may still arrive.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GestureConfirmTap {
+    pub id: u32,
+}
+
 /// One input, in logical pixels from the map's top-left corner.
 ///
 /// When the view loses focus, the host cancels the pointers it sent and sends
@@ -602,6 +612,10 @@ pub enum GestureInput {
     /// [`GestureEvent::DragPending`]. Ignored when the pointer is no longer
     /// waiting on a decision.
     DragDecision(GestureDragDecision) = 9,
+    /// Confirms a pending tap at once, reporting [`GestureEvent::SingleTap`]
+    /// now instead of waiting for the double-tap interval, and keeping a later
+    /// press from pairing with it. Ignored when that tap is no longer pending.
+    ConfirmTap(GestureConfirmTap) = 10,
 }
 
 /// A tap, at a position, by a pointer.
@@ -672,7 +686,8 @@ pub enum GestureEvent {
     LongPress(GestureTap) = 5,
     /// A tap confirmed not to be the first tap of a double tap or double-tap
     /// drag, once the double-tap interval elapses, or immediately on lift when
-    /// that interval is zero, or when a later press can't pair with it.
+    /// that interval is zero, when the host sends
+    /// [`GestureInput::ConfirmTap`], or when a later press can't pair with it.
     SingleTap(GestureTap) = 6,
     /// A pointer pressed with [`GestureDragAction::Defer`] crossed its slop
     /// and waits for a [drag decision](GestureInput::DragDecision), even when
@@ -696,7 +711,8 @@ pub enum GestureNextTick {
     /// its snap may reach a notch.
     Frame = 1,
     /// At the [time](GestureResult::next_tick_ms), on the inputs' clock: when
-    /// a press becomes a long press, or idle deltas end.
+    /// a press becomes a long press, a pending tap confirms as a single tap,
+    /// or idle deltas end.
     At = 2,
 }
 
@@ -774,12 +790,12 @@ impl GestureRecognizer {
         self.0.lock().handle(gesture_input, time_ms)
     }
 
-    /// Times long presses, steps the eases of discrete deltas, ends deltas
-    /// once they idle, and samples the camera for notches, at `time_ms` on the
-    /// inputs' clock. Call it when the last result's
-    /// [next tick](GestureResult::next_tick) says: on the next display frame,
-    /// or at its time with a frame or a timer. A tick at any other time does
-    /// no harm.
+    /// Times long presses and single-tap confirmations, steps the eases of
+    /// discrete deltas, ends deltas once they idle, and samples the camera for
+    /// notches, at `time_ms` on the inputs' clock. Call it when the last
+    /// result's [next tick](GestureResult::next_tick) says: on the next
+    /// display frame, or at its time with a frame or a timer. A tick at any
+    /// other time does no harm.
     ///
     /// # Errors
     ///

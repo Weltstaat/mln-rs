@@ -213,13 +213,12 @@ def texture_size(
     """The size in pixels and scale factor of the frame's exported texture."""
     kind = session.get_capabilities().get_export_kind()
     if kind == MapLibre.GpuExportKind.IO_SURFACE:
-        surface = frame.get_io_surface()
-        assert surface.get_surface()
-        return (surface.get_width(), surface.get_height(), surface.get_scale_factor())
-    assert kind == MapLibre.GpuExportKind.OPAQUE_FD
-    memory = frame.get_opaque_fd()
-    assert memory.get_fd() >= 0
-    return (memory.get_width(), memory.get_height(), memory.get_scale_factor())
+        assert frame.get_io_surface().get_surface()
+    else:
+        assert kind == MapLibre.GpuExportKind.OPAQUE_FD
+        assert frame.get_opaque_fd().get_fd() >= 0
+    info = frame.get_info()
+    return (info.get_width(), info.get_height(), info.get_scale_factor())
 
 
 def test_an_exported_ring_lends_its_frames_until_a_release_or_discard() -> None:

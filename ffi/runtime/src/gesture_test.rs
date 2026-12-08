@@ -3,8 +3,8 @@ use mln_style::error::ErrorKind;
 
 use super::*;
 use crate::api::gesture::{
-    GestureAxes, GestureDelta, GestureDeltaEnd, GestureDragDecision, GestureNotch, GesturePointer, GesturePointerDown,
-    GestureRecognizer,
+    GestureAxes, GestureConfirmTap, GestureDelta, GestureDeltaEnd, GestureDragDecision, GestureNotch, GesturePointer,
+    GesturePointerDown, GestureRecognizer,
 };
 use crate::api::map::{LogicalExtent, Map, MapOptions};
 use crate::api::runtime::{Runtime, RuntimeOptions};
@@ -307,6 +307,32 @@ fn a_deferred_drag_waits_for_the_hosts_decision() {
         recognizer.handle_input(up(2, 70.0, 16.0), 2000.0).unwrap();
         let after = camera(map).center;
         assert!((after.longitude() - before.longitude()).abs() < 1e-9, "{before:?} {after:?}");
+    });
+}
+
+#[test]
+fn a_confirmed_tap_is_a_single_tap_at_once_that_no_later_tap_pairs_with() {
+    let mut options = GestureOptions::default();
+    options.axes.bearing.notches = Some(Vec::new());
+    with_recognizer(options, |_, recognizer| {
+        let confirm = |id| GestureInput::ConfirmTap(GestureConfirmTap { id });
+        recognizer.handle_input(down(1, 20.0, 24.0, GestureDragAction::Pan), 0.0).unwrap();
+        let lifted = recognizer.handle_input(up(1, 20.0, 24.0), 50.0).unwrap();
+        assert_eq!(lifted.next_tick, GestureNextTick::At);
+        assert_eq!(lifted.events, [GestureEvent::Tap(GestureTap { id: 1, position: at(20.0, 24.0) })]);
+
+        let confirmed = recognizer.handle_input(confirm(1), 60.0).unwrap();
+        assert_eq!((confirmed.handled, confirmed.next_tick), (true, GestureNextTick::None));
+        assert_eq!(confirmed.events, [GestureEvent::SingleTap(GestureTap { id: 1, position: at(20.0, 24.0) })]);
+
+        // A quick second tap at the same point isn't a double tap.
+        recognizer.handle_input(down(2, 20.0, 24.0, GestureDragAction::Pan), 100.0).unwrap();
+        let second = recognizer.handle_input(up(2, 20.0, 24.0), 150.0).unwrap();
+        assert_eq!(second.events, [GestureEvent::Tap(GestureTap { id: 2, position: at(20.0, 24.0) })]);
+
+        // A confirmation of a tap that is no longer pending does nothing.
+        let ignored = recognizer.handle_input(confirm(1), 160.0).unwrap();
+        assert!(!ignored.handled && ignored.events.is_empty());
     });
 }
 

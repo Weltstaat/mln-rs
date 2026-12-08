@@ -901,18 +901,15 @@ test "an exported ring lends its frames until a release or discard ends them" {
     try testing.expectEqual(@as(u64, 1), (try first.getResult(null)).token);
     try testing.expectEqual(mln.GpuSyncKind.cpu_complete, (try first.getProducerSync(null)).kind);
     // The texture has the ring's size in pixels.
-    const width: u32, const height: u32, const scale_factor: f64 = switch (capabilities.export_kind) {
-        .io_surface => texture: {
-            const surface = try first.getIoSurface(null);
-            break :texture .{ surface.width, surface.height, surface.scale_factor };
-        },
-        .opaque_fd => texture: {
-            const memory = try first.getOpaqueFd(null);
-            try testing.expect(memory.fd >= 0);
-            break :texture .{ memory.width, memory.height, memory.scale_factor };
-        },
+    switch (capabilities.export_kind) {
+        .io_surface => _ = try first.getIoSurface(null),
+        .opaque_fd => try testing.expect((try first.getOpaqueFd(null)).fd >= 0),
         else => return error.TestUnexpectedResult,
-    };
+    }
+    const info = try first.getInfo(null);
+    const width = info.width;
+    const height = info.height;
+    const scale_factor = info.scale_factor;
     const size = try mln.render_target.computePhysicalSize(.{ .width = 64, .height = 32, .scale_factor = scale_factor }, null);
     try testing.expectEqual([2]u32{ size.width, size.height }, [2]u32{ width, height });
     // A view holds the frame, so a release fails and leaves it to release

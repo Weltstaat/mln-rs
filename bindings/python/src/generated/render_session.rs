@@ -107,16 +107,18 @@ impl PyRenderSession {
         }
     }
 
-    /// Gives the session a window, surface, or borrowed ring to render to in place of its target, and
-    /// resizes the map to it.
+    /// Gives the session a window, surface, or ring to render to in place of its target, and resizes
+    /// the map to it.
     ///
     /// Use it to give the session a target again after
     /// :meth:`~mln.render_session.RenderSession.release_target`, to move it to another window or
-    /// surface, or to give a borrowed ring new textures, such as of a new size. The session renders to
+    /// surface, or to give a ring new textures, such as of a new size. The session renders to
     /// ``target`` with the device that it attached with. Once the replacement completes, the session no
     /// longer uses the old target. A borrowed ring takes only a ring of the kind it attached with, with
     /// as many textures, with depth textures only when it attached with them, and with the same
-    /// formats, final layouts, and owner. Release every acquired frame of a borrowed ring first.
+    /// formats, final layouts, and owner. An exported ring takes only an exported ring of the kind it
+    /// attached with, with as many textures, and allocates new ones of ``target``'s size. Release every
+    /// acquired frame of a ring first.
     ///
     /// For a borrowed ring, the replacement completes with a :class:`~mln.render_target.GpuSync`: wait
     /// for it before you reuse or destroy the textures that the new ring doesn't have, as
@@ -127,15 +129,15 @@ impl PyRenderSession {
     /// completion has no value.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of its kind, when its
-    ///     size at the session's scale factor is too large, or when a borrowed ring gets more or fewer
-    ///     textures than it attached with, or depth textures but not one for each texture.
+    ///     size at the session's scale factor is too large, when a ring gets more or fewer textures
+    ///     than it attached with, when a borrowed ring gets depth textures but not one for each
+    ///     texture, or when an exported ring gets export kinds without its own.
     /// :raises ~mln.errors.StateError: when a window is minimized or has no client area, or while you
-    ///     hold one of a borrowed ring's acquired frames.
-    /// :raises ~mln.errors.UnsupportedError: when the session renders offscreen or into an exported
-    ///     ring, when ``target`` is offscreen or an exported ring, when a session that presents gets a
-    ///     borrowed ring or a borrowed ring gets anything else, or when no backend of this build
-    ///     renders to the target's kind. An exported ring takes a new size from
-    ///     :meth:`~mln.render_session.RenderSession.resize` instead.
+    ///     hold one of a ring's acquired frames.
+    /// :raises ~mln.errors.UnsupportedError: when the session renders offscreen, when ``target`` is
+    ///     offscreen, when a session that presents gets a ring, a borrowed ring gets anything else, or
+    ///     an exported ring gets anything else, or when no backend of this build renders to the
+    ///     target's kind.
     /// :raises ~mln.errors.StateError: when a window was minimized or had no client area when the
     ///     replacement ran.
     /// :raises ~mln.errors.UnsupportedError: when the session's device can't render to ``target``, the
@@ -246,8 +248,9 @@ impl PyRenderSession {
     /// demand with the same flags.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the token is
-    ///     :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE`, or the flags both force and wait
-    ///     for an update.
+    ///     :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE` or
+    ///     :data:`~mln.render_session.FRAME_DEMAND_TOKEN_PACED`, or the flags both force and wait for
+    ///     an update.
     /// :raises ~mln.errors.TargetLostError: when the session failed because it lost its target.
     /// :raises ~mln.errors.FailedError: when the session failed for another reason.
     /// :raises ~mln.errors.StateError: when you detached, abandoned, released, or disposed the session,
@@ -261,10 +264,12 @@ impl PyRenderSession {
 
     /// Paces the session's frames to the display.
     ///
-    /// At the first display refresh after the session has something new to draw, the library demands a
-    /// frame without flags and with token 0, unless you demanded one first. Each call replaces the
-    /// session's pacing, which :meth:`~mln.render_session.RenderSession.stop_frame_pacing` stops. You
-    /// can call it once the attach call returns.
+    /// At the first display refresh after the session has something new to draw (or immediately when an
+    /// update lands just after an active follow-up refresh), the library demands a frame without flags
+    /// and with :data:`~mln.render_session.FRAME_DEMAND_TOKEN_PACED`, unless you demanded one first.
+    /// Each call replaces the session's pacing, which
+    /// :meth:`~mln.render_session.RenderSession.stop_frame_pacing` stops. You can call it once the
+    /// attach call returns.
     ///
     /// On iOS, macOS, and tvOS, the library uses a ``CADisplayLink`` on a thread of its own. With a
     /// :meth:`view <mln.render_session.RenderSession.set_frame_pacing>`, call it on the main thread.
@@ -388,8 +393,7 @@ impl PyRenderSession {
     /// release or replacement of its target completes, until a detach or release of the session
     /// completes, or until an abandon of it returns.
     ///
-    /// :raises ~mln.errors.UnsupportedError: when the session renders offscreen or into an exported
-    ///     ring.
+    /// :raises ~mln.errors.UnsupportedError: when the session renders offscreen.
     /// :raises ~mln.errors.TargetLostError: when the session loses its target before the release runs.
     /// :raises ~mln.errors.FailedError: when the session can't submit its work on a borrowed ring's
     ///     textures. It keeps them then.
@@ -962,6 +966,18 @@ impl PyAcquiredFrame {
         encode_acquired_frame_view(py, result)
     }
 
+    /// Reads the size, scale factor, and ring slot of the frame's texture.
+    ///
+    /// It succeeds until you release or discard the frame, whatever the session's state.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the frame has no texture.
+    #[pyo3(signature = ())]
+    fn get_info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_info())?;
+        crate::generated::texture::encode_acquired_frame_info(py, result)
+    }
+
     /// Gets the Metal texture of the frame.
     ///
     /// It gets a borrowed ring's texture, or an exported ring's on a Metal device: the texture of the
@@ -990,8 +1006,11 @@ impl PyAcquiredFrame {
     ///
     /// It gets a borrowed ring's image, or an exported ring's on a Vulkan device: the image whose
     /// memory the ring shares, and the frame's depth image with
-    /// :meth:`keep_depth <mln.maps.Map.attach>`. An exported ring's frame releases them to
-    /// ``VK_QUEUE_FAMILY_EXTERNAL``, so acquire them from there. Wait for
+    /// :meth:`keep_depth <mln.maps.Map.attach>`. A borrowed ring's frame leaves them with the queue
+    /// family that its :class:`~mln.render_target.VulkanImageOwner` names. An exported ring's frame
+    /// releases them to ``VK_QUEUE_FAMILY_FOREIGN_EXT`` for Android hardware buffers, and for dmabufs
+    /// on a device with ``VK_EXT_queue_family_foreign``, and to ``VK_QUEUE_FAMILY_EXTERNAL`` otherwise.
+    /// Acquire them from that queue family. Wait for
     /// :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use them.
     ///
     /// The image, view, and device stay valid until you release or discard the frame, or the session is
@@ -1013,18 +1032,20 @@ impl PyAcquiredFrame {
 
     /// Gets the OpenGL texture of the frame.
     ///
-    /// It gets a borrowed ring's texture, or an exported ring's on an OpenGL device: the texture of the
-    /// dmabuf that :meth:`~mln.render_session.AcquiredFrame.get_dma_buf` gets, and the frame's depth
-    /// texture with :meth:`keep_depth <mln.maps.Map.attach>`, in the device's share group. An exported
-    /// ring's textures hold the frame upside down from OpenGL's rows, top row first, as a dmabuf's
-    /// readers take it, so negate clip y to draw into them. Wait for
+    /// It gets a borrowed ring's texture, or an exported ring's on an OpenGL device whose shared memory
+    /// stays bound as an OpenGL texture while acquired (a dmabuf or an Android hardware buffer), and
+    /// the frame's depth texture with :meth:`keep_depth <mln.maps.Map.attach>`, in the device's share
+    /// group. An exported ring's textures hold the frame upside down from OpenGL's rows, top row first,
+    /// as the exported buffer's readers take it, so negate clip y to draw into them. Wait for
     /// :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use them.
     ///
     /// The textures stay valid until you release or discard the frame, or the session is abandoned or
     /// disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
     /// until it ends.
     ///
-    /// :raises ~mln.errors.UnsupportedError: when the frame's texture is of a different render backend.
+    /// :raises ~mln.errors.UnsupportedError: when the frame's texture is of a different render backend,
+    ///     or for a DXGI exported ring on Windows: read it with
+    ///     :meth:`~mln.render_session.AcquiredFrame.get_dxgi_shared_texture` instead.
     /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
     ///     disposed it.
     #[pyo3(signature = ())]

@@ -128,7 +128,7 @@ static void metal_attach_rejects_malformed_calls(void) {
     .kind = MLN_GPU_DEVICE_KIND_METAL,
     .data.metal = {.device = context.metal_device},
   };
-  MLN_TEST_OK(mln_gpu_device_wrap(&host, &call.device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&host, NULL, &call.device, NULL));
 #else
   describe_ring(&call, MLN_TEST_FAKE_HANDLE);
 #endif
@@ -228,17 +228,17 @@ static void wrap_metal_rejects_malformed_descriptors(void) {
     .data.metal = {.device = MLN_TEST_FAKE_HANDLE},
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, NULL));
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, NULL, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL, NULL));
   mln_gpu_device_descriptor edited = fake;
   edited.size = sizeof(mln_gpu_device_descriptor) - 1;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, NULL, &device, NULL));
   edited = fake;
   edited.data.metal.device = NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, NULL, &device, NULL));
   if (!metal_build()) {
     MLN_TEST_STATUS(
-      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap(&fake, &device, NULL)
+      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap(&fake, NULL, &device, NULL)
     );
   }
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);

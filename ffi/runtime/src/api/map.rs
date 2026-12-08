@@ -469,6 +469,14 @@ pub struct MapOptions {
     /// blurrier. Without it, there's no limit.
     #[ffi(bit = 5)]
     pub terrain_drape_memory_limit: Option<u64>,
+    /// The language of the map's text, a BCP 47 tag such as `sr` or
+    /// `zh-Hant`. Fonts that draw some letters in forms of their own for a
+    /// language, such as Serbian Cyrillic's or Traditional Chinese's, draw the
+    /// text in that language's forms. It applies to the text that the map
+    /// shapes with font files: a style's `font-faces`, the
+    /// [fallback font faces](MapOptions::fallback_font_faces) and the system's
+    /// fonts. Without it, each font's default forms.
+    pub text_language: Option<String>,
 }
 
 /// What a command of a map or its render session changed, which its
@@ -489,8 +497,9 @@ impl From<mln_runtime::Applied> for MapUpdate {
     }
 }
 
-/// The runtime's options for a map, checked: a positive initial extent, and
-/// fallback font faces that are a list of font files.
+/// The runtime's options for a map, checked: a positive initial extent,
+/// fallback font faces that are a list of font files, and a text language
+/// that is a BCP 47 tag.
 impl TryFrom<MapOptions> for mln_runtime::MapOptions {
     type Error = Error;
 
@@ -505,6 +514,7 @@ impl TryFrom<MapOptions> for mln_runtime::MapOptions {
             local_ideographs_enabled,
             terrain_skirt_length,
             terrain_drape_memory_limit,
+            text_language,
         } = options;
         let extent = mln_runtime::LogicalExtent::try_from(initial_extent)
             .map_err(|error| Error::invalid_argument(format!("the initial extent is invalid: {}", error.message)))?;
@@ -517,6 +527,12 @@ impl TryFrom<MapOptions> for mln_runtime::MapOptions {
             }
             _ => None,
         };
+        let text_language = text_language.filter(|language| !language.is_empty());
+        if let Some(language) = &text_language
+            && !map::is_language_tag(language)
+        {
+            return Err(Error::invalid_argument(format!("the text language {language:?} isn't a BCP 47 language tag")));
+        }
         let terrain = TerrainOptions {
             skirt_length: terrain_skirt_length.unwrap_or_default(),
             drape_memory_limit: terrain_drape_memory_limit,
@@ -533,6 +549,7 @@ impl TryFrom<MapOptions> for mln_runtime::MapOptions {
             fallback_font_faces,
             system_fonts: system_fonts_enabled.unwrap_or(true),
             local_ideographs: local_ideographs_enabled.unwrap_or(true),
+            text_language,
             tile_cache_enabled: tile_cache_enabled.unwrap_or(true),
         })
     }
@@ -1023,6 +1040,21 @@ mod tests {
         assert_eq!(checked.map.terrain, terrain);
         assert_eq!(checked.event_mask, EventMask::NONE.with(mln_runtime::EventType::MapIdle));
         assert!(!checked.system_fonts && !checked.local_ideographs && !checked.tile_cache_enabled);
+    }
+
+    /// The text language is a BCP 47 tag, or none when it's empty.
+    #[test]
+    fn the_text_language_is_a_language_tag() {
+        let read = |language: &str| {
+            checked(MapOptions { text_language: Some(language.to_owned()), ..options() })
+                .map(|options| options.text_language)
+        };
+        for (language, expected) in [("", None), ("sr", Some("sr")), ("zh-Hant-TW", Some("zh-Hant-TW"))] {
+            assert_eq!(read(language).unwrap(), expected.map(str::to_owned), "{language:?}");
+        }
+        for language in ["en_US.UTF-8", "sr-", "-sr", "sr Latn", "toolongsubtag"] {
+            assert_eq!(read(language).unwrap_err().kind, ErrorKind::InvalidArgument, "{language:?}");
+        }
     }
 
     #[test]

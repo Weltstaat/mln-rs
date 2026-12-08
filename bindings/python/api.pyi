@@ -342,6 +342,7 @@ __all__ = [
     "GestureAxisOptions",
     "GestureBehaviorOptions",
     "GestureBoxZoomOptions",
+    "GestureConfirmTap",
     "GestureDelta",
     "GestureDeltaEnd",
     "GestureDeltaOptions",
@@ -830,6 +831,17 @@ class GestureDragDecision:
     drag_action: GestureDragAction
 
 @dataclass(frozen=True, slots=True)
+class GestureConfirmTap:
+    """Confirms the pending tap of pointer ``id`` as a
+    :class:`~mln.gesture.SingleTapGestureEvent` now, so that later presses don't
+    pair with it into a double tap or a double-tap drag. Confirmations match by
+    pointer ID, so don't reuse an ID across taps while an earlier tap's
+    confirmation may still arrive.
+    """
+
+    id: int
+
+@dataclass(frozen=True, slots=True)
 class PointerMoveGestureInput:
     """A pointer that is down moved."""
 
@@ -871,6 +883,7 @@ type GestureInput = (
     | GestureDeltaEnd
     | DeltaCancelGestureInput
     | GestureDragDecision
+    | GestureConfirmTap
 )
 """One input, in logical pixels from the map's top-left corner.
 
@@ -894,6 +907,10 @@ modes.
   its slop is crossed or in response to a
   :class:`~mln.gesture.GestureDragPending`. Ignored when the pointer is no longer
   waiting on a decision.
+- :class:`GestureConfirmTap`: Confirms a pending tap at once, reporting
+  :class:`~mln.gesture.SingleTapGestureEvent` now instead of waiting for the
+  double-tap interval, and keeping a later press from pairing with it. Ignored
+  when that tap is no longer pending.
 """
 
 @dataclass(frozen=True, slots=True)
@@ -967,7 +984,8 @@ class LongPressGestureEvent:
 class SingleTapGestureEvent:
     """A tap confirmed not to be the first tap of a double tap or double-tap drag,
     once the double-tap interval elapses, or immediately on lift when that
-    interval is zero, or when a later press can't pair with it.
+    interval is zero, when the host sends :class:`~mln.gesture.GestureConfirmTap`,
+    or when a later press can't pair with it.
     """
 
     value: GestureTap
@@ -999,8 +1017,9 @@ also zoom, as the options say.
   on its lift without a tick in time.
 - :class:`SingleTapGestureEvent`: A tap confirmed not to be the first tap of a
   double tap or double-tap drag, once the double-tap interval elapses, or
-  immediately on lift when that interval is zero, or when a later press can't pair
-  with it.
+  immediately on lift when that interval is zero, when the host sends
+  :class:`~mln.gesture.GestureConfirmTap`, or when a later press can't pair with
+  it.
 - :class:`GestureDragPending`: A pointer pressed with
   :attr:`~mln.gesture.GestureDragAction.DEFER` crossed its slop and waits for a
   :class:`drag decision <mln.gesture.GestureDragDecision>`, even when panning is
@@ -1020,7 +1039,8 @@ class GestureNextTick(enum.IntEnum):
     """
     AT = 2
     """At the :attr:`time <mln.gesture.GestureResult.next_tick_ms>`, on the inputs'
-    clock: when a press becomes a long press, or idle deltas end.
+    clock: when a press becomes a long press, a pending tap confirms as a single
+    tap, or idle deltas end.
     """
 
 @dataclass(frozen=True, slots=True)
@@ -1086,12 +1106,12 @@ class GestureRecognizer:
         """
 
     def tick(self, time_ms: float) -> GestureResult:
-        """Times long presses, steps the eases of discrete deltas, ends deltas once
-        they idle, and samples the camera for notches, at ``time_ms`` on the
-        inputs' clock. Call it when the last result's
-        :attr:`next tick <mln.gesture.GestureResult.next_tick>` says: on the next
-        display frame, or at its time with a frame or a timer. A tick at any other
-        time does no harm.
+        """Times long presses and single-tap confirmations, steps the eases of
+        discrete deltas, ends deltas once they idle, and samples the camera for
+        notches, at ``time_ms`` on the inputs' clock. Call it when the last
+        result's :attr:`next tick <mln.gesture.GestureResult.next_tick>` says: on
+        the next display frame, or at its time with a frame or a timer. A tick at
+        any other time does no harm.
 
         :raises ~mln.errors.InvalidArgumentError: when the time isn't finite.
         """
@@ -1109,21 +1129,27 @@ from typing import final
 
 from mln.render_target import (
     DepthStencilFormats,
+    EglContextDescriptor,
     GpuExportKinds,
     GpuSyncKinds,
     OpenGlClientApi,
-    OpenGlContextDescriptor,
     RenderBackend,
     RenderTargetKinds,
+    WebGlContextDescriptor,
+    WglContextDescriptor,
 )
 
 __all__ = [
+    "D3d12DeviceContext",
     "D3d12DeviceDescriptor",
     "GpuDevice",
     "GpuDeviceCapabilities",
+    "GpuDeviceDescriptor",
     "MetalDeviceDescriptor",
+    "VulkanContextDescriptor",
+    "VulkanDeviceContext",
     "VulkanDeviceDescriptor",
-    "WebGpuDeviceDescriptor",
+    "WebGpuContextDescriptor",
 ]
 
 @final
@@ -1201,134 +1227,45 @@ class GpuDevice:
         """
 
     @staticmethod
-    def wrap_vulkan(
-        descriptor: VulkanDeviceDescriptor,
-        *,
-        enabled_extensions: Sequence[str] = (),
-    ) -> GpuDevice:
-        """Wraps your Vulkan device and queue, so that sessions render on them.
+    def wrap(descriptor: GpuDeviceDescriptor) -> GpuDevice:
+        """Wraps your GPU device or graphics context, so that sessions render on it.
 
-        Sessions on the device render into your images, present to your surfaces,
-        and submit to your queue, under your queue lock when you give one.
-        Sessions of several devices that wrap one queue never submit to it at
-        once.
-
-        The device must have the extensions that its sessions use enabled:
-        ``VK_KHR_swapchain`` for windows and Vulkan surfaces,
-        ``VK_KHR_external_semaphore_fd`` for
-        :attr:`~mln.render_target.GpuSyncKind.SYNC_FD`,
-        ``VK_KHR_external_memory_fd`` for
-        :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`, and that with
-        ``VK_EXT_external_memory_dma_buf`` and
-        ``VK_EXT_image_drm_format_modifier`` for
-        :attr:`~mln.render_target.GpuExportKind.DMA_BUF`. List the ones you
-        enabled in
-        :meth:`enabled_extensions <mln.gpu_device.GpuDevice.wrap_vulkan>`. When
-        the GPU supports timeline semaphores, also enable the
-        ``timelineSemaphore`` feature, of Vulkan 1.2 or
-        ``VK_KHR_timeline_semaphore``: the device offers
-        :attr:`~mln.render_target.GpuSyncKind.VULKAN_TIMELINE_SEMAPHORE` wherever
-        the GPU supports it.
-
-        Keep the objects that the descriptor names alive until every session on
-        the device detaches or is released, or is abandoned, and the device is
-        released.
-
-        Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
-        Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
-
-        :param enabled_extensions: The names of the device extensions that you
-            enabled on the context's device, such as
-            ``VK_KHR_external_semaphore_fd``. Vulkan offers no way to ask a device
-            which extensions it has, so the device offers the export kinds and
-            :attr:`~mln.render_target.GpuSyncKind.SYNC_FD` only when the
-            extensions that they need are listed here, and none of them when the
-            list is empty.
-        :raises ~mln.errors.InvalidArgumentError: when an extension's name holds a
-            NUL.
-        :raises ~mln.errors.UnsupportedError: when
-            :func:`~mln.render_target.supported_render_backends` lacks
-            :attr:`~mln.render_target.RenderBackend.VULKAN`.
-        :raises ~mln.errors.FailedError: when the library can't load the device's
-            functions.
-        """
-
-    @staticmethod
-    def wrap_metal(descriptor: MetalDeviceDescriptor) -> GpuDevice:
-        """Wraps your Metal device and command queue, so that sessions render on
-        them.
-
-        The device retains the objects that the descriptor names until every
-        session on it ends and the device is released.
-
-        Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
-        :class:`~mln.errors.UnsupportedError`.
-
-        :raises ~mln.errors.UnsupportedError: when
-            :func:`~mln.render_target.supported_render_backends` lacks
-            :attr:`~mln.render_target.RenderBackend.METAL`.
-        """
-
-    @staticmethod
-    def wrap_d3d12(descriptor: D3d12DeviceDescriptor) -> GpuDevice:
-        """Wraps your D3D12 device and direct command queue, so that sessions render
-        on them.
-
-        Sessions on the device render into your textures and submit to your queue.
-        The device references the objects that the descriptor names until every
-        session on it ends and the device is released.
-
-        Only on Windows. Elsewhere, it raises
-        :class:`~mln.errors.UnsupportedError`.
-
-        :raises ~mln.errors.UnsupportedError: when
-            :func:`~mln.render_target.supported_render_backends` lacks
-            :attr:`~mln.render_target.RenderBackend.D3D12`, when the device runs
-            no shader model 6.0, when the command queue isn't a direct queue of
-            the device, or when the library can't load DXC (``dxcompiler.dll``) to
-            compile its shaders.
-        :raises ~mln.errors.InvalidArgumentError: when the device or the command
-            queue isn't of its interface.
-        """
-
-    @staticmethod
-    def wrap_open_gl(descriptor: OpenGlContextDescriptor) -> GpuDevice:
-        """Makes an OpenGL device whose share group is your context's.
-
-        Each session on the device makes a context of its own that shares objects
-        with yours, so that it can render into your textures and present to your
-        surfaces. A device that the library creates is a share group of its own.
-
-        WebGL has no share groups: a WebGL device is your context. Its sessions
-        render into a borrowed ring of your ``WebGLTexture``s in that context, or
+        For Vulkan, sessions render into your images, present to your surfaces,
+        and submit to your queue, under your queue lock when you give one;
+        sessions of several devices that wrap one queue never submit to it at
+        once. For Metal and D3D12, sessions render into your textures and submit
+        to your queue. For WGL and EGL, each session makes a context of its own
+        that shares objects with yours, so that it can render into your textures
+        and present to your surfaces. WebGL has no share groups: its sessions
+        render in your context into a borrowed ring of your ``WebGLTexture``s, or
         present to a web canvas target whose canvas is the context's own, and take
-        turns in the context. The library resets the context's state that it
+        turns in the context; the library resets the context's state that it
         tracks at the start of each frame, and leaves it undefined after.
 
-        Keep the objects that the descriptor names alive until every session on
-        the device detaches or is released, or is abandoned, and the device is
-        released.
+        A Metal or D3D12 device retains or references the objects that the
+        descriptor names until every session on it ends and the device is
+        released. For Vulkan, WGL, EGL, and WebGL, keep the objects that the
+        descriptor names alive until every session on the device detaches or is
+        released, or is abandoned, and the device is released.
 
-        :raises ~mln.errors.UnsupportedError: when
-            :func:`~mln.render_target.open_gl_supported_context_providers` lacks
-            the context's platform.
-        :raises ~mln.errors.InvalidArgumentError: when a WebGL context names no
-            ``WebGL2RenderingContext``.
-        :raises ~mln.errors.FailedError: when the platform rejects the context.
-        """
-
-    @staticmethod
-    def wrap_web_gpu(descriptor: WebGpuDeviceDescriptor) -> GpuDevice:
-        """Wraps your WebGPU device, so that sessions render on it, into your
-        textures and your canvases.
-
-        Only on the web. Elsewhere, it raises
-        :class:`~mln.errors.UnsupportedError`.
-
-        :raises ~mln.errors.UnsupportedError: in every build: the library's WebGPU
-            (wgpu) can't wrap a ``GPUDevice`` yet
+        :raises ~mln.errors.InvalidArgumentError: when an extension's name holds a
+            NUL, a D3D12 device or command queue isn't of its interface, or a
+            WebGL context names no ``WebGL2RenderingContext``.
+        :raises ~mln.errors.UnsupportedError: when this build or platform lacks
+            the descriptor's backend or OpenGL context provider
+            (:func:`~mln.render_target.supported_render_backends`,
+            :func:`~mln.render_target.open_gl_supported_context_providers`), when
+            a D3D12 device runs no shader model 6.0, when its command queue isn't
+            a direct queue of the device, when the library can't load DXC
+            (``dxcompiler.dll``) to compile D3D12 shaders, or for
+            :class:`~mln.gpu_device.WebGpuContextDescriptor` in every build: the
+            library's WebGPU can't wrap a ``GPUDevice`` yet
             (<https://github.com/maplibre/mln-rs/issues/263>). Attach a web canvas
-            target without a device, and the session asks the browser for one.
+            target without a device, and the session asks the browser for one; or
+            when the options give a device other than a Vulkan device a queue
+            lock.
+        :raises ~mln.errors.FailedError: when the library can't load a Vulkan
+            device's functions, or the platform rejects an OpenGL context.
         """
 
     def get_capabilities(self) -> GpuDeviceCapabilities:
@@ -1339,7 +1276,7 @@ class GpuDevice:
         own to show the map.
         """
 
-    def get_vulkan_context(self) -> VulkanDeviceDescriptor:
+    def get_vulkan_context(self) -> VulkanDeviceContext:
         """Gets the Vulkan instance, device, and graphics queue of a Vulkan device.
 
         Use them to make the images of a borrowed ring, or a surface, that
@@ -1355,7 +1292,7 @@ class GpuDevice:
             Vulkan.
         """
 
-    def get_d3d12_context(self) -> D3d12DeviceDescriptor:
+    def get_d3d12_context(self) -> D3d12DeviceContext:
         """Gets the D3D12 device and direct command queue of a D3D12 device.
 
         Use them to make the textures of a borrowed ring that sessions on the
@@ -1372,10 +1309,11 @@ class GpuDevice:
         """
 
 @dataclass(frozen=True, slots=True)
-class VulkanDeviceDescriptor:
-    """Your Vulkan instance, device, and graphics queue, as
-    :meth:`~mln.gpu_device.GpuDevice.wrap_vulkan` takes them and
-    :meth:`~mln.gpu_device.GpuDevice.get_vulkan_context` reports them.
+class VulkanContextDescriptor:
+    """Your Vulkan instance, device, and graphics queue, as a
+    :class:`Vulkan device descriptor <mln.gpu_device.VulkanDeviceDescriptor>`
+    takes them and :meth:`~mln.gpu_device.GpuDevice.get_vulkan_context` reports
+    them.
     """
 
     instance: int
@@ -1386,7 +1324,7 @@ class VulkanDeviceDescriptor:
     """A ``VkDevice``."""
     graphics_queue: int
     """A ``VkQueue`` from
-    :attr:`~mln.gpu_device.VulkanDeviceDescriptor.graphics_queue_family_index`
+    :attr:`~mln.gpu_device.VulkanContextDescriptor.graphics_queue_family_index`
     that supports graphics. If you submit to it too, give the device your
     ``QueueLock``.
     """
@@ -1397,31 +1335,51 @@ class VulkanDeviceDescriptor:
     """Your ``vkGetDeviceProcAddr``, or none to look it up from the instance."""
 
 @dataclass(frozen=True, slots=True)
-class WebGpuDeviceDescriptor:
-    """Your WebGPU device, for :meth:`~mln.gpu_device.GpuDevice.wrap_web_gpu`."""
+class VulkanDeviceDescriptor:
+    """Your Vulkan device and queue, for :meth:`~mln.gpu_device.GpuDevice.wrap`.
 
-    device: int
-    """Your ``GPUDevice``. Sessions submit to its ``queue``."""
+    The device must have the extensions that its sessions use enabled:
+    ``VK_KHR_swapchain`` for windows and Vulkan surfaces,
+    ``VK_KHR_external_semaphore_fd`` for
+    :attr:`~mln.render_target.GpuSyncKind.SYNC_FD`, ``VK_KHR_external_memory_fd``
+    for :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`, and that with
+    ``VK_EXT_external_memory_dma_buf`` and ``VK_EXT_image_drm_format_modifier``
+    for :attr:`~mln.render_target.GpuExportKind.DMA_BUF`. List the ones you
+    enabled in :attr:`~mln.gpu_device.VulkanDeviceDescriptor.enabled_extensions`.
+    When the GPU supports timeline semaphores, also enable the
+    ``timelineSemaphore`` feature, of Vulkan 1.2 or ``VK_KHR_timeline_semaphore``:
+    the device offers
+    :attr:`~mln.render_target.GpuSyncKind.VULKAN_TIMELINE_SEMAPHORE` wherever the
+    GPU supports it.
+    """
+
+    context: VulkanContextDescriptor
+    enabled_extensions: Sequence[str]
+    """The names of the device extensions that you enabled on the context's device,
+    such as ``VK_KHR_external_semaphore_fd``. Vulkan offers no way to ask a device
+    which extensions it has, so the device offers the export kinds and
+    :attr:`~mln.render_target.GpuSyncKind.SYNC_FD` only when the extensions that
+    they need are listed here, and none of them when the list is empty.
+    """
 
 @dataclass(frozen=True, slots=True)
 class MetalDeviceDescriptor:
     """Your Metal device and command queue, for
-    :meth:`~mln.gpu_device.GpuDevice.wrap_metal`.
+    :meth:`~mln.gpu_device.GpuDevice.wrap`.
     """
 
     device: int
     """Your ``MTLDevice``."""
     command_queue: int | None
     """Your ``MTLCommandQueue`` on ``device``, or none for a queue of the library's.
-    With your queue, borrowed rings can use
+    With your queue, borrowed and exported rings can use
     :attr:`~mln.render_target.GpuSyncKind.QUEUE_ORDER`.
     """
 
 @dataclass(frozen=True, slots=True)
 class D3d12DeviceDescriptor:
-    """Your D3D12 device and direct command queue, as
-    :meth:`~mln.gpu_device.GpuDevice.wrap_d3d12` takes them and
-    :meth:`~mln.gpu_device.GpuDevice.get_d3d12_context` reports them.
+    """Your D3D12 device and direct command queue, for
+    :meth:`~mln.gpu_device.GpuDevice.wrap`.
     """
 
     device: int
@@ -1429,8 +1387,62 @@ class D3d12DeviceDescriptor:
     command_queue: int
     """Your ``ID3D12CommandQueue`` of ``D3D12_COMMAND_LIST_TYPE_DIRECT`` on
     ``device``, which sessions on the device submit to. Submit your reads of a
-    borrowed ring's textures to it for
+    borrowed or exported ring's textures to it for
     :attr:`~mln.render_target.GpuSyncKind.QUEUE_ORDER`.
+    """
+
+@dataclass(frozen=True, slots=True)
+class WebGpuContextDescriptor:
+    """Your WebGPU device, for :meth:`~mln.gpu_device.GpuDevice.wrap`."""
+
+    device: int
+    """Your ``GPUDevice``. Sessions submit to its ``queue``."""
+
+type GpuDeviceDescriptor = (
+    VulkanDeviceDescriptor
+    | MetalDeviceDescriptor
+    | D3d12DeviceDescriptor
+    | WglContextDescriptor
+    | EglContextDescriptor
+    | WebGlContextDescriptor
+    | WebGpuContextDescriptor
+)
+"""Your GPU device or graphics context, for :meth:`~mln.gpu_device.GpuDevice.wrap`:
+one kind of device, and its descriptor.
+
+- :class:`VulkanDeviceDescriptor`: Your Vulkan device and graphics queue. Only on
+  Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
+- :class:`MetalDeviceDescriptor`: Your Metal device and optional command queue.
+  Only on iOS, macOS, tvOS and visionOS.
+- :class:`D3d12DeviceDescriptor`: Your D3D12 device and direct command queue. Only
+  on Windows.
+- :class:`WglContextDescriptor`: Your WGL context, which each session's context
+  shares objects with. Only on Windows.
+- :class:`EglContextDescriptor`: Your EGL context, which each session's context
+  shares objects with. Only on Android, FreeBSD, Linux, macOS and OpenHarmony.
+- :class:`WebGlContextDescriptor`: Your WebGL2 context. Only on the web.
+- :class:`WebGpuContextDescriptor`: Your WebGPU device. Only on the web.
+"""
+
+@dataclass(frozen=True, slots=True)
+class VulkanDeviceContext:
+    """The Vulkan objects of a device, as
+    :meth:`~mln.gpu_device.GpuDevice.get_vulkan_context` reports them.
+    """
+
+    context: VulkanContextDescriptor
+
+@dataclass(frozen=True, slots=True)
+class D3d12DeviceContext:
+    """The D3D12 objects of a device, as
+    :meth:`~mln.gpu_device.GpuDevice.get_d3d12_context` reports them.
+    """
+
+    device: int
+    """The ``ID3D12Device``."""
+    command_queue: int
+    """The ``ID3D12CommandQueue`` of ``D3D12_COMMAND_LIST_TYPE_DIRECT``, which
+    sessions on the device submit to.
     """
 
 @dataclass(frozen=True, slots=True)
@@ -3000,8 +3012,9 @@ class Map:
             :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_export_kinds` has
             the ring's kind. Keeping depth costs memory bandwidth, most on
             tile-based GPUs. A borrowed ring keeps depth in the textures that you
-            give it instead, and the other targets keep none, so an attach to them
-            with :meth:`keep_depth <mln.maps.Map.attach>` fails as unsupported.
+            give it instead, a DXGI exported ring on OpenGL keeps none, and the
+            other targets keep none, so an attach to them with :meth:`keep_depth
+            <mln.maps.Map.attach>` fails as unsupported.
         :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of
             its kind, such as a borrowed ring with depth textures, but not one for
             each of its textures, or when its size at the map's scale factor is
@@ -4466,6 +4479,7 @@ from mln.render_target import GpuSync, RenderSessionCapabilities, RenderTarget
 from mln.runtime import RenderMode
 from mln.style import PremultipliedRgba8Image
 from mln.texture import (
+    AcquiredFrameInfo,
     AndroidHardwareBufferFrame,
     D3d12TextureFrame,
     DmaBufFrame,
@@ -4482,6 +4496,7 @@ from mln.texture import (
 __all__ = [
     "AcquiredFrame",
     "AcquiredFrameView",
+    "FRAME_DEMAND_TOKEN_PACED",
     "FRAME_DEMAND_TOKEN_STILL_IMAGE",
     "FrameDemand",
     "FrameDemandFlags",
@@ -4543,18 +4558,20 @@ class RenderSession:
         """
 
     async def set_target(self, target: RenderTarget) -> GpuSync | None:
-        """Gives the session a window, surface, or borrowed ring to render to in
-        place of its target, and resizes the map to it.
+        """Gives the session a window, surface, or ring to render to in place of its
+        target, and resizes the map to it.
 
         Use it to give the session a target again after
         :meth:`~mln.render_session.RenderSession.release_target`, to move it to
-        another window or surface, or to give a borrowed ring new textures, such
-        as of a new size. The session renders to ``target`` with the device that
-        it attached with. Once the replacement completes, the session no longer
-        uses the old target. A borrowed ring takes only a ring of the kind it
-        attached with, with as many textures, with depth textures only when it
-        attached with them, and with the same formats, final layouts, and owner.
-        Release every acquired frame of a borrowed ring first.
+        another window or surface, or to give a ring new textures, such as of a
+        new size. The session renders to ``target`` with the device that it
+        attached with. Once the replacement completes, the session no longer uses
+        the old target. A borrowed ring takes only a ring of the kind it attached
+        with, with as many textures, with depth textures only when it attached
+        with them, and with the same formats, final layouts, and owner. An
+        exported ring takes only an exported ring of the kind it attached with,
+        with as many textures, and allocates new ones of ``target``'s size.
+        Release every acquired frame of a ring first.
 
         For a borrowed ring, the replacement completes with a
         :class:`~mln.render_target.GpuSync`: wait for it before you reuse or
@@ -4567,18 +4584,17 @@ class RenderSession:
         target, the completion has no value.
 
         :raises ~mln.errors.InvalidArgumentError: when the target breaks a rule of
-            its kind, when its size at the session's scale factor is too large, or
-            when a borrowed ring gets more or fewer textures than it attached
-            with, or depth textures but not one for each texture.
+            its kind, when its size at the session's scale factor is too large,
+            when a ring gets more or fewer textures than it attached with, when a
+            borrowed ring gets depth textures but not one for each texture, or
+            when an exported ring gets export kinds without its own.
         :raises ~mln.errors.StateError: when a window is minimized or has no
-            client area, or while you hold one of a borrowed ring's acquired
-            frames.
-        :raises ~mln.errors.UnsupportedError: when the session renders offscreen
-            or into an exported ring, when ``target`` is offscreen or an exported
-            ring, when a session that presents gets a borrowed ring or a borrowed
-            ring gets anything else, or when no backend of this build renders to
-            the target's kind. An exported ring takes a new size from
-            :meth:`~mln.render_session.RenderSession.resize` instead.
+            client area, or while you hold one of a ring's acquired frames.
+        :raises ~mln.errors.UnsupportedError: when the session renders offscreen,
+            when ``target`` is offscreen, when a session that presents gets a
+            ring, a borrowed ring gets anything else, or an exported ring gets
+            anything else, or when no backend of this build renders to the
+            target's kind.
         :raises ~mln.errors.StateError: when a window was minimized or had no
             client area when the replacement ran.
         :raises ~mln.errors.UnsupportedError: when the session's device can't
@@ -4668,8 +4684,9 @@ class RenderSession:
         demand with the same flags.
 
         :raises ~mln.errors.InvalidArgumentError: when the token is
-            :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE`, or the
-            flags both force and wait for an update.
+            :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE` or
+            :data:`~mln.render_session.FRAME_DEMAND_TOKEN_PACED`, or the flags
+            both force and wait for an update.
         :raises ~mln.errors.TargetLostError: when the session failed because it
             lost its target.
         :raises ~mln.errors.FailedError: when the session failed for another
@@ -4687,9 +4704,11 @@ class RenderSession:
     ) -> None:
         """Paces the session's frames to the display.
 
-        At the first display refresh after the session has something new to draw,
-        the library demands a frame without flags and with token 0, unless you
-        demanded one first. Each call replaces the session's pacing, which
+        At the first display refresh after the session has something new to draw
+        (or immediately when an update lands just after an active follow-up
+        refresh), the library demands a frame without flags and with
+        :data:`~mln.render_session.FRAME_DEMAND_TOKEN_PACED`, unless you demanded
+        one first. Each call replaces the session's pacing, which
         :meth:`~mln.render_session.RenderSession.stop_frame_pacing` stops. You can
         call it once the attach call returns.
 
@@ -4806,8 +4825,7 @@ class RenderSession:
         until a detach or release of the session completes, or until an abandon of
         it returns.
 
-        :raises ~mln.errors.UnsupportedError: when the session renders offscreen
-            or into an exported ring.
+        :raises ~mln.errors.UnsupportedError: when the session renders offscreen.
         :raises ~mln.errors.TargetLostError: when the session loses its target
             before the release runs.
         :raises ~mln.errors.FailedError: when the session can't submit its work on
@@ -5073,7 +5091,10 @@ class FrameDemand:
 
     flags: FrameDemandFlags
     token: int
-    """A value of your choice that the demand's frame result carries."""
+    """A value of your choice that the demand's frame result carries, other than
+    :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE` and
+    :data:`~mln.render_session.FRAME_DEMAND_TOKEN_PACED`.
+    """
 
 class RenderResult(enum.IntEnum):
     """How a frame demand finished."""
@@ -5099,6 +5120,11 @@ class RenderFrameResult:
 
     disposition: RenderResult
     token: int
+    """The token of your demand, :data:`~mln.render_session.FRAME_DEMAND_TOKEN_PACED`
+    for a demand of the session's frame pacing, or
+    :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE` for the session's
+    demand of a still image.
+    """
     map_update_generation: int
     """The map update that a rendered frame shows. The frame includes a command's
     change when this is at least the command's
@@ -5224,6 +5250,15 @@ class AcquiredFrame:
         :raises ~mln.errors.StateError: when you released or discarded the frame.
         """
 
+    def get_info(self) -> AcquiredFrameInfo:
+        """Reads the size, scale factor, and ring slot of the frame's texture.
+
+        It succeeds until you release or discard the frame, whatever the session's
+        state.
+
+        :raises ~mln.errors.UnsupportedError: when the frame has no texture.
+        """
+
     def get_metal_texture(self) -> MetalTextureFrame:
         """Gets the Metal texture of the frame.
 
@@ -5253,10 +5288,15 @@ class AcquiredFrame:
 
         It gets a borrowed ring's image, or an exported ring's on a Vulkan device:
         the image whose memory the ring shares, and the frame's depth image with
-        :meth:`keep_depth <mln.maps.Map.attach>`. An exported ring's frame
-        releases them to ``VK_QUEUE_FAMILY_EXTERNAL``, so acquire them from there.
-        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
-        before you use them.
+        :meth:`keep_depth <mln.maps.Map.attach>`. A borrowed ring's frame leaves
+        them with the queue family that its
+        :class:`~mln.render_target.VulkanImageOwner` names. An exported ring's
+        frame releases them to ``VK_QUEUE_FAMILY_FOREIGN_EXT`` for Android
+        hardware buffers, and for dmabufs on a device with
+        ``VK_EXT_queue_family_foreign``, and to ``VK_QUEUE_FAMILY_EXTERNAL``
+        otherwise. Acquire them from that queue family. Wait for
+        :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use
+        them.
 
         The image, view, and device stay valid until you release or discard the
         frame, or the session is abandoned or disposed. A view from
@@ -5276,12 +5316,12 @@ class AcquiredFrame:
         """Gets the OpenGL texture of the frame.
 
         It gets a borrowed ring's texture, or an exported ring's on an OpenGL
-        device: the texture of the dmabuf that
-        :meth:`~mln.render_session.AcquiredFrame.get_dma_buf` gets, and the
-        frame's depth texture with :meth:`keep_depth <mln.maps.Map.attach>`, in
-        the device's share group. An exported ring's textures hold the frame
-        upside down from OpenGL's rows, top row first, as a dmabuf's readers take
-        it, so negate clip y to draw into them. Wait for
+        device whose shared memory stays bound as an OpenGL texture while acquired
+        (a dmabuf or an Android hardware buffer), and the frame's depth texture
+        with :meth:`keep_depth <mln.maps.Map.attach>`, in the device's share
+        group. An exported ring's textures hold the frame upside down from
+        OpenGL's rows, top row first, as the exported buffer's readers take it, so
+        negate clip y to draw into them. Wait for
         :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use
         them.
 
@@ -5291,7 +5331,10 @@ class AcquiredFrame:
         until it ends.
 
         :raises ~mln.errors.UnsupportedError: when the frame's texture is of a
-            different render backend.
+            different render backend, or for a DXGI exported ring on Windows: read
+            it with
+            :meth:`~mln.render_session.AcquiredFrame.get_dxgi_shared_texture`
+            instead.
         :raises ~mln.errors.TargetLostError: when the session failed, or you
             detached, abandoned, or disposed it.
         """
@@ -5503,6 +5546,12 @@ FRAME_DEMAND_TOKEN_STILL_IMAGE: Final[int]
 image of its map, which says how that demand runs. Your own demands can't use it.
 """
 
+FRAME_DEMAND_TOKEN_PACED: Final[int]
+"""The token of the frame results of the demands of a session's frame pacing, which
+:meth:`~mln.render_session.RenderSession.set_frame_pacing` sets. Your own demands
+can't use it.
+"""
+
 # ---- mln.render_target ----
 
 """The targets that render sessions render into, and the options, capabilities,
@@ -5539,7 +5588,6 @@ __all__ = [
     "OpenGlBorrowedTexture",
     "OpenGlBorrowedTexturesTarget",
     "OpenGlClientApi",
-    "OpenGlContextDescriptor",
     "OpenGlContextProviders",
     "OpenGlSurfaceTarget",
     "PhysicalSize",
@@ -5826,20 +5874,6 @@ class WebGlContextDescriptor:
 
     context: int
     """Your ``WebGL2RenderingContext``."""
-
-type OpenGlContextDescriptor = (
-    WglContextDescriptor | EglContextDescriptor | WebGlContextDescriptor
-)
-"""Your OpenGL context, for :meth:`~mln.gpu_device.GpuDevice.wrap_open_gl`: the root
-of the share group that the device's sessions join, by the platform API that
-provides it.
-
-- :class:`WglContextDescriptor`: A WGL context, on Windows. Only on Windows.
-- :class:`EglContextDescriptor`: An EGL context. Only on Android, FreeBSD, Linux,
-  macOS and OpenHarmony.
-- :class:`WebGlContextDescriptor`: A WebGL2 context, in a browser. Only on the
-  web.
-"""
 
 class GpuExportKind(enum.IntEnum):
     """A way to share a texture's memory with another API or process."""
@@ -6431,12 +6465,12 @@ class ExportedRingTarget:
       An acquired frame gives its buffer.
     - :attr:`~mln.render_target.GpuExportKind.DXGI_SHARED_HANDLE`: textures of the
       format ``DXGI_FORMAT_B8G8R8A8_UNORM`` on the device's GPU, which bind as
-      shader resources and render targets: D3D11 textures on a Vulkan device, and
-      committed D3D12 resources in a shared heap on a D3D12 device, which each
-      frame leaves in ``D3D12_RESOURCE_STATE_COMMON``. Open them on a D3D11 or
-      D3D12 device of the same adapter, which you pick with the device options'
-      adapter LUID. An acquired frame gives its texture, and on a D3D12 device its
-      resource.
+      shader resources and render targets: D3D11 textures on a Vulkan or OpenGL
+      device, and committed D3D12 resources in a shared heap on a D3D12 device,
+      which each frame leaves in ``D3D12_RESOURCE_STATE_COMMON``. Open them on a
+      D3D11 or D3D12 device of the same adapter, which you pick with the device
+      options' adapter LUID on Vulkan and D3D12. An acquired frame gives its
+      texture, and on a D3D12 device its resource.
     - :attr:`~mln.render_target.GpuExportKind.DMA_BUF`: dmabufs of a format and
       modifier from :attr:`~mln.render_target.ExportedRingTarget.dma_buf_formats`.
       An acquired frame gives its buffer.
@@ -6451,11 +6485,12 @@ class ExportedRingTarget:
     first of the platform's backends whose device exports one of
     :attr:`~mln.render_target.ExportedRingTarget.export_kinds`.
 
-    Each frame hands over finished on the CPU, or with the GPU synchronization
+    Each frame hands over finished on the CPU, in queue order on a D3D12 device or
+    a Metal device that wraps your command queue, or with the GPU synchronization
     that crosses APIs on its platform: a Metal shared event for an IOSurface, a
     D3D12 fence for a DXGI shared texture, and a sync file descriptor for the
-    others, where the device has them. For a reader that waits on neither, such as
-    a Wayland compositor without explicit synchronization or Flutter's
+    others, where the device has them. For a reader that waits on none of them,
+    such as a Wayland compositor without explicit synchronization or Flutter's
     ``copyPixelBuffer``, leave them out of the producer sync kinds of the attach
     options, so that each frame finishes before you acquire it, and release each
     frame only once the reader is done with its texture. Give the ring 3 textures,
@@ -6541,6 +6576,7 @@ __all__ = [
     "HttpHeaderRule",
     "HttpHeaderRules",
     "MapLoadError",
+    "NetworkMode",
     "NetworkStatus",
     "None_RuntimeEventPayload",
     "OfflineRegionDownloadState",
@@ -6583,8 +6619,9 @@ __all__ = [
     "TileOperation",
     "UrlMatchFlags",
     "UrlQueryParameter",
+    "get_network_mode",
     "get_network_status",
-    "set_network_status",
+    "set_network_mode",
 ]
 
 class CameraChangeMode(enum.IntEnum):
@@ -6826,6 +6863,18 @@ class NetworkStatus(enum.IntEnum):
 
     ONLINE = 1
     OFFLINE = 2
+
+class NetworkMode(enum.IntEnum):
+    """How the library decides whether it may use the network."""
+
+    AUTOMATIC = 1
+    """Follows the operating system's network reachability while a runtime is alive,
+    and assumes online where the platform can't report it.
+    """
+    ONLINE = 2
+    """Permits network requests whatever the operating system's reachability."""
+    OFFLINE = 3
+    """Disables network requests whatever the operating system's reachability."""
 
 OfflineRegionId = NewType("OfflineRegionId", int)
 """The ID of an offline region in a runtime's database."""
@@ -7662,6 +7711,7 @@ class Runtime:
         local_ideographs_enabled: bool | None = None,
         terrain_skirt_length: TerrainSkirtLength | None = None,
         terrain_drape_memory_limit: int | None = None,
+        text_language: str | None = None,
     ) -> Started[Map]:
         """Creates a map on the runtime.
 
@@ -7707,6 +7757,13 @@ class Runtime:
         :param terrain_drape_memory_limit: The most GPU memory, in bytes, for the
             layers drawn over the terrain. Past it, the terrain farthest from the
             center of the view looks blurrier. Without it, there's no limit.
+        :param text_language: The language of the map's text, a BCP 47 tag such as
+            ``sr`` or ``zh-Hant``. Fonts that draw some letters in forms of their
+            own for a language, such as Serbian Cyrillic's or Traditional
+            Chinese's, draw the text in that language's forms. It applies to the
+            text that the map shapes with font files: a style's ``font-faces``,
+            the :meth:`fallback font faces <mln.runtime.Runtime.create_map>` and
+            the system's fonts. Without it, each font's default forms.
         :raises ~mln.errors.InvalidArgumentError: when the :meth:`initial extent
             <mln.runtime.Runtime.create_map>` has no area or a scale factor that
             isn't finite and positive, or the :meth:`fallback font faces
@@ -7728,15 +7785,24 @@ class Runtime:
         """
 
 def get_network_status() -> NetworkStatus:
-    """Reads whether the library may use the network."""
+    """Reads whether the library may currently use the network.
 
-def set_network_status(status: NetworkStatus) -> None:
-    """Tells the library whether it may use the network.
+    In :attr:`~mln.runtime.NetworkMode.AUTOMATIC`, it's the operating system's
+    latest reachability while a runtime is alive, and
+    :attr:`~mln.runtime.NetworkStatus.ONLINE` otherwise.
+    """
 
-    While the status is :attr:`~mln.runtime.NetworkStatus.OFFLINE`, the library
-    starts no network requests. The requests that wait start when the status
-    returns to :attr:`~mln.runtime.NetworkStatus.ONLINE`. The status starts as
-    online and applies to every runtime in the process.
+def get_network_mode() -> NetworkMode:
+    """Reads how the library decides whether it may use the network."""
+
+def set_network_mode(mode: NetworkMode) -> None:
+    """Sets how the library decides whether it may use the network.
+
+    The mode starts as :attr:`~mln.runtime.NetworkMode.AUTOMATIC` and applies to
+    every runtime in the process. While the status is
+    :attr:`~mln.runtime.NetworkStatus.OFFLINE`, the library starts no network
+    requests. The requests that wait retry when the status returns to
+    :attr:`~mln.runtime.NetworkStatus.ONLINE` or the active network path changes.
     """
 
 # ---- mln.style ----
@@ -8120,6 +8186,7 @@ from dataclasses import dataclass
 from mln.render_target import VulkanNonDispatchableHandle
 
 __all__ = [
+    "AcquiredFrameInfo",
     "AndroidHardwareBufferFrame",
     "D3d12TextureFrame",
     "DmaBufFrame",
@@ -8136,6 +8203,21 @@ __all__ = [
 ]
 
 @dataclass(frozen=True, slots=True)
+class AcquiredFrameInfo:
+    """The texture of an acquired frame, whatever its render backend."""
+
+    width: int
+    """The texture's width in pixels."""
+    height: int
+    """The texture's height in pixels."""
+    scale_factor: float
+    """The map's scale factor in the frame."""
+    slot: int
+    """The texture's index in its ring: in a borrowed ring's descriptor's
+    ``textures``, or among an exported ring's textures.
+    """
+
+@dataclass(frozen=True, slots=True)
 class MetalTextureFrame:
     """The Metal texture of an acquired frame.
 
@@ -8146,11 +8228,6 @@ class MetalTextureFrame:
     are zero.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the descriptor's ``textures``."""
     texture: int
     """The ``MTLTexture``."""
     device: int
@@ -8170,11 +8247,6 @@ class VulkanTextureFrame:
     :class:`~mln.texture.MetalTextureFrame`. Otherwise they are zero.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The image's index in the descriptor's ``textures``."""
     image: VulkanNonDispatchableHandle
     """The ``VkImage``."""
     image_view: VulkanNonDispatchableHandle
@@ -8202,11 +8274,6 @@ class WebGpuTextureFrame:
     :class:`~mln.texture.MetalTextureFrame`. Otherwise they are none.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the descriptor's ``textures``."""
     texture: int
     """The ``GPUTexture``."""
     device: int
@@ -8226,11 +8293,6 @@ class OpenGlTextureFrame:
     :class:`~mln.texture.MetalTextureFrame`. Otherwise they are zero.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the descriptor's ``textures``."""
     texture: int
     target: int
     depth_texture: int | None
@@ -8248,11 +8310,6 @@ class WebGlTextureFrame:
     ring's :attr:`~mln.render_target.WebGlBorrowedTexturesTarget.depth_textures`.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the descriptor's ``textures``."""
     texture: int
     """The ``WebGLTexture``."""
     target: int
@@ -8264,11 +8321,6 @@ class WebGlTextureFrame:
 class IoSurfaceFrame:
     """The IOSurface of an exported ring's acquired frame."""
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The surface's index in the ring."""
     surface: int
     """The ``IOSurfaceRef``."""
 
@@ -8289,11 +8341,6 @@ class DmaBufPlane:
 class DmaBufFrame:
     """The dmabuf of an exported ring's acquired frame."""
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The buffer's index in the ring."""
     fourcc: int
     modifier: int
     planes: Sequence[DmaBufPlane]
@@ -8306,11 +8353,6 @@ class DmaBufFrame:
 class AndroidHardwareBufferFrame:
     """The Android hardware buffer of an exported ring's acquired frame."""
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The buffer's index in the ring."""
     buffer: int
     """The ``AHardwareBuffer*``."""
 
@@ -8322,11 +8364,6 @@ class D3d12TextureFrame:
     :class:`~mln.texture.MetalTextureFrame`. Otherwise they are zero.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the descriptor's ``textures``, or in the ring."""
     resource: int
     """The ``ID3D12Resource``."""
     device: int
@@ -8346,11 +8383,6 @@ class D3d12TextureFrame:
 class DxgiSharedTextureFrame:
     """The DXGI shared texture of an exported ring's acquired frame."""
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the ring."""
     format: int
     """The texture's ``DXGI_FORMAT``."""
     handle: int
@@ -8370,11 +8402,6 @@ class OpaqueFdFrame:
     ``VK_IMAGE_LAYOUT_GENERAL``, released to ``VK_QUEUE_FAMILY_EXTERNAL``.
     """
 
-    width: int
-    height: int
-    scale_factor: float
-    slot: int
-    """The texture's index in the ring."""
     fd: int
     """The file descriptor of the image's memory."""
     allocation_size: int

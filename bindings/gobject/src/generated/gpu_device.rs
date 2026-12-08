@@ -211,106 +211,10 @@ pub(crate) extern "C" fn maplibre_gpu_device_options_get_type() -> glib::ffi::GT
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(GpuDeviceOptions::static_type()))
 }
 
-mod vulkan_device_options_imp {
-    use glib::subclass::prelude::*;
-    use mln_ffi_runtime::api;
-
-    pub(crate) struct VulkanDeviceOptions(pub(crate) crate::runtime::options::Store);
-
-    impl Default for VulkanDeviceOptions {
-        fn default() -> Self {
-            Self(crate::runtime::options::Store::new(1))
-        }
-    }
-
-    /// What each property stands for, by its id less one.
-    const PROPERTIES: &[crate::runtime::options::Property] = &[crate::runtime::options::Property::Value(0)];
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for VulkanDeviceOptions {
-        const NAME: &'static str = "MapLibreVulkanDeviceOptions";
-        type Type = super::VulkanDeviceOptions;
-    }
-
-    impl ObjectImpl for VulkanDeviceOptions {
-        fn properties() -> &'static [glib::ParamSpec] {
-            static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
-                let _defaults = api::gpu_device::VulkanDeviceOptions::default();
-                vec![glib::ParamSpecBoxed::builder::<glib::StrV>("enabled-extensions").build()]
-            });
-            &SPECS
-        }
-
-        fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {
-            if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {
-                self.0.set(property, value);
-            }
-        }
-
-        fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
-            match PROPERTIES.get(id.wrapping_sub(1)) {
-                Some(&property) => self.0.get(property, pspec),
-                None => pspec.default_value().clone(),
-            }
-        }
-    }
-}
-
-glib::wrapper! {
-    /// `MapLibreVulkanDeviceOptions`.
-    pub(crate) struct VulkanDeviceOptions(ObjectSubclass<vulkan_device_options_imp::VulkanDeviceOptions>);
-}
-
-// SAFETY: the instance keeps its values behind a lock, and GObject's
-// references are atomic.
-unsafe impl Send for VulkanDeviceOptions {}
-// SAFETY: as for `Send`.
-unsafe impl Sync for VulkanDeviceOptions {}
-
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn maplibre_vulkan_device_options_new() -> crate::runtime::object::Ptr<VulkanDeviceOptions> {
-    crate::runtime::export_infallible(|| {
-        glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<VulkanDeviceOptions>())
-    })
-}
-
-/// The options that `options` holds, or their defaults for null.
-///
-/// # Safety
-///
-/// `options` is null or a live `GTypeInstance`.
-pub(crate) unsafe fn decode_vulkan_device_options(
-    options: crate::runtime::object::Ptr<VulkanDeviceOptions>,
-    name: crate::runtime::Name<'_>,
-) -> Result<api::gpu_device::VulkanDeviceOptions, mln_style::error::Error> {
-    match unsafe { crate::runtime::object::borrow_optional::<VulkanDeviceOptions>(options, name) }? {
-        Some(options) => decode_vulkan_device_options_object(&options, name),
-        None => Ok(api::gpu_device::VulkanDeviceOptions::default()),
-    }
-}
-
-/// The options that `options` holds.
-pub(crate) fn decode_vulkan_device_options_object(
-    options: &VulkanDeviceOptions,
-    name: crate::runtime::Name<'_>,
-) -> Result<api::gpu_device::VulkanDeviceOptions, mln_style::error::Error> {
-    let mut decoded = api::gpu_device::VulkanDeviceOptions::default();
-    let store = &options.imp().0;
-    if let Some(value) = store.value(0) {
-        decoded.enabled_extensions = crate::runtime::options::text_list(&value, name.field("enabled_extensions"))?;
-    }
-    Ok(decoded)
-}
-
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn maplibre_vulkan_device_options_get_type() -> glib::ffi::GType {
-    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(VulkanDeviceOptions::static_type()))
-}
-
-/// The boxed type `MapLibreVulkanDeviceDescriptor`.
+/// The boxed type `MapLibreVulkanContextDescriptor`.
 #[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "MapLibreVulkanDeviceDescriptor", nullable)]
-pub(crate) struct VulkanDeviceDescriptor {
+#[boxed_type(name = "MapLibreVulkanContextDescriptor", nullable)]
+pub(crate) struct VulkanContextDescriptor {
     pub(crate) instance: glib::ffi::gpointer,
     pub(crate) physical_device: glib::ffi::gpointer,
     pub(crate) device: glib::ffi::gpointer,
@@ -321,10 +225,10 @@ pub(crate) struct VulkanDeviceDescriptor {
 }
 
 /// The mirror of `value`.
-pub(crate) fn encode_vulkan_device_descriptor(
-    value: api::gpu_device::VulkanDeviceDescriptor,
-) -> VulkanDeviceDescriptor {
-    VulkanDeviceDescriptor {
+pub(crate) fn encode_vulkan_context_descriptor(
+    value: api::gpu_device::VulkanContextDescriptor,
+) -> VulkanContextDescriptor {
+    VulkanContextDescriptor {
         instance: value.instance.as_ptr(),
         physical_device: value.physical_device.as_ptr(),
         device: value.device.as_ptr(),
@@ -340,11 +244,11 @@ pub(crate) fn encode_vulkan_device_descriptor(
 }
 
 /// The surface's value of `value`, named `name`.
-pub(crate) fn decode_vulkan_device_descriptor(
-    value: &VulkanDeviceDescriptor,
+pub(crate) fn decode_vulkan_context_descriptor(
+    value: &VulkanContextDescriptor,
     name: crate::runtime::Name<'_>,
-) -> Result<api::gpu_device::VulkanDeviceDescriptor, mln_style::error::Error> {
-    let decoded = api::gpu_device::VulkanDeviceDescriptor {
+) -> Result<api::gpu_device::VulkanContextDescriptor, mln_style::error::Error> {
+    let decoded = api::gpu_device::VulkanContextDescriptor {
         instance: crate::runtime::value::native_pointer(value.instance, name.field("instance"))?,
         physical_device: crate::runtime::value::native_pointer(value.physical_device, name.field("physical_device"))?,
         device: crate::runtime::value::native_pointer(value.device, name.field("device"))?,
@@ -357,7 +261,7 @@ pub(crate) fn decode_vulkan_device_descriptor(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_new(
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_new(
     instance: glib::ffi::gpointer,
     physical_device: glib::ffi::gpointer,
     device: glib::ffi::gpointer,
@@ -366,9 +270,9 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_new(
     get_instance_proc_addr: glib::ffi::gpointer,
     get_device_proc_addr: glib::ffi::gpointer,
     error: crate::runtime::ErrorOut,
-) -> *mut VulkanDeviceDescriptor {
+) -> *mut VulkanContextDescriptor {
     let call = || {
-        let value = VulkanDeviceDescriptor {
+        let value = VulkanContextDescriptor {
             instance,
             physical_device,
             device,
@@ -383,8 +287,8 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_new(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_instance(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_instance(
+    this: *const VulkanContextDescriptor,
 ) -> glib::ffi::gpointer {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
@@ -393,8 +297,8 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_instance(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_physical_device(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_physical_device(
+    this: *const VulkanContextDescriptor,
 ) -> glib::ffi::gpointer {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
@@ -403,8 +307,8 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_physical_d
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_device(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_device(
+    this: *const VulkanContextDescriptor,
 ) -> glib::ffi::gpointer {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
@@ -413,8 +317,8 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_device(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_graphics_queue(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_graphics_queue(
+    this: *const VulkanContextDescriptor,
 ) -> glib::ffi::gpointer {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
@@ -423,8 +327,8 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_graphics_q
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_graphics_queue_family_index(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_graphics_queue_family_index(
+    this: *const VulkanContextDescriptor,
 ) -> u32 {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return Default::default() };
@@ -433,8 +337,8 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_graphics_q
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_get_instance_proc_addr(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_get_instance_proc_addr(
+    this: *const VulkanContextDescriptor,
 ) -> glib::ffi::gpointer {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
@@ -443,12 +347,94 @@ pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_get_instan
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_get_device_proc_addr(
-    this: *const VulkanDeviceDescriptor,
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_get_get_device_proc_addr(
+    this: *const VulkanContextDescriptor,
 ) -> glib::ffi::gpointer {
     crate::runtime::export_infallible(|| {
         let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
         this.get_device_proc_addr
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_copy(
+    this: *const VulkanContextDescriptor,
+) -> *mut VulkanContextDescriptor {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_context_descriptor_free(this: *mut VulkanContextDescriptor) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_vulkan_context_descriptor_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(VulkanContextDescriptor::static_type()))
+}
+
+/// The boxed type `MapLibreVulkanDeviceDescriptor`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreVulkanDeviceDescriptor", nullable)]
+pub(crate) struct VulkanDeviceDescriptor {
+    pub(crate) context: VulkanContextDescriptor,
+    pub(crate) enabled_extensions: glib::StrV,
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_vulkan_device_descriptor(
+    value: &VulkanDeviceDescriptor,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::gpu_device::VulkanDeviceDescriptor, mln_style::error::Error> {
+    let decoded = api::gpu_device::VulkanDeviceDescriptor {
+        context: decode_vulkan_context_descriptor(&value.context, name.field("context"))?,
+        enabled_extensions: value.enabled_extensions.iter().map(ToString::to_string).collect(),
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_new(
+    context: *const VulkanContextDescriptor,
+    enabled_extensions: *const *const core::ffi::c_char,
+    error: crate::runtime::ErrorOut,
+) -> *mut VulkanDeviceDescriptor {
+    let call = || {
+        let value = VulkanDeviceDescriptor {
+            context: unsafe { crate::runtime::value::boxed(context, crate::runtime::Name::Arg("context")) }?.clone(),
+            enabled_extensions: glib::StrV::from(unsafe {
+                crate::runtime::value::text_list(enabled_extensions, crate::runtime::Name::Arg("enabled_extensions"))
+            }?),
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_context(
+    this: *const VulkanDeviceDescriptor,
+) -> *const VulkanContextDescriptor {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null() };
+        core::ptr::from_ref(&this.context)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_device_descriptor_get_enabled_extensions(
+    this: *const VulkanDeviceDescriptor,
+) -> *const *mut core::ffi::c_char {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null() };
+        this.enabled_extensions.as_ptr()
     })
 }
 
@@ -561,11 +547,6 @@ pub(crate) struct D3d12DeviceDescriptor {
     pub(crate) command_queue: glib::ffi::gpointer,
 }
 
-/// The mirror of `value`.
-pub(crate) fn encode_d3d12_device_descriptor(value: api::gpu_device::D3d12DeviceDescriptor) -> D3d12DeviceDescriptor {
-    D3d12DeviceDescriptor { device: value.device.as_ptr(), command_queue: value.command_queue.as_ptr() }
-}
-
 /// The surface's value of `value`, named `name`.
 pub(crate) fn decode_d3d12_device_descriptor(
     value: &D3d12DeviceDescriptor,
@@ -633,6 +614,417 @@ pub(crate) unsafe extern "C" fn maplibre_d3d12_device_descriptor_free(this: *mut
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn maplibre_d3d12_device_descriptor_get_type() -> glib::ffi::GType {
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(D3d12DeviceDescriptor::static_type()))
+}
+
+/// The `GEnum` `MapLibreGpuDeviceDescriptorKind`: values cross as their integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, glib::Enum)]
+#[enum_type(name = "MapLibreGpuDeviceDescriptorKind")]
+#[repr(i32)]
+pub(crate) enum GpuDeviceDescriptorKind {
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_VULKAN", nick = "vulkan")]
+    Vulkan = 1,
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_METAL", nick = "metal")]
+    Metal = 2,
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_D3D12", nick = "d3d12")]
+    D3d12 = 3,
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WGL", nick = "wgl")]
+    Wgl = 4,
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_EGL", nick = "egl")]
+    Egl = 5,
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WEB_GL", nick = "web-gl")]
+    WebGl = 6,
+    #[enum_value(name = "MAPLIBRE_GPU_DEVICE_DESCRIPTOR_KIND_WEB_GPU", nick = "web-gpu")]
+    WebGpu = 7,
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_gpu_device_descriptor_kind_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(GpuDeviceDescriptorKind::static_type()))
+}
+
+/// The boxed type `MapLibreGpuDeviceDescriptor`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreGpuDeviceDescriptor", nullable)]
+pub(crate) enum GpuDeviceDescriptor {
+    Vulkan(VulkanDeviceDescriptor),
+    Metal(MetalDeviceDescriptor),
+    D3d12(D3d12DeviceDescriptor),
+    Wgl(crate::generated::render_target::WglContextDescriptor),
+    Egl(crate::generated::render_target::EglContextDescriptor),
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_gpu_device_descriptor(
+    value: &GpuDeviceDescriptor,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::gpu_device::GpuDeviceDescriptor, mln_style::error::Error> {
+    Ok(match value {
+        GpuDeviceDescriptor::Vulkan(payload) => {
+            api::gpu_device::GpuDeviceDescriptor::Vulkan(decode_vulkan_device_descriptor(payload, name)?)
+        }
+        GpuDeviceDescriptor::Metal(payload) => {
+            api::gpu_device::GpuDeviceDescriptor::Metal(decode_metal_device_descriptor(payload, name)?)
+        }
+        GpuDeviceDescriptor::D3d12(payload) => {
+            api::gpu_device::GpuDeviceDescriptor::D3d12(decode_d3d12_device_descriptor(payload, name)?)
+        }
+        GpuDeviceDescriptor::Wgl(payload) => api::gpu_device::GpuDeviceDescriptor::Wgl(
+            crate::generated::render_target::decode_wgl_context_descriptor(payload, name)?,
+        ),
+        GpuDeviceDescriptor::Egl(payload) => api::gpu_device::GpuDeviceDescriptor::Egl(
+            crate::generated::render_target::decode_egl_context_descriptor(payload, name)?,
+        ),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_new_vulkan(
+    vulkan: *const VulkanDeviceDescriptor,
+    error: crate::runtime::ErrorOut,
+) -> *mut GpuDeviceDescriptor {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(GpuDeviceDescriptor::Vulkan(
+            unsafe { crate::runtime::value::boxed(vulkan, crate::runtime::Name::Arg("vulkan")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_new_metal(
+    metal: *const MetalDeviceDescriptor,
+    error: crate::runtime::ErrorOut,
+) -> *mut GpuDeviceDescriptor {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(GpuDeviceDescriptor::Metal(
+            unsafe { crate::runtime::value::boxed(metal, crate::runtime::Name::Arg("metal")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_new_d3d12(
+    d3d12: *const D3d12DeviceDescriptor,
+    error: crate::runtime::ErrorOut,
+) -> *mut GpuDeviceDescriptor {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(GpuDeviceDescriptor::D3d12(
+            unsafe { crate::runtime::value::boxed(d3d12, crate::runtime::Name::Arg("d3d12")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_new_wgl(
+    wgl: *const crate::generated::render_target::WglContextDescriptor,
+    error: crate::runtime::ErrorOut,
+) -> *mut GpuDeviceDescriptor {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(GpuDeviceDescriptor::Wgl(
+            unsafe { crate::runtime::value::boxed(wgl, crate::runtime::Name::Arg("wgl")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_new_egl(
+    egl: *const crate::generated::render_target::EglContextDescriptor,
+    error: crate::runtime::ErrorOut,
+) -> *mut GpuDeviceDescriptor {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(GpuDeviceDescriptor::Egl(
+            unsafe { crate::runtime::value::boxed(egl, crate::runtime::Name::Arg("egl")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_get_kind(this: *const GpuDeviceDescriptor) -> i32 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return 0 };
+        match this {
+            GpuDeviceDescriptor::Vulkan(_) => 1,
+            GpuDeviceDescriptor::Metal(_) => 2,
+            GpuDeviceDescriptor::D3d12(_) => 3,
+            GpuDeviceDescriptor::Wgl(_) => 4,
+            GpuDeviceDescriptor::Egl(_) => 5,
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_get_vulkan(
+    this: *const GpuDeviceDescriptor,
+) -> *const VulkanDeviceDescriptor {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(GpuDeviceDescriptor::Vulkan(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_get_metal(
+    this: *const GpuDeviceDescriptor,
+) -> *const MetalDeviceDescriptor {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(GpuDeviceDescriptor::Metal(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_get_d3d12(
+    this: *const GpuDeviceDescriptor,
+) -> *const D3d12DeviceDescriptor {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(GpuDeviceDescriptor::D3d12(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_get_wgl(
+    this: *const GpuDeviceDescriptor,
+) -> *const crate::generated::render_target::WglContextDescriptor {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(GpuDeviceDescriptor::Wgl(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_get_egl(
+    this: *const GpuDeviceDescriptor,
+) -> *const crate::generated::render_target::EglContextDescriptor {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(GpuDeviceDescriptor::Egl(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_copy(
+    this: *const GpuDeviceDescriptor,
+) -> *mut GpuDeviceDescriptor {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_descriptor_free(this: *mut GpuDeviceDescriptor) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_gpu_device_descriptor_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(GpuDeviceDescriptor::static_type()))
+}
+
+mod gpu_device_wrap_options_imp {
+    use glib::subclass::prelude::*;
+    use mln_ffi_runtime::api;
+
+    pub(crate) struct GpuDeviceWrapOptions(pub(crate) crate::runtime::options::Store);
+
+    impl Default for GpuDeviceWrapOptions {
+        fn default() -> Self {
+            Self(crate::runtime::options::Store::new(0))
+        }
+    }
+
+    /// What each property stands for, by its id less one.
+    const PROPERTIES: &[crate::runtime::options::Property] = &[];
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for GpuDeviceWrapOptions {
+        const NAME: &'static str = "MapLibreGpuDeviceWrapOptions";
+        type Type = super::GpuDeviceWrapOptions;
+    }
+
+    impl ObjectImpl for GpuDeviceWrapOptions {
+        fn properties() -> &'static [glib::ParamSpec] {
+            static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
+                let _defaults = api::gpu_device::GpuDeviceWrapOptions::default();
+                vec![]
+            });
+            &SPECS
+        }
+
+        fn set_property(&self, id: usize, value: &glib::Value, _pspec: &glib::ParamSpec) {
+            if let Some(&property) = PROPERTIES.get(id.wrapping_sub(1)) {
+                self.0.set(property, value);
+            }
+        }
+
+        fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
+            match PROPERTIES.get(id.wrapping_sub(1)) {
+                Some(&property) => self.0.get(property, pspec),
+                None => pspec.default_value().clone(),
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// `MapLibreGpuDeviceWrapOptions`.
+    pub(crate) struct GpuDeviceWrapOptions(ObjectSubclass<gpu_device_wrap_options_imp::GpuDeviceWrapOptions>);
+}
+
+// SAFETY: the instance keeps its values behind a lock, and GObject's
+// references are atomic.
+unsafe impl Send for GpuDeviceWrapOptions {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for GpuDeviceWrapOptions {}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_gpu_device_wrap_options_new() -> crate::runtime::object::Ptr<GpuDeviceWrapOptions> {
+    crate::runtime::export_infallible(|| {
+        glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<GpuDeviceWrapOptions>())
+    })
+}
+
+/// The options that `options` holds, or their defaults for null.
+///
+/// # Safety
+///
+/// `options` is null or a live `GTypeInstance`.
+pub(crate) unsafe fn decode_gpu_device_wrap_options(
+    options: crate::runtime::object::Ptr<GpuDeviceWrapOptions>,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::gpu_device::GpuDeviceWrapOptions, mln_style::error::Error> {
+    match unsafe { crate::runtime::object::borrow_optional::<GpuDeviceWrapOptions>(options, name) }? {
+        Some(options) => decode_gpu_device_wrap_options_object(&options, name),
+        None => Ok(api::gpu_device::GpuDeviceWrapOptions::default()),
+    }
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every decoder can fail, as the generated code calls them")]
+/// The options that `options` holds.
+pub(crate) fn decode_gpu_device_wrap_options_object(
+    options: &GpuDeviceWrapOptions,
+    _name: crate::runtime::Name<'_>,
+) -> Result<api::gpu_device::GpuDeviceWrapOptions, mln_style::error::Error> {
+    let decoded = api::gpu_device::GpuDeviceWrapOptions::default();
+    let _store = &options.imp().0;
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_gpu_device_wrap_options_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(GpuDeviceWrapOptions::static_type()))
+}
+
+/// The boxed type `MapLibreVulkanDeviceContext`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreVulkanDeviceContext", nullable)]
+pub(crate) struct VulkanDeviceContext {
+    pub(crate) context: VulkanContextDescriptor,
+}
+
+/// The mirror of `value`.
+pub(crate) fn encode_vulkan_device_context(value: api::gpu_device::VulkanDeviceContext) -> VulkanDeviceContext {
+    VulkanDeviceContext { context: encode_vulkan_context_descriptor(value.context) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_device_context_get_context(
+    this: *const VulkanDeviceContext,
+) -> *const VulkanContextDescriptor {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null() };
+        core::ptr::from_ref(&this.context)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_device_context_copy(
+    this: *const VulkanDeviceContext,
+) -> *mut VulkanDeviceContext {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_vulkan_device_context_free(this: *mut VulkanDeviceContext) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_vulkan_device_context_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(VulkanDeviceContext::static_type()))
+}
+
+/// The boxed type `MapLibreD3d12DeviceContext`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibreD3d12DeviceContext", nullable)]
+pub(crate) struct D3d12DeviceContext {
+    pub(crate) device: glib::ffi::gpointer,
+    pub(crate) command_queue: glib::ffi::gpointer,
+}
+
+/// The mirror of `value`.
+pub(crate) fn encode_d3d12_device_context(value: api::gpu_device::D3d12DeviceContext) -> D3d12DeviceContext {
+    D3d12DeviceContext { device: value.device.as_ptr(), command_queue: value.command_queue.as_ptr() }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_d3d12_device_context_get_device(
+    this: *const D3d12DeviceContext,
+) -> glib::ffi::gpointer {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        this.device
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_d3d12_device_context_get_command_queue(
+    this: *const D3d12DeviceContext,
+) -> glib::ffi::gpointer {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        this.command_queue
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_d3d12_device_context_copy(
+    this: *const D3d12DeviceContext,
+) -> *mut D3d12DeviceContext {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_d3d12_device_context_free(this: *mut D3d12DeviceContext) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_d3d12_device_context_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(D3d12DeviceContext::static_type()))
 }
 
 /// The boxed type `MapLibreGpuDeviceCapabilities`.
@@ -759,73 +1151,19 @@ pub(crate) unsafe extern "C" fn maplibre_gpu_device_new(
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_gpu_device_wrap_vulkan(
-    descriptor: *const VulkanDeviceDescriptor,
-    options: crate::runtime::object::Ptr<VulkanDeviceOptions>,
+pub(crate) unsafe extern "C" fn maplibre_gpu_device_wrap(
+    descriptor: *const GpuDeviceDescriptor,
+    options: crate::runtime::object::Ptr<GpuDeviceWrapOptions>,
     error: crate::runtime::ErrorOut,
 ) -> crate::runtime::object::Ptr<GpuDevice> {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
-            let descriptor = decode_vulkan_device_descriptor(
+            let descriptor = decode_gpu_device_descriptor(
                 unsafe { crate::runtime::value::boxed(descriptor, crate::runtime::Name::Arg("descriptor")) }?,
                 crate::runtime::Name::Arg("descriptor"),
             )?;
-            let options = unsafe { decode_vulkan_device_options(options, crate::runtime::Name::Arg("options")) }?;
-            let result = api::gpu_device::GpuDevice::wrap_vulkan(descriptor, options)?;
-            glib::translate::IntoGlibPtr::into_glib_ptr(wrap_gpu_device(result))
-        })
-    };
-    unsafe { crate::runtime::export(error, call) }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_gpu_device_wrap_metal(
-    descriptor: *const MetalDeviceDescriptor,
-    error: crate::runtime::ErrorOut,
-) -> crate::runtime::object::Ptr<GpuDevice> {
-    let call = || {
-        Ok::<_, crate::runtime::Failure>({
-            let descriptor = decode_metal_device_descriptor(
-                unsafe { crate::runtime::value::boxed(descriptor, crate::runtime::Name::Arg("descriptor")) }?,
-                crate::runtime::Name::Arg("descriptor"),
-            )?;
-            let result = api::gpu_device::GpuDevice::wrap_metal(descriptor)?;
-            glib::translate::IntoGlibPtr::into_glib_ptr(wrap_gpu_device(result))
-        })
-    };
-    unsafe { crate::runtime::export(error, call) }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_gpu_device_wrap_d3d12(
-    descriptor: *const D3d12DeviceDescriptor,
-    error: crate::runtime::ErrorOut,
-) -> crate::runtime::object::Ptr<GpuDevice> {
-    let call = || {
-        Ok::<_, crate::runtime::Failure>({
-            let descriptor = decode_d3d12_device_descriptor(
-                unsafe { crate::runtime::value::boxed(descriptor, crate::runtime::Name::Arg("descriptor")) }?,
-                crate::runtime::Name::Arg("descriptor"),
-            )?;
-            let result = api::gpu_device::GpuDevice::wrap_d3d12(descriptor)?;
-            glib::translate::IntoGlibPtr::into_glib_ptr(wrap_gpu_device(result))
-        })
-    };
-    unsafe { crate::runtime::export(error, call) }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn maplibre_gpu_device_wrap_open_gl(
-    descriptor: *const crate::generated::render_target::OpenGlContextDescriptor,
-    error: crate::runtime::ErrorOut,
-) -> crate::runtime::object::Ptr<GpuDevice> {
-    let call = || {
-        Ok::<_, crate::runtime::Failure>({
-            let descriptor = crate::generated::render_target::decode_open_gl_context_descriptor(
-                unsafe { crate::runtime::value::boxed(descriptor, crate::runtime::Name::Arg("descriptor")) }?,
-                crate::runtime::Name::Arg("descriptor"),
-            )?;
-            let result = api::gpu_device::GpuDevice::wrap_open_gl(descriptor)?;
+            let options = unsafe { decode_gpu_device_wrap_options(options, crate::runtime::Name::Arg("options")) }?;
+            let result = api::gpu_device::GpuDevice::wrap(descriptor, options)?;
             glib::translate::IntoGlibPtr::into_glib_ptr(wrap_gpu_device(result))
         })
     };
@@ -852,13 +1190,13 @@ pub(crate) unsafe extern "C" fn maplibre_gpu_device_get_capabilities(
 pub(crate) unsafe extern "C" fn maplibre_gpu_device_get_vulkan_context(
     this: crate::runtime::object::Ptr<GpuDevice>,
     error: crate::runtime::ErrorOut,
-) -> *mut VulkanDeviceDescriptor {
+) -> *mut VulkanDeviceContext {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
             let this = unsafe { crate::runtime::object::borrow::<GpuDevice>(this, crate::runtime::Name::Arg("self")) }?;
             let object = this.imp().0.get()?;
             let result = object.get_vulkan_context()?;
-            Box::into_raw(Box::new(encode_vulkan_device_descriptor(result)))
+            Box::into_raw(Box::new(encode_vulkan_device_context(result)))
         })
     };
     unsafe { crate::runtime::export(error, call) }
@@ -868,13 +1206,13 @@ pub(crate) unsafe extern "C" fn maplibre_gpu_device_get_vulkan_context(
 pub(crate) unsafe extern "C" fn maplibre_gpu_device_get_d3d12_context(
     this: crate::runtime::object::Ptr<GpuDevice>,
     error: crate::runtime::ErrorOut,
-) -> *mut D3d12DeviceDescriptor {
+) -> *mut D3d12DeviceContext {
     let call = || {
         Ok::<_, crate::runtime::Failure>({
             let this = unsafe { crate::runtime::object::borrow::<GpuDevice>(this, crate::runtime::Name::Arg("self")) }?;
             let object = this.imp().0.get()?;
             let result = object.get_d3d12_context()?;
-            Box::into_raw(Box::new(encode_d3d12_device_descriptor(result)))
+            Box::into_raw(Box::new(encode_d3d12_device_context(result)))
         })
     };
     unsafe { crate::runtime::export(error, call) }

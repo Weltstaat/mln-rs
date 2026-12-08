@@ -368,7 +368,7 @@ fn load_symbols() {
     });
 }
 
-/// `serveTileWorker(port, registry?)`: a browser's tile workers, which
+/// `serveTileWorker(port, registry?, dataCacheBytes?)`: a browser's tile workers, which
 /// Node-API's hosts have none of.
 pub(crate) fn serve_tile_worker(cx: &mut Cx, _: &Args) -> JsResult<Value> {
     Err(crate::runtime::throw(cx, Error::unsupported("tile workers' Web Workers exist only in a browser")))

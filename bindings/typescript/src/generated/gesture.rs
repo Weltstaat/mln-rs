@@ -595,6 +595,18 @@ pub(crate) fn decode_gesture_drag_decision(
     Ok(api::gesture::GestureDragDecision { id: field_id, drag_action: field_drag_action })
 }
 
+/// `value`, a `GestureConfirmTap`.
+pub(crate) fn decode_gesture_confirm_tap(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::gesture::GestureConfirmTap> {
+    runtime::value::object(cx, value, name, "a GestureConfirmTap")?;
+    let field = runtime::value::field(cx, value, "id")?;
+    let field_id = runtime::value::decode(cx, &field, name.field("id"))?;
+    Ok(api::gesture::GestureConfirmTap { id: field_id })
+}
+
 /// `value`, a `GestureInput`, by its `kind`.
 pub(crate) fn decode_gesture_input(cx: &mut Cx, value: &Value, name: Name<'_>) -> JsResult<api::gesture::GestureInput> {
     let kind = runtime::value::kind(cx, value, name, "a GestureInput")?;
@@ -614,6 +626,7 @@ pub(crate) fn decode_gesture_input(cx: &mut Cx, value: &Value, name: Name<'_>) -
         "delta-end" => decode_gesture_delta_end(cx, value, name).map(api::gesture::GestureInput::DeltaEnd),
         "delta-cancel" => Ok(api::gesture::GestureInput::DeltaCancel),
         "drag-decision" => decode_gesture_drag_decision(cx, value, name).map(api::gesture::GestureInput::DragDecision),
+        "confirm-tap" => decode_gesture_confirm_tap(cx, value, name).map(api::gesture::GestureInput::ConfirmTap),
         _ => Err(runtime::value::type_error(cx, name, "a GestureInput")),
     }
 }

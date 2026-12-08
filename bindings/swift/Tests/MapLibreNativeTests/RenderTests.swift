@@ -50,16 +50,16 @@ extension MapLibreNativeTests {
     ) throws -> (width: UInt32, height: UInt32, scaleFactor: Double)? {
       switch kind {
       case .ioSurface:
-        let surface = try frame.ioSurface()
-        return (surface.width, surface.height, surface.scaleFactor)
+        _ = try frame.ioSurface()
       case .opaqueFd:
         let memory = try frame.opaqueFd()
         #expect(memory.fd >= 0)
-        return (memory.width, memory.height, memory.scaleFactor)
       default:
         Issue.record("the ring exports \(kind)")
         return nil
       }
+      let info = try frame.info()
+      return (info.width, info.height, info.scaleFactor)
     }
 
     /// Renders a frame of `token` and acquires it.

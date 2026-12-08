@@ -469,6 +469,14 @@ pub(crate) fn acquired_frame_view_begin(cx: &mut Cx, args: &Args) -> JsResult<Va
     encode_acquired_frame_view(cx, result)
 }
 
+/// `AcquiredFrame.getInfo`.
+pub(crate) fn acquired_frame_get_info(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let handle = ACQUIRED_FRAME_OBJECTS.handle(cx, &args.get(0), Name::Arg("this"))?;
+    let object = handle.get(cx)?;
+    let result = runtime::call(cx, move || object.get_info())?;
+    crate::generated::texture::encode_acquired_frame_info(cx, result)
+}
+
 /// `AcquiredFrame.getMetalTexture`.
 pub(crate) fn acquired_frame_get_metal_texture(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     let handle = ACQUIRED_FRAME_OBJECTS.handle(cx, &args.get(0), Name::Arg("this"))?;
@@ -602,6 +610,7 @@ pub(crate) const FUNCTIONS: &[Export] = &[
     ("acquired_frame_release", acquired_frame_release),
     ("acquired_frame_discard", acquired_frame_discard),
     ("acquired_frame_view_begin", acquired_frame_view_begin),
+    ("acquired_frame_get_info", acquired_frame_get_info),
     ("acquired_frame_get_metal_texture", acquired_frame_get_metal_texture),
     ("acquired_frame_get_vulkan_texture", acquired_frame_get_vulkan_texture),
     ("acquired_frame_get_open_gl_texture", acquired_frame_get_open_gl_texture),

@@ -19,30 +19,33 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_MINIMIZE, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WNDCLASSEXW, WS_POPUP,
 };
 
+use crate::acquired_frame::frame_info;
 use crate::exports::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
+    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap,
 };
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::render_session::{
     mln_acquired_frame_release, mln_map_attach, mln_render_session_acquire_frame, mln_render_session_get_capabilities,
 };
 use crate::exports::render_target::mln_open_gl_supported_context_providers;
-use crate::exports::texture::mln_acquired_frame_get_open_gl_texture;
+use crate::exports::texture::{mln_acquired_frame_get_dxgi_shared_texture, mln_acquired_frame_get_open_gl_texture};
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
-    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
-    MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_KIND_WGL, MLN_GPU_DEVICE_OPTION_BACKEND,
+    MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
+    MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE,
+    MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
     MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
     MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
+    MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING,
     MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
     MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
-    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_diagnostic, mln_gpu_device,
-    mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
-    mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target, mln_open_gl_context_descriptor,
-    mln_open_gl_context_descriptor_data, mln_open_gl_surface_target, mln_open_gl_texture_frame, mln_render_session,
-    mln_render_session_capabilities, mln_render_target, mln_render_target_data, mln_wgl_context_descriptor,
-    mln_win32_window_target,
+    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_diagnostic,
+    mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities,
+    mln_gpu_device_descriptor, mln_gpu_device_descriptor_data, mln_gpu_device_options, mln_gpu_sync, mln_logical_size,
+    mln_map, mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target, mln_open_gl_surface_target,
+    mln_open_gl_texture_frame, mln_render_session, mln_render_session_capabilities, mln_render_target,
+    mln_render_target_data, mln_wgl_context_descriptor, mln_win32_window_target,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_session::tests::{
@@ -369,9 +372,10 @@ fn a_win32_window_target_presents_on_a_wgl_device() {
 fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     let window = HostWindow::new();
     let host = HostContext::new(window.0);
-    let descriptor = mln_open_gl_context_descriptor {
-        kind: MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
-        data: mln_open_gl_context_descriptor_data {
+    let descriptor = mln_gpu_device_descriptor {
+        size: size_of::<mln_gpu_device_descriptor>() as u32,
+        kind: MLN_GPU_DEVICE_KIND_WGL,
+        data: mln_gpu_device_descriptor_data {
             wgl: mln_wgl_context_descriptor {
                 device_context: host.dc,
                 share_context: host.context,
@@ -381,7 +385,8 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     };
     let mut device = 0;
     // SAFETY: local arguments, and the host's live context.
-    let status = unsafe { mln_gpu_device_wrap_open_gl(&raw const descriptor, &raw mut device, NO_DIAGNOSTIC) };
+    let status =
+        unsafe { mln_gpu_device_wrap(&raw const descriptor, core::ptr::null(), &raw mut device, NO_DIAGNOSTIC) };
     assert_eq!(status, MLN_STATUS_OK);
     let kinds = MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE | MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES;
     assert_eq!(device_capabilities(device).target_kinds & kinds, kinds);
@@ -440,7 +445,8 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         // SAFETY: as above.
         let status = unsafe { mln_acquired_frame_get_open_gl_texture(frame, &raw mut texture, NO_DIAGNOSTIC) };
         assert_eq!(status, MLN_STATUS_OK);
-        assert_eq!((texture.width, texture.height, texture.target), (WIDTH, HEIGHT, GL_TEXTURE_2D));
+        let info = frame_info(frame);
+        assert_eq!((info.width, info.height, texture.target), (WIDTH, HEIGHT, GL_TEXTURE_2D));
         let pixels = host.with(|| {
             let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
             // SAFETY: the context is current, and the buffer holds the
@@ -485,4 +491,247 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     release(runtime);
     drop(host);
     drop(window);
+}
+
+// A WGL device with WGL_NV_DX_interop2 exports DXGI shared textures through an
+// exported ring, and reports no DXGI export kind where the driver lacks it.
+#[test]
+fn a_wgl_exported_ring_shares_dxgi_textures() {
+    let device = gl_device(None).expect("a WGL device");
+    let caps = device_capabilities(device);
+    if caps.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
+        assert_eq!(caps.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, 0);
+        mln_gpu_device_release(device);
+        return;
+    }
+    assert_ne!(caps.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, 0);
+    let ring = mln_exported_ring_target {
+        logical_size: mln_logical_size { width: WIDTH, height: HEIGHT },
+        texture_count: 3,
+        export_kinds: MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+        dma_buf_formats: core::ptr::null(),
+        dma_buf_format_count: 0,
+        android_hardware_buffer_usage: 0,
+    };
+    let target = mln_render_target {
+        kind: MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+        data: mln_render_target_data { exported_ring: ring },
+        ..sized()
+    };
+    let runtime = create();
+    let map = red_map(runtime);
+    // WGL exported rings unlock their interop textures for DXGI readers and
+    // expose no OpenGL texture, so keeping depth is unsupported.
+    let depth_options = crate::generated::types::mln_render_session_attach_options {
+        producer_sync_kinds: MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE,
+        keep_depth: true,
+        ..attach_options()
+    };
+    let (mut depth_session, depth_attached) = (0, Waiter::new());
+    // SAFETY: local arguments.
+    let depth_status = unsafe {
+        mln_map_attach(
+            map,
+            &raw const target,
+            device,
+            &raw const depth_options,
+            &raw mut depth_session,
+            &raw const depth_attached.descriptor,
+            NO_DIAGNOSTIC,
+        )
+    };
+    assert_eq!(depth_status, MLN_STATUS_UNSUPPORTED);
+    let session = attach(map, &target, device);
+    let session_caps = capabilities(session);
+    assert_eq!(session_caps.export_kind, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE);
+    assert_eq!(session_caps.flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION);
+    for token in 1..=4 {
+        assert_eq!(rendered(session, token), MLN_RENDER_RESULT_RENDERED);
+        let mut frame = 0;
+        // SAFETY: local output.
+        assert_eq!(unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        let mut gl_texture = sized::<mln_open_gl_texture_frame>();
+        // SAFETY: local output.
+        assert_eq!(
+            unsafe { mln_acquired_frame_get_open_gl_texture(frame, &raw mut gl_texture, NO_DIAGNOSTIC) },
+            MLN_STATUS_UNSUPPORTED
+        );
+        let mut shared = sized::<mln_dxgi_shared_texture_frame>();
+        // SAFETY: local output.
+        assert_eq!(
+            unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC) },
+            MLN_STATUS_OK
+        );
+        let info = frame_info(frame);
+        assert_eq!((info.width, info.height), (WIDTH, HEIGHT));
+        assert!(!shared.handle.is_null());
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
+        // SAFETY: local sync.
+        assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    }
+    release_session(session);
+    mln_gpu_device_release(device);
+    release_map(map);
+    release(runtime);
+}
+
+// A separate D3D11 device reading the exported DXGI shared textures must see
+// each frame's blitted pixels immediately under `MLN_GPU_SYNC_KIND_CPU_COMPLETE`,
+// both on a slot's first frame and when a slot is reused after release.
+#[test]
+fn a_wgl_exported_ring_flushes_frames_for_cross_device_dxgi_reads() {
+    use mln_style::hash::HashMap;
+    use windows::Win32::Foundation::{HANDLE, HMODULE};
+    use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL};
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION,
+        D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11Device1, ID3D11DeviceContext,
+        ID3D11Texture2D,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    use windows::core::Interface as _;
+
+    struct D3d11Reader {
+        device: ID3D11Device1,
+        context: ID3D11DeviceContext,
+        staging: ID3D11Texture2D,
+        opened: HashMap<usize, ID3D11Texture2D>,
+    }
+
+    impl D3d11Reader {
+        fn open_for_handle(handle: *mut c_void) -> Option<Self> {
+            // SAFETY: plain DXGI factory enumeration and D3D11 device creation.
+            let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+            for index in 0.. {
+                // SAFETY: `factory` is live.
+                let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else { break };
+                let (mut dev, mut ctx): (Option<ID3D11Device>, Option<ID3D11DeviceContext>) = (None, None);
+                // SAFETY: `adapter` is live, with local output pointers.
+                if unsafe {
+                    D3D11CreateDevice(
+                        &adapter,
+                        D3D_DRIVER_TYPE_UNKNOWN,
+                        HMODULE::default(),
+                        D3D11_CREATE_DEVICE_FLAG(0),
+                        None,
+                        D3D11_SDK_VERSION,
+                        Some(&raw mut dev),
+                        None::<*mut D3D_FEATURE_LEVEL>,
+                        Some(&raw mut ctx),
+                    )
+                }
+                .is_err()
+                {
+                    continue;
+                }
+                let (Some(dev), Some(context)) = (dev, ctx) else { continue };
+                let Ok(device) = dev.cast::<ID3D11Device1>() else { continue };
+                // SAFETY: `handle` is an exported DXGI shared NT handle from a live acquired frame.
+                let Ok(first) = (unsafe { device.OpenSharedResource1::<ID3D11Texture2D>(HANDLE(handle)) }) else {
+                    continue;
+                };
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: WIDTH,
+                    Height: HEIGHT,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_STAGING,
+                    BindFlags: 0,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    MiscFlags: 0,
+                };
+                let mut staging = None;
+                // SAFETY: `device` is live and `desc` is valid.
+                unsafe { device.CreateTexture2D(&raw const desc, None, Some(&raw mut staging)) }
+                    .expect("a staging texture");
+                let mut opened = HashMap::default();
+                opened.insert(handle as usize, first);
+                return Some(Self { device, context, staging: staging.expect("staging"), opened });
+            }
+            None
+        }
+
+        fn read_center_bgra(&mut self, handle: *mut c_void) -> [u8; 4] {
+            let texture = self.opened.entry(handle as usize).or_insert_with(|| {
+                // SAFETY: `handle` is a live DXGI shared NT handle on this adapter.
+                unsafe { self.device.OpenSharedResource1::<ID3D11Texture2D>(HANDLE(handle)) }
+                    .expect("OpenSharedResource1")
+            });
+            // SAFETY: `staging` and `texture` belong to `self.device` with matching size and format.
+            unsafe {
+                self.context.CopyResource(&self.staging, &*texture);
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                self.context
+                    .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))
+                    .expect("Map staging texture");
+                let row = mapped.pData.cast::<u8>().add((HEIGHT / 2) as usize * mapped.RowPitch as usize);
+                let pixel = row.add((WIDTH / 2) as usize * 4);
+                let bgra = [pixel.read(), pixel.add(1).read(), pixel.add(2).read(), pixel.add(3).read()];
+                self.context.Unmap(&self.staging, 0);
+                bgra
+            }
+        }
+    }
+
+    let device = gl_device(None).expect("a WGL device");
+    let caps = device_capabilities(device);
+    if caps.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
+        mln_gpu_device_release(device);
+        return;
+    }
+    let ring = mln_exported_ring_target {
+        logical_size: mln_logical_size { width: WIDTH, height: HEIGHT },
+        texture_count: 3,
+        export_kinds: MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+        dma_buf_formats: core::ptr::null(),
+        dma_buf_format_count: 0,
+        android_hardware_buffer_usage: 0,
+    };
+    let target = mln_render_target {
+        kind: MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+        data: mln_render_target_data { exported_ring: ring },
+        ..sized()
+    };
+    let runtime = create();
+    let map = create_map(runtime, &options(1.0));
+    let session = attach(map, &target, device);
+    let mut reader: Option<D3d11Reader> = None;
+
+    let colors = [("#ff0000", [0u8, 0, 255, 255]), ("#00ff00", [0u8, 255, 0, 255]), ("#0000ff", [255u8, 0, 0, 255])];
+    for (index, (css, expected_bgra)) in colors.iter().enumerate() {
+        let style = format!(
+            r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{css}"}}}}]}}"#
+        );
+        let styled = Waiter::new();
+        // SAFETY: local arguments.
+        unsafe { mln_map_set_style_json(map, view(&style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+        assert_eq!(styled.status(), MLN_STATUS_OK);
+
+        assert_eq!(rendered(session, (index + 1) as u64), MLN_RENDER_RESULT_RENDERED);
+        let mut frame = 0;
+        // SAFETY: local output.
+        assert_eq!(unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        let mut shared = sized::<mln_dxgi_shared_texture_frame>();
+        // SAFETY: local output.
+        assert_eq!(
+            unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC) },
+            MLN_STATUS_OK
+        );
+        let reader = reader.get_or_insert_with(|| {
+            D3d11Reader::open_for_handle(shared.handle).expect("a separate D3D11 device on the WGL adapter")
+        });
+        let bgra = reader.read_center_bgra(shared.handle);
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
+        // SAFETY: local sync.
+        assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(bgra, *expected_bgra, "frame {} ({css}) should be visible immediately after acquire", index + 1);
+    }
+
+    release_session(session);
+    mln_gpu_device_release(device);
+    release_map(map);
+    release(runtime);
 }

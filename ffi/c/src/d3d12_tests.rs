@@ -31,9 +31,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WNDCLASSEXW, WS_POPUP,
 };
 
+use crate::acquired_frame::frame_info;
 use crate::exports::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
-    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
+    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap,
 };
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::registry::{
@@ -52,20 +53,21 @@ use crate::exports::texture::{
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
-    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
-    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_KIND_QUEUE_ORDER, MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
-    MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
-    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
-    MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION,
-    MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
-    MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target,
-    mln_d3d12_device_descriptor, mln_d3d12_texture_frame, mln_diagnostic, mln_dxgi_shared_texture_frame,
-    mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync,
-    mln_logical_size, mln_map, mln_plugin_entry_point_module, mln_plugin_module, mln_plugin_module_data,
-    mln_render_target, mln_render_target_data, mln_runtime_options, mln_status, mln_vulkan_device_descriptor,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_KIND_D3D12, MLN_GPU_DEVICE_OPTION_BACKEND,
+    MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_D3D12_FENCE,
+    MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_KIND_QUEUE_ORDER,
+    MLN_PLUGIN_MODULE_KIND_ENTRY_POINT, MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12,
+    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_RESULT_RENDERED,
+    MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION,
+    MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING,
+    MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT,
+    MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target,
+    mln_d3d12_composition_target, mln_d3d12_device_context, mln_d3d12_device_descriptor, mln_d3d12_texture_frame,
+    mln_diagnostic, mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device,
+    mln_gpu_device_capabilities, mln_gpu_device_descriptor, mln_gpu_device_descriptor_data, mln_gpu_device_options,
+    mln_gpu_sync, mln_logical_size, mln_map, mln_plugin_entry_point_module, mln_plugin_module, mln_plugin_module_data,
+    mln_render_target, mln_render_target_data, mln_runtime_options, mln_status, mln_vulkan_device_context,
     mln_vulkan_texture_frame,
 };
 use crate::map::tests::{create_map, options, release_map, view};
@@ -100,7 +102,7 @@ fn d3d12_device() -> Option<mln_gpu_device> {
 
 /// The device's D3D12 device and queue.
 fn context(device: mln_gpu_device) -> (ID3D12Device, ID3D12CommandQueue) {
-    let mut result = sized::<mln_d3d12_device_descriptor>();
+    let mut result = sized::<mln_d3d12_device_context>();
     // SAFETY: local arguments.
     assert_eq!(unsafe { mln_gpu_device_get_d3d12_context(device, &raw mut result, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     // SAFETY: the device's live objects; the clones add references.
@@ -148,7 +150,7 @@ fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, prod
 /// A committed resource of `desc` in a heap of `heap`, made in `state`.
 fn resource(
     device: &ID3D12Device,
-    heap: mln_d3d12::windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE,
+    heap: windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE,
     desc: &D3D12_RESOURCE_DESC,
     state: D3D12_RESOURCE_STATES,
 ) -> ID3D12Resource {
@@ -295,9 +297,7 @@ fn a_d3d12_device_reports_its_targets_and_objects() {
     // SAFETY: a plain query of the device's queue.
     assert_eq!(D3D12_COMMAND_LIST_TYPE_DIRECT, unsafe { queue.GetDesc() }.Type);
     drop(d3d);
-    // SAFETY: zeros are a valid `mln_vulkan_device_descriptor`.
-    let mut vulkan: mln_vulkan_device_descriptor = unsafe { core::mem::zeroed() };
-    vulkan.size = size_of::<mln_vulkan_device_descriptor>() as u32;
+    let mut vulkan = sized::<mln_vulkan_device_context>();
     // SAFETY: local arguments.
     let status = unsafe { mln_gpu_device_get_vulkan_context(device, &raw mut vulkan, NO_DIAGNOSTIC) };
     assert_eq!(MLN_STATUS_UNSUPPORTED, status);
@@ -312,10 +312,15 @@ fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     let (d3d, queue) = context(library);
     mln_gpu_device_release(library);
     let wrap = |device: *mut c_void, command_queue: *mut c_void| {
-        let descriptor = mln_d3d12_device_descriptor { device, command_queue, ..sized() };
+        let descriptor = mln_gpu_device_descriptor {
+            kind: MLN_GPU_DEVICE_KIND_D3D12,
+            data: mln_gpu_device_descriptor_data { d3d12: mln_d3d12_device_descriptor { device, command_queue } },
+            ..sized()
+        };
         let mut wrapped = 0;
         // SAFETY: local arguments naming live objects or null.
-        let status = unsafe { mln_gpu_device_wrap_d3d12(&raw const descriptor, &raw mut wrapped, NO_DIAGNOSTIC) };
+        let status =
+            unsafe { mln_gpu_device_wrap(&raw const descriptor, core::ptr::null(), &raw mut wrapped, NO_DIAGNOSTIC) };
         (status, wrapped)
     };
     assert_eq!(MLN_STATUS_INVALID_ARGUMENT, wrap(d3d.as_raw(), core::ptr::null_mut()).0);
@@ -384,8 +389,9 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             assert_eq!(MLN_STATUS_OK, unsafe {
                 mln_acquired_frame_get_d3d12_texture(frame, &raw mut texture, NO_DIAGNOSTIC)
             });
-            assert_eq!((WIDTH, HEIGHT), (texture.width, texture.height));
-            assert_eq!(textures[texture.slot as usize].as_raw(), texture.resource);
+            let info = frame_info(frame);
+            assert_eq!((WIDTH, HEIGHT), (info.width, info.height));
+            assert_eq!(textures[info.slot as usize].as_raw(), texture.resource);
             assert_eq!(d3d.as_raw(), texture.device);
             assert_eq!(DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32, texture.format);
             assert_eq!(D3D12_RESOURCE_STATE_COMMON.0 as u32, texture.state);
@@ -400,7 +406,7 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             assert_eq!(MLN_STATUS_OK, unsafe {
                 mln_acquired_frame_get_producer_sync(frame, &raw mut sync, NO_DIAGNOSTIC)
             });
-            let resource = &textures[texture.slot as usize];
+            let resource = &textures[info.slot as usize];
             let pixel = if producer == MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE {
                 assert_eq!(MLN_GPU_SYNC_KIND_D3D12_FENCE, sync.kind);
                 let mut fence: Option<ID3D12Fence> = None;
@@ -454,14 +460,14 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
         assert_eq!(MLN_STATUS_OK, unsafe {
             mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC)
         });
-        assert_eq!((32, 16, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32), (shared.width, shared.height, shared.format));
+        let info = frame_info(frame);
+        assert_eq!((32, 16, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32), (info.width, info.height, shared.format));
         assert!(!shared.handle.is_null());
         let mut texture = sized::<mln_d3d12_texture_frame>();
         // SAFETY: local outputs.
         assert_eq!(MLN_STATUS_OK, unsafe {
             mln_acquired_frame_get_d3d12_texture(frame, &raw mut texture, NO_DIAGNOSTIC)
         });
-        assert_eq!(shared.slot, texture.slot);
         assert!(!texture.resource.is_null() && !texture.device.is_null());
         assert_eq!(DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32, texture.format);
         assert_eq!(D3D12_RESOURCE_STATE_COMMON.0 as u32, texture.state);
@@ -565,8 +571,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
             Err(error) if error.code() == E_ACCESSDENIED => return,
             Err(error) => panic!("DCompositionCreateDevice2 failed: {error}"),
         };
-        let target =
-            composition.CreateTargetForHwnd(mln_d3d12::windows::Win32::Foundation::HWND(window.0), true).unwrap();
+        let target = composition.CreateTargetForHwnd(windows::Win32::Foundation::HWND(window.0), true).unwrap();
         let visual: IDCompositionVisual = composition.CreateVisual().unwrap().cast().unwrap();
         target.SetRoot(&visual).unwrap();
         (composition, target, visual)

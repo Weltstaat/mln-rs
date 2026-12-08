@@ -42,9 +42,24 @@ impl CObject for AcquiredFrameView {
     }
 }
 
+/// The info of `frame`, which must answer `mln_acquired_frame_get_info()`.
+#[cfg(test)]
+#[cfg(any(windows, target_os = "android"))]
+pub(crate) fn frame_info(
+    frame: crate::generated::types::mln_acquired_frame,
+) -> crate::generated::types::mln_acquired_frame_info {
+    let mut info = crate::render_session::tests::sized::<crate::generated::types::mln_acquired_frame_info>();
+    // SAFETY: a local output.
+    let status =
+        unsafe { crate::exports::texture::mln_acquired_frame_get_info(frame, &raw mut info, core::ptr::null_mut()) };
+    assert_eq!(status, crate::generated::types::MLN_STATUS_OK);
+    info
+}
+
 #[cfg(test)]
 #[cfg(windows)]
 mod windows_tests {
+    use super::frame_info;
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::exports::map::mln_map_set_style_json;
     use crate::exports::render_session::{

@@ -526,6 +526,11 @@ pub struct mln_gesture_drag_decision {
     pub id: u32,
     pub drag_action: mln_gesture_drag_action,
 }
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_confirm_tap {
+    pub id: u32,
+}
 pub type mln_gesture_input_kind = u32;
 pub const MLN_GESTURE_INPUT_KIND_POINTER_DOWN: mln_gesture_input_kind = 1;
 pub const MLN_GESTURE_INPUT_KIND_POINTER_MOVE: mln_gesture_input_kind = 2;
@@ -536,6 +541,7 @@ pub const MLN_GESTURE_INPUT_KIND_DELTA: mln_gesture_input_kind = 6;
 pub const MLN_GESTURE_INPUT_KIND_DELTA_END: mln_gesture_input_kind = 7;
 pub const MLN_GESTURE_INPUT_KIND_DELTA_CANCEL: mln_gesture_input_kind = 8;
 pub const MLN_GESTURE_INPUT_KIND_DRAG_DECISION: mln_gesture_input_kind = 9;
+pub const MLN_GESTURE_INPUT_KIND_CONFIRM_TAP: mln_gesture_input_kind = 10;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union mln_gesture_input_data {
@@ -547,6 +553,7 @@ pub union mln_gesture_input_data {
     pub delta: mln_gesture_delta,
     pub delta_end: mln_gesture_delta_end,
     pub drag_decision: mln_gesture_drag_decision,
+    pub confirm_tap: mln_gesture_confirm_tap,
 }
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -659,20 +666,7 @@ unsafe impl crate::abi::Versioned for mln_gpu_device_options {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_device_options {
-    pub size: u32,
-    pub enabled_extensions: *const mln_buffer_view,
-    pub enabled_extension_count: usize,
-    pub queue_lock: *const mln_queue_lock,
-}
-const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_options, size) == 0);
-unsafe impl crate::abi::Versioned for mln_vulkan_device_options {
-    const NAME: &'static str = "mln_vulkan_device_options";
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_device_descriptor {
-    pub size: u32,
+pub struct mln_vulkan_context_descriptor {
     pub instance: *mut c_void,
     pub physical_device: *mut c_void,
     pub device: *mut c_void,
@@ -681,41 +675,90 @@ pub struct mln_vulkan_device_descriptor {
     pub get_instance_proc_addr: *mut c_void,
     pub get_device_proc_addr: *mut c_void,
 }
-const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_vulkan_device_descriptor {
-    const NAME: &'static str = "mln_vulkan_device_descriptor";
-}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_device_descriptor {
-    pub size: u32,
-    pub device: mln_web_object,
-}
-const _: () = assert!(core::mem::offset_of!(mln_web_gpu_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_web_gpu_device_descriptor {
-    const NAME: &'static str = "mln_web_gpu_device_descriptor";
+pub struct mln_vulkan_device_descriptor {
+    pub context: mln_vulkan_context_descriptor,
+    pub enabled_extensions: *const mln_buffer_view,
+    pub enabled_extension_count: usize,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_metal_device_descriptor {
-    pub size: u32,
     pub device: *mut c_void,
     pub command_queue: *mut c_void,
-}
-const _: () = assert!(core::mem::offset_of!(mln_metal_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_metal_device_descriptor {
-    const NAME: &'static str = "mln_metal_device_descriptor";
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_device_descriptor {
+    pub device: *mut c_void,
+    pub command_queue: *mut c_void,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gpu_context_descriptor {
+    pub device: mln_web_object,
+}
+pub type mln_gpu_device_kind = u32;
+pub const MLN_GPU_DEVICE_KIND_VULKAN: mln_gpu_device_kind = 1;
+pub const MLN_GPU_DEVICE_KIND_METAL: mln_gpu_device_kind = 2;
+pub const MLN_GPU_DEVICE_KIND_D3D12: mln_gpu_device_kind = 3;
+pub const MLN_GPU_DEVICE_KIND_WGL: mln_gpu_device_kind = 4;
+pub const MLN_GPU_DEVICE_KIND_EGL: mln_gpu_device_kind = 5;
+pub const MLN_GPU_DEVICE_KIND_WEB_GL: mln_gpu_device_kind = 6;
+pub const MLN_GPU_DEVICE_KIND_WEB_GPU: mln_gpu_device_kind = 7;
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_gpu_device_descriptor_data {
+    pub vulkan: mln_vulkan_device_descriptor,
+    pub metal: mln_metal_device_descriptor,
+    pub d3d12: mln_d3d12_device_descriptor,
+    pub wgl: mln_wgl_context_descriptor,
+    pub egl: mln_egl_context_descriptor,
+    pub web_gl: mln_web_gl_context_descriptor,
+    pub web_gpu: mln_web_gpu_context_descriptor,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_gpu_device_descriptor {
+    pub size: u32,
+    pub kind: mln_gpu_device_kind,
+    pub data: mln_gpu_device_descriptor_data,
+}
+const _: () = assert!(core::mem::offset_of!(mln_gpu_device_descriptor, size) == 0);
+unsafe impl crate::abi::Versioned for mln_gpu_device_descriptor {
+    const NAME: &'static str = "mln_gpu_device_descriptor";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gpu_device_wrap_options {
+    pub size: u32,
+    pub queue_lock: *const mln_queue_lock,
+}
+const _: () = assert!(core::mem::offset_of!(mln_gpu_device_wrap_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_gpu_device_wrap_options {
+    const NAME: &'static str = "mln_gpu_device_wrap_options";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_vulkan_device_context {
+    pub size: u32,
+    pub context: mln_vulkan_context_descriptor,
+}
+const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_context, size) == 0);
+unsafe impl crate::abi::Versioned for mln_vulkan_device_context {
+    const NAME: &'static str = "mln_vulkan_device_context";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_d3d12_device_context {
     pub size: u32,
     pub device: *mut c_void,
     pub command_queue: *mut c_void,
 }
-const _: () = assert!(core::mem::offset_of!(mln_d3d12_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_d3d12_device_descriptor {
-    const NAME: &'static str = "mln_d3d12_device_descriptor";
+const _: () = assert!(core::mem::offset_of!(mln_d3d12_device_context, size) == 0);
+unsafe impl crate::abi::Versioned for mln_d3d12_device_context {
+    const NAME: &'static str = "mln_d3d12_device_context";
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1052,6 +1095,7 @@ pub struct mln_map_options {
     pub local_ideographs_enabled: bool,
     pub terrain_skirt_length: mln_terrain_skirt_length,
     pub terrain_drape_memory_limit: u64,
+    pub text_language: mln_buffer_view,
 }
 const _: () = assert!(core::mem::offset_of!(mln_map_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_options {
@@ -1442,6 +1486,7 @@ unsafe impl crate::abi::Versioned for mln_plugin_module {
     const NAME: &'static str = "mln_plugin_module";
 }
 pub const MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE: u64 = 18446744073709551615;
+pub const MLN_FRAME_DEMAND_TOKEN_PACED: u64 = 18446744073709551614;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_render_session_attach_options {
@@ -1718,23 +1763,6 @@ pub struct mln_egl_context_descriptor {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gl_context_descriptor {
     pub context: mln_web_object,
-}
-pub type mln_open_gl_context_platform = u32;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_WGL: mln_open_gl_context_platform = 1;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_EGL: mln_open_gl_context_platform = 2;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL: mln_open_gl_context_platform = 3;
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_open_gl_context_descriptor_data {
-    pub wgl: mln_wgl_context_descriptor,
-    pub egl: mln_egl_context_descriptor,
-    pub web_gl: mln_web_gl_context_descriptor,
-}
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_open_gl_context_descriptor {
-    pub kind: mln_open_gl_context_platform,
-    pub data: mln_open_gl_context_descriptor_data,
 }
 pub type mln_gpu_export_kind_flag = u32;
 pub const MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE: mln_gpu_export_kind_flag = 1;
@@ -2227,6 +2255,10 @@ unsafe impl crate::abi::Versioned for mln_runtime_event_handler {
 pub type mln_network_status = u32;
 pub const MLN_NETWORK_STATUS_ONLINE: mln_network_status = 1;
 pub const MLN_NETWORK_STATUS_OFFLINE: mln_network_status = 2;
+pub type mln_network_mode = u32;
+pub const MLN_NETWORK_MODE_AUTOMATIC: mln_network_mode = 1;
+pub const MLN_NETWORK_MODE_ONLINE: mln_network_mode = 2;
+pub const MLN_NETWORK_MODE_OFFLINE: mln_network_mode = 3;
 pub type mln_resource_kind = u32;
 pub const MLN_RESOURCE_KIND_UNKNOWN: mln_resource_kind = 0;
 pub const MLN_RESOURCE_KIND_STYLE: mln_resource_kind = 1;
@@ -2813,12 +2845,21 @@ unsafe impl crate::abi::Versioned for mln_style_expression_info {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_metal_texture_frame {
+pub struct mln_acquired_frame_info {
     pub size: u32,
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
     pub slot: u32,
+}
+const _: () = assert!(core::mem::offset_of!(mln_acquired_frame_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_acquired_frame_info {
+    const NAME: &'static str = "mln_acquired_frame_info";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_metal_texture_frame {
+    pub size: u32,
     pub texture: *mut c_void,
     pub device: *mut c_void,
     pub pixel_format: u64,
@@ -2833,10 +2874,6 @@ unsafe impl crate::abi::Versioned for mln_metal_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub image: mln_vulkan_non_dispatchable_handle,
     pub image_view: mln_vulkan_non_dispatchable_handle,
     pub device: *mut c_void,
@@ -2855,10 +2892,6 @@ unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gpu_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub texture: mln_web_object,
     pub device: mln_web_object,
     pub format: mln_buffer_view,
@@ -2873,10 +2906,6 @@ unsafe impl crate::abi::Versioned for mln_web_gpu_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_open_gl_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub texture: u32,
     pub target: u32,
     pub depth_texture: u32,
@@ -2890,10 +2919,6 @@ unsafe impl crate::abi::Versioned for mln_open_gl_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gl_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub texture: mln_web_object,
     pub target: u32,
     pub depth_texture: mln_web_object,
@@ -2906,10 +2931,6 @@ unsafe impl crate::abi::Versioned for mln_web_gl_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_io_surface_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub surface: *mut c_void,
 }
 const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
@@ -2927,10 +2948,6 @@ pub struct mln_dma_buf_plane {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dma_buf_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub fourcc: u32,
     pub modifier: u64,
     pub planes: *const mln_dma_buf_plane,
@@ -2944,10 +2961,6 @@ unsafe impl crate::abi::Versioned for mln_dma_buf_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_android_hardware_buffer_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub buffer: *mut c_void,
 }
 const _: () = assert!(core::mem::offset_of!(mln_android_hardware_buffer_frame, size) == 0);
@@ -2958,10 +2971,6 @@ unsafe impl crate::abi::Versioned for mln_android_hardware_buffer_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub resource: *mut c_void,
     pub device: *mut c_void,
     pub format: u32,
@@ -2978,10 +2987,6 @@ unsafe impl crate::abi::Versioned for mln_d3d12_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dxgi_shared_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub format: u32,
     pub handle: *mut c_void,
 }
@@ -3005,10 +3010,6 @@ pub type mln_opaque_fd_frame_fields = u32;
 pub struct mln_opaque_fd_frame {
     pub size: u32,
     pub fields: mln_opaque_fd_frame_fields,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub slot: u32,
     pub fd: i32,
     pub allocation_size: u64,
     pub dedicated: bool,

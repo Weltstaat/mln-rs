@@ -145,24 +145,24 @@ func TestAnExportedRingLendsItsFramesUntilAReleaseOrDiscardEndsThem(t *testing.T
 	if sync, err := first.ProducerSync(); err != nil || sync.Kind != mln.GPUSyncKindCPUComplete {
 		t.Fatalf("ProducerSync: %+v, %v", sync, err)
 	}
-	var width, height uint32
-	var scale float64
 	switch capabilities.ExportKind {
 	case mln.GPUExportKindIOSurface:
-		surface, err := first.IOSurface()
-		if err != nil {
+		if _, err := first.IOSurface(); err != nil {
 			t.Fatalf("IOSurface: %v", err)
 		}
-		width, height, scale = surface.Width, surface.Height, surface.ScaleFactor
 	case mln.GPUExportKindOpaqueFd:
 		memory, err := first.OpaqueFd()
 		if err != nil || memory.Fd < 0 {
 			t.Fatalf("OpaqueFd: %+v, %v", memory, err)
 		}
-		width, height, scale = memory.Width, memory.Height, memory.ScaleFactor
 	default:
 		t.Fatalf("the ring exports %v", capabilities.ExportKind)
 	}
+	info, err := first.Info()
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	width, height, scale := info.Width, info.Height, info.ScaleFactor
 	size, err := mln.RenderTargetComputePhysicalSize(mln.LogicalExtent{Width: 64, Height: 32, ScaleFactor: scale})
 	if err != nil {
 		t.Fatalf("ComputePhysicalSize: %v", err)

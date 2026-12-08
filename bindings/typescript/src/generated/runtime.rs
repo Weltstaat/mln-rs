@@ -283,6 +283,9 @@ impl api::runtime::RuntimeEventCallback for RuntimeEventCallbackStream {
 /// Each `NetworkStatus`'s string, by its ABI value.
 pub(crate) const NETWORK_STATUS_NAMES: &[(&str, u32)] = &[("online", 1), ("offline", 2)];
 
+/// Each `NetworkMode`'s string, by its ABI value.
+pub(crate) const NETWORK_MODE_NAMES: &[(&str, u32)] = &[("automatic", 1), ("online", 2), ("offline", 3)];
+
 /// `value`, a `OfflineRegionId`.
 pub(crate) fn decode_offline_region_id(
     cx: &mut Cx,
@@ -987,12 +990,18 @@ pub(crate) fn network_get_status(cx: &mut Cx, _args: &Args) -> JsResult<Value> {
     runtime::value::encode_enumeration(cx, result, NETWORK_STATUS_NAMES)
 }
 
-/// `runtime.setNetworkStatus`.
-pub(crate) fn network_set_status(cx: &mut Cx, args: &Args) -> JsResult<Value> {
-    let param_status: api::runtime::NetworkStatus =
-        runtime::value::enumeration(cx, &args.get(0), Name::Arg("status"), NETWORK_STATUS_NAMES)?;
+/// `runtime.getNetworkMode`.
+pub(crate) fn network_get_mode(cx: &mut Cx, _args: &Args) -> JsResult<Value> {
+    let result = runtime::call(cx, move || Ok(api::runtime::get_network_mode()))?;
+    runtime::value::encode_enumeration(cx, result, NETWORK_MODE_NAMES)
+}
+
+/// `runtime.setNetworkMode`.
+pub(crate) fn network_set_mode(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let param_mode: api::runtime::NetworkMode =
+        runtime::value::enumeration(cx, &args.get(0), Name::Arg("mode"), NETWORK_MODE_NAMES)?;
     runtime::call(cx, move || {
-        api::runtime::set_network_status(param_status);
+        api::runtime::set_network_mode(param_mode);
         Ok(())
     })?;
     runtime::value::undefined(cx)
@@ -1030,5 +1039,6 @@ pub(crate) const FUNCTIONS: &[Export] = &[
     ("runtime_delete_offline_region", runtime_delete_offline_region),
     ("runtime_create_map", runtime_create_map),
     ("network_get_status", network_get_status),
-    ("network_set_status", network_set_status),
+    ("network_get_mode", network_get_mode),
+    ("network_set_mode", network_set_mode),
 ];

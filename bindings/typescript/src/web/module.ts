@@ -20,6 +20,7 @@ interface Build {
   mlnWebConfigureTileWorkers(
     count: number | undefined,
     spawn: (() => Worker) | undefined,
+    dataCacheBytes?: number,
   ): void;
   mlnWebSetShaperLoader(loader: () => Promise<unknown>): void;
 }

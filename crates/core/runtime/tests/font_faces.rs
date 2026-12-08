@@ -12,7 +12,7 @@ use crate::support::still::{StillMap, StillOptions, not_found, serve};
 const KHMER_FONT: &[u8] = include_bytes!("../../../../crates/core/engine/tests/fixtures/khmer.ttf");
 
 /// A font with "б" and the form it draws for Serbian.
-const SERBIAN_FORMS: &[u8] = include_bytes!("../../../crates/core/engine/tests/fixtures/serbian-forms.ttf");
+const SERBIAN_FORMS: &[u8] = include_bytes!("../../../../crates/core/engine/tests/fixtures/serbian-forms.ttf");
 
 /// A map whose one fallback font face is a Khmer font loads it and draws a
 /// Khmer label with it, in a style without glyph PBFs, on a map that draws

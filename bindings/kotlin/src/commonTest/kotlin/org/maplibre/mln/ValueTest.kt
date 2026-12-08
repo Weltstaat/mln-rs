@@ -31,15 +31,17 @@ class ValueTest {
     }
 
     @Test
-    fun aNetworkStatusRoundTripsThroughTheLibrary() {
-        val before = MapLibreRuntime.getNetworkStatus()
+    fun aNetworkModeRoundTripsThroughTheLibrary() {
+        val before = MapLibreRuntime.getNetworkMode()
         try {
-            for (status in NetworkStatus.entries) {
-                MapLibreRuntime.setNetworkStatus(status)
-                assertEquals(status, MapLibreRuntime.getNetworkStatus())
+            for (mode in NetworkMode.entries) {
+                MapLibreRuntime.setNetworkMode(mode)
+                assertEquals(mode, MapLibreRuntime.getNetworkMode())
             }
+            MapLibreRuntime.setNetworkMode(NetworkMode.OFFLINE)
+            assertEquals(NetworkStatus.OFFLINE, MapLibreRuntime.getNetworkStatus())
         } finally {
-            MapLibreRuntime.setNetworkStatus(before)
+            MapLibreRuntime.setNetworkMode(before)
         }
     }
 

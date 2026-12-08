@@ -523,6 +523,7 @@ mod tests {
         let lines = rendered(|| {
             tracing::error!(code = 11, path = "a.db", "open failed");
             tracing::error!(code = 5_u64, "busy");
+            tracing::error!(code = -5, "negative");
             tracing::error!("no code");
         });
         assert_eq!(
@@ -530,6 +531,7 @@ mod tests {
             [
                 (Some(11), "open failed path=a.db".to_owned()),
                 (Some(5), "busy".to_owned()),
+                (Some(-5), "negative".to_owned()),
                 (None, "no code".to_owned())
             ]
         );

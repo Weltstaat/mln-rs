@@ -6,15 +6,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mln_runtime::{GeoJsonSourceOptions as RuntimeGeoJsonOptions, LayerInfo, SourceInfo};
-use mln_style::TransitionOptions;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
-use mln_style::expression::Functions;
+use mln_style::expression::{CubicBezierInterpolator, Functions};
 use mln_style::image::{ImageContent as StyleImageContent, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::source::StyleSourceType as _;
 use mln_style::sources::{GeoJsonSourceType, ImageSourceType, RasterDemSourceType, RasterSourceType, VectorSourceType};
 use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
+use mln_style::{HostTransitionSettings, PropertyTransition};
 
 use crate::api::map::{LatLng, LatLngBounds, UnitBezier};
 use crate::api::style::{
@@ -23,7 +23,7 @@ use crate::api::style::{
     StyleSourceInfo, StyleSourceTileInfo, StyleSourceType, StyleTileScheme, StyleTransitionOptions,
     StyleVectorTileEncoding,
 };
-use crate::camera::{duration_ms, unit_bezier_points};
+use crate::camera::duration_ms;
 use crate::geojson_source;
 use crate::vocab::Json;
 
@@ -369,30 +369,45 @@ pub fn layer_info(info: LayerInfo) -> StyleLayerInfo {
     }
 }
 
-/// The style's transition of `options`.
+/// The style's default transition, and the host's settings for its
+/// transitions, of `options`.
 ///
 /// # Errors
 ///
 /// An invalid argument for a duration or delay that is negative or not
 /// finite, or an easing whose x values are outside [0, 1].
-pub fn transition_options(options: StyleTransitionOptions) -> Result<TransitionOptions, Error> {
+pub fn transition_options(
+    options: StyleTransitionOptions,
+) -> Result<(PropertyTransition, HostTransitionSettings), Error> {
     let duration = options.duration_ms.map(|duration| duration_ms(duration, "transition duration_ms")).transpose()?;
     let delay = options.delay_ms.map(|delay| duration_ms(delay, "transition delay_ms")).transpose()?;
-    let placement = options.enable_placement_transitions.unwrap_or(true);
-    let easing = options.easing.map(|curve| unit_bezier_points(curve, "transition easing")).transpose()?;
-    Ok(TransitionOptions { easing, ..TransitionOptions::new(duration, delay, placement) })
+    let placement_transitions = options.enable_placement_transitions.unwrap_or(true);
+    let easing = options
+        .easing
+        .map(|UnitBezier { x1, y1, x2, y2 }| {
+            CubicBezierInterpolator::try_new(x1, y1, x2, y2).ok_or_else(|| {
+                Error::invalid_argument("transition easing must have x1 and x2 within [0, 1], and finite points")
+            })
+        })
+        .transpose()?;
+    Ok((PropertyTransition { duration, delay }, HostTransitionSettings { easing, placement_transitions }))
 }
 
-/// The options of the style's transition. The style always holds whether
-/// placements fade.
+/// The options of the style's default transition and the host's settings
+/// for its transitions. The style always holds whether placements fade.
 #[must_use]
-pub fn from_transition_options(options: TransitionOptions) -> StyleTransitionOptions {
+pub fn from_transition_options(
+    (transition, host): (PropertyTransition, HostTransitionSettings),
+) -> StyleTransitionOptions {
     let milliseconds = |duration: Duration| duration.as_nanos() as f64 / 1e6;
     StyleTransitionOptions {
-        duration_ms: options.duration.map(milliseconds),
-        delay_ms: options.delay.map(milliseconds),
-        enable_placement_transitions: Some(options.enable_placement_transitions),
-        easing: options.easing.map(|[x1, y1, x2, y2]| UnitBezier { x1, y1, x2, y2 }),
+        duration_ms: transition.duration.map(milliseconds),
+        delay_ms: transition.delay.map(milliseconds),
+        enable_placement_transitions: Some(host.placement_transitions),
+        easing: host.easing.map(|easing| {
+            let [x1, y1, x2, y2] = easing.into();
+            UnitBezier { x1, y1, x2, y2 }
+        }),
     }
 }
 
