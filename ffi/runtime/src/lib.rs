@@ -75,7 +75,10 @@ pub use completion::Completion;
 pub use event::{EventHandler, EventMask, EventSource, EventType, RuntimeEvent, RuntimeEventKind};
 pub use feature_state::{FeatureState, FeatureStateSelector};
 pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions};
-pub use mln_engine::camera::{CameraFitOptions, ClipDepthRange, FrameProjection, LogicalExtent};
+pub use mln_engine::camera::{
+    AxisElasticity, BearingLimit, CameraFitOptions, ClipDepthRange, DistanceTaper, FrameProjection, GlobePanMode,
+    LogicalExtent, MaxPitch,
+};
 pub use mln_engine::map::MapSnapshot;
 pub use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
 pub use mln_engine::storage::network_status::{

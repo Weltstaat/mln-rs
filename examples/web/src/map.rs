@@ -20,11 +20,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mln_engine::camera::{
-    AnimationOptions, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+    AnimationOptions, AxisElasticity, BearingLimit, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate,
+    CameraUpdateMode, DistanceTaper, GesturePhase, GlobePanMode, MaxPitch,
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
-    DragAction, GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind,
+    DragAction, GestureEvent, GestureOptions, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind,
 };
 use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::RenderedQueryOptions;
@@ -37,7 +38,7 @@ use mln_runtime::web::{pump, shaper};
 use mln_runtime::{
     AttachOptions, CameraFitArea, CameraFitUpdate, DemandMode, DemandOrigin, Error, ErrorKind, EventMask, EventType,
     FrameDemand, FrameDisposition, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry,
-    Runtime, RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface, ViewportOptions,
+    Runtime, RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface,
 };
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::hash::HashMap;
@@ -142,7 +143,6 @@ enum WebLabHostEffect {
     RestoreCatalogStyle,
     ProbeStyleDark { dark: bool },
     Projection { projection: Option<String> },
-    FreeBearing { on: bool },
 }
 
 /// A continuous map in an `OffscreenCanvas`, in the Web Worker that runs it
@@ -172,6 +172,12 @@ pub struct WebMap {
     pixel_ratio: f64,
     /// The page's pointer, wheel and key input, turned into camera moves.
     gestures: GestureRecognizer<Map>,
+    /// Active gesture options (globe pan mode, bearing elasticity, center-anchored zoom).
+    gesture_options: GestureOptions,
+    /// Peak pitch ceiling in degrees (`MAX_PITCH` by default).
+    max_pitch: f64,
+    /// Optional low-zoom pitch taper.
+    pitch_taper: Option<DistanceTaper>,
     /// Keep wheel/pinch/tap zoom anchored at the padded camera center (Follow mode).
     center_anchored_zoom: bool,
     /// The pointers that went down on the map and haven't lifted.
@@ -293,7 +299,7 @@ impl WebMap {
         };
         let (map, created) = runtime.create_map(options).map_err(js_error)?;
         // Past the map's default of 60°, to look across terrain.
-        sent(map.set_bounds(BoundOptions { max_pitch: Some(MAX_PITCH), ..Default::default() }));
+        sent(map.set_bounds(BoundOptions { max_pitch: Some(MaxPitch::Fixed(MAX_PITCH)), ..Default::default() }));
 
         let redraw = Arc::new(AtomicBool::new(true));
         let redraw_wake = Arc::clone(&redraw);
@@ -332,6 +338,9 @@ impl WebMap {
             size,
             pixel_ratio,
             gestures: GestureRecognizer::new(map),
+            gesture_options: GestureOptions::default(),
+            max_pitch: MAX_PITCH,
+            pitch_taper: None,
             center_anchored_zoom: false,
             pointers: Vec::new(),
             last_pointer_primary: true,
@@ -412,21 +421,63 @@ impl WebMap {
     pub fn reset_north(&mut self) {
         let update = CameraUpdate {
             mode: CameraUpdateMode::Ease,
-            camera: CameraOptions { bearing: Some(0.0), pitch: Some(0.0), ..Default::default() },
+            camera: CameraOptions { bearing: Some(0.0), pitch: Some(0.0), roll: Some(0.0), ..Default::default() },
             animation: AnimationOptions::new(Duration::from_millis(500)),
             phase: GesturePhase::None,
         };
         self.gestures.step_to(&update);
     }
 
-    /// Lets drags and zooms on the globe turn the bearing with the planet,
-    /// so that a drag carries on over a pole
-    /// (`mln_engine::camera::Viewport::globe_free_bearing`). Off, as the map starts,
-    /// they keep north up.
-    pub fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        self.lab.set_free_bearing(free_bearing);
-        let options = ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() };
-        sent(self.map.set_viewport_options(options));
+    /// Sets the camera roll angle, in degrees.
+    pub fn set_roll(&mut self, roll: f64) {
+        let update = CameraUpdate {
+            mode: CameraUpdateMode::Jump,
+            camera: CameraOptions { roll: Some(roll), ..Default::default() },
+            animation: AnimationOptions::default(),
+            phase: GesturePhase::None,
+        };
+        self.gestures.step_to(&update);
+    }
+
+    /// Sets the maximum camera pitch (tilt) limit, in degrees.
+    pub fn set_max_pitch(&mut self, max_pitch: f64) {
+        self.max_pitch = max_pitch;
+        self.apply_max_pitch();
+    }
+
+    /// Sets the globe pan mode (`"turntable"` or `"trackball"`).
+    pub fn set_globe_pan_mode(&mut self, mode: &str) {
+        self.gesture_options.axes.pan.globe_mode = match mode {
+            "trackball" => GlobePanMode::Trackball,
+            _ => GlobePanMode::Turntable,
+        };
+        let _ = self.gestures.set_options(self.gesture_options.clone());
+    }
+
+    /// Configures low-zoom north-up lock on flat and globe maps (`distance` in
+    /// meters, `duration_ms` in milliseconds; `enabled = false` disables it).
+    pub fn set_north_up(&mut self, enabled: bool, distance: f64, duration_ms: f64) {
+        let bearing = if enabled { BearingLimit::NorthUpBeyond { distance } } else { BearingLimit::Free };
+        sent(self.map.set_bounds(BoundOptions { bearing: Some(bearing), ..Default::default() }));
+        let mut elastic = self.gesture_options.axes.bearing.elasticity.unwrap_or(AxisElasticity::BEARING);
+        elastic.duration = Duration::from_millis(duration_ms.max(0.0).round() as u64);
+        self.gesture_options.axes.bearing.elasticity = Some(elastic);
+        let _ = self.gestures.set_options(self.gesture_options.clone());
+    }
+
+    /// Configures low-zoom pitch flattening toward 0° on flat and globe maps.
+    pub fn set_flatten_pitch(&mut self, enabled: bool, start_distance: f64, end_distance: f64) {
+        self.pitch_taper =
+            enabled.then_some(DistanceTaper { start_distance, end_distance, easing: DistanceTaper::EASE_IN_OUT });
+        self.apply_max_pitch();
+    }
+
+    fn apply_max_pitch(&self) {
+        let max_pitch = match self.pitch_taper {
+            Some(taper) => MaxPitch::Tapered { max: self.max_pitch, taper },
+            None => MaxPitch::Fixed(self.max_pitch),
+        };
+        sent(self.map.set_bounds(BoundOptions { max_pitch: Some(max_pitch), ..Default::default() }));
     }
 
     /// Jumps to another map's camera, for a comparison that this map
@@ -1057,13 +1108,13 @@ impl WebMap {
                     self.set_projection(spec.clone());
                     self.lab_effects.push(WebLabHostEffect::Projection { projection: spec });
                 }
-                LabEffect::SetFreeBearing(on) => {
-                    self.set_globe_free_bearing(on);
-                    self.lab_effects.push(WebLabHostEffect::FreeBearing { on });
-                }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
-                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
+                    let mut opts = gesture_options_for_follow(on);
+                    opts.axes.pan.globe_mode = self.gesture_options.axes.pan.globe_mode;
+                    opts.axes.bearing.elasticity = self.gesture_options.axes.bearing.elasticity;
+                    self.gesture_options = opts.clone();
+                    let _ = self.gestures.set_options(opts);
                 }
                 LabEffect::SyncOpeningHoursClock(unix_seconds) => {
                     self.handles.set_opening_hours_unix_seconds(unix_seconds);

@@ -1001,6 +1001,9 @@ pub const MLN_BOUND_OPTION_MAX_PITCH: mln_bound_option_field = 16;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_BOUND_OPTION_BOUNDS.*/
 pub const MLN_BOUND_OPTION_UNBOUNDED: mln_bound_option_field = 32;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_BOUND_OPTION_BOUNDS.*/
+pub const MLN_BOUND_OPTION_BEARING: mln_bound_option_field = 64;
 /// The fields that mln_bound_options sets.
 pub type mln_bound_option_field = u32;
 /// A set of mln_bound_option_field bits.
@@ -1037,7 +1040,6 @@ pub const MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION: mln_map_viewport_option_fie
 pub const MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE: mln_map_viewport_option_field = 2;
 pub const MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET: mln_map_viewport_option_field = 4;
 pub const MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_viewport_option_field = 8;
-pub const MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING: mln_map_viewport_option_field = 16;
 /// The fields that mln_map_viewport_options sets.
 pub type mln_map_viewport_option_field = u32;
 /// A set of mln_map_viewport_option_field bits.
@@ -1496,6 +1498,50 @@ pub struct mln_lat_lng_bounds {
     pub southwest: mln_lat_lng,
     pub northeast: mln_lat_lng,
 }
+/// Keeps `max_degrees` at all camera distances.
+pub const MLN_MAX_PITCH_MODE_FIXED: mln_max_pitch_mode = 0;
+/** Keeps `max_degrees` up to `start_distance_m`, then smoothly tapers toward
+ 0 degrees by `end_distance_m` in log camera-to-center distance using
+ `easing`, on both flat and globe projections.*/
+pub const MLN_MAX_PITCH_MODE_TAPERED: mln_max_pitch_mode = 1;
+/// How a map's maximum pitch behaves with camera distance.
+pub type mln_max_pitch_mode = u32;
+/** Maximum pitch ceiling for mln_bound_options and mln_camera_bounds.
+
+ When `mode` is MLN_MAX_PITCH_MODE_FIXED, only `max_degrees` is read. When
+ `mode` is MLN_MAX_PITCH_MODE_TAPERED, `start_distance_m` must be finite and
+ positive, `end_distance_m` finite and at least `start_distance_m`, and
+ `easing` a valid unit Bézier (`x1` and `x2` between 0 and 1).*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_max_pitch {
+    pub mode: mln_max_pitch_mode,
+    /// Peak pitch ceiling, in degrees.
+    pub max_degrees: f64,
+    /// For MLN_MAX_PITCH_MODE_TAPERED: distance in meters where tapering begins.
+    pub start_distance_m: f64,
+    /** For MLN_MAX_PITCH_MODE_TAPERED: distance in meters where tapering
+ completes.*/
+    pub end_distance_m: f64,
+    /** For MLN_MAX_PITCH_MODE_TAPERED: cubic Bézier curve over log-distance
+ progress.*/
+    pub easing: mln_unit_bezier,
+}
+/// Bearing is unconstrained at all camera distances.
+pub const MLN_BEARING_LIMIT_MODE_FREE: mln_bearing_limit_mode = 0;
+/** Bearing returns to north (0 degrees) once camera distance reaches
+`distance_m`.*/
+pub const MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND: mln_bearing_limit_mode = 1;
+/// How a map constrains camera bearing.
+pub type mln_bearing_limit_mode = u32;
+/// Bearing constraint for mln_bound_options and mln_camera_bounds.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_bearing_limit {
+    pub mode: mln_bearing_limit_mode,
+    /// For MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND: threshold distance in meters.
+    pub distance_m: f64,
+}
 /// Limits on the camera, for mln_map_set_bounds().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1508,8 +1554,10 @@ pub struct mln_bound_options {
     pub max_zoom: f64,
     /// The lowest pitch, in degrees.
     pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    /// The highest pitch ceiling, fixed or distance-tapered.
+    pub max_pitch: mln_max_pitch,
+    /// Bearing constraint, free or north-up beyond a camera distance.
+    pub bearing: mln_bearing_limit,
 }
 /** All the limits on a map's camera.
 
@@ -1526,8 +1574,10 @@ pub struct mln_camera_bounds {
     pub max_zoom: f64,
     /// The lowest pitch, in degrees.
     pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    /// The highest pitch ceiling, fixed or distance-tapered.
+    pub max_pitch: mln_max_pitch,
+    /// Bearing constraint.
+    pub bearing: mln_bearing_limit,
 }
 /// An offline region that covers a rectangle of the map.
 #[repr(C)]
@@ -1649,10 +1699,6 @@ pub struct mln_map_viewport_options {
     /** Whether the camera's center stands on the terrain, in place of the center
  altitude it's given, the style's included. On by default.*/
     pub center_clamped_to_ground: bool,
-    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
- orientation, which lets a drag carry the camera over a pole. Off by
- default.*/
-    pub globe_free_bearing: bool,
 }
 /** A map's whole viewport.
 
@@ -1664,7 +1710,6 @@ pub struct mln_map_viewport {
     pub constrain_mode: mln_constrain_mode,
     pub frustum_offset: mln_edge_insets,
     pub center_clamped_to_ground: bool,
-    pub globe_free_bearing: bool,
 }
 pub const MLN_PROJECTION_TYPE_MERCATOR: mln_projection_type = 0;
 /// Draws the map as a globe.
@@ -2348,9 +2393,46 @@ pub const MLN_GESTURE_ANCHOR_FOCAL_POINT: mln_gesture_anchor = 0;
 pub const MLN_GESTURE_ANCHOR_CAMERA_CENTER: mln_gesture_anchor = 1;
 /// The point that a gesture's zoom or rotation holds in place.
 pub type mln_gesture_anchor = u32;
+pub const MLN_AXIS_ELASTICITY_OVERSHOOT: mln_axis_elasticity_field = 1;
+pub const MLN_AXIS_ELASTICITY_RESISTANCE: mln_axis_elasticity_field = 2;
+pub const MLN_AXIS_ELASTICITY_DURATION_MS: mln_axis_elasticity_field = 4;
+pub const MLN_AXIS_ELASTICITY_EASING: mln_axis_elasticity_field = 8;
+/// The fields that mln_axis_elasticity sets.
+pub type mln_axis_elasticity_field = u32;
+/// A set of mln_axis_elasticity_field bits.
+pub type mln_axis_elasticity_fields = u32;
+/** How an interactive gesture yields elastically past a camera limit and
+ springs back on release (or when zooming across a distance-gated limit).
+
+ A setting whose bit isn't set keeps its current value.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_axis_elasticity {
+    pub fields: mln_axis_elasticity_fields,
+    /// Asymptotic overshoot past the limit, in the axis's unit (degrees).
+    pub overshoot: f64,
+    /// Initial resistance slope (`0 < resistance <= 1`).
+    pub resistance: f64,
+    /// Spring-back ease duration in milliseconds. Zero snaps immediately.
+    pub duration_ms: f64,
+    /// Cubic Bézier easing curve for the spring-back.
+    pub easing: mln_unit_bezier,
+}
+/** Holds the camera's bearing fixed while panning: horizontal motion turns
+ the planet about its polar axis (in the camera's bearing frame) and
+ vertical motion travels along the meridian, blending into exact pointer
+ hold as you zoom in.*/
+pub const MLN_GLOBE_PAN_MODE_TURNTABLE: mln_globe_pan_mode = 0;
+/** Turns the planet freely in 3D like a physical trackball: the grabbed point
+ stays under the pointer everywhere, including over the poles, and the
+ bearing turns with the planet.*/
+pub const MLN_GLOBE_PAN_MODE_TRACKBALL: mln_globe_pan_mode = 1;
+/// How pan, fling, and anchored zoom gestures move the camera on a globe.
+pub type mln_globe_pan_mode = u32;
 pub const MLN_GESTURE_PAN_OPTION_ENABLED: mln_gesture_pan_option_field = 1;
 pub const MLN_GESTURE_PAN_OPTION_GLIDES: mln_gesture_pan_option_field = 2;
 pub const MLN_GESTURE_PAN_OPTION_MOMENTUM: mln_gesture_pan_option_field = 4;
+pub const MLN_GESTURE_PAN_OPTION_GLOBE_MODE: mln_gesture_pan_option_field = 8;
 /// The fields that mln_gesture_pan_options sets.
 pub type mln_gesture_pan_option_field = u32;
 /// A set of mln_gesture_pan_option_field bits.
@@ -2365,6 +2447,8 @@ pub struct mln_gesture_pan_options {
     /// Whether a release glides on.
     pub glides: bool,
     pub momentum: mln_momentum_decay,
+    /// How pan, fling, and anchored zoom gestures move the camera on a globe.
+    pub globe_mode: mln_globe_pan_mode,
 }
 pub const MLN_GESTURE_AXIS_OPTION_ENABLED: mln_gesture_axis_option_field = 1;
 pub const MLN_GESTURE_AXIS_OPTION_GLIDES: mln_gesture_axis_option_field = 2;
@@ -2372,6 +2456,8 @@ pub const MLN_GESTURE_AXIS_OPTION_MOMENTUM: mln_gesture_axis_option_field = 4;
 pub const MLN_GESTURE_AXIS_OPTION_SNAPS: mln_gesture_axis_option_field = 8;
 pub const MLN_GESTURE_AXIS_OPTION_SNAP: mln_gesture_axis_option_field = 16;
 pub const MLN_GESTURE_AXIS_OPTION_NOTCHES: mln_gesture_axis_option_field = 32;
+pub const MLN_GESTURE_AXIS_OPTION_ELASTIC: mln_gesture_axis_option_field = 64;
+pub const MLN_GESTURE_AXIS_OPTION_ELASTICITY: mln_gesture_axis_option_field = 128;
 /// The fields that mln_gesture_axis_options sets.
 pub type mln_gesture_axis_option_field = u32;
 /// A set of mln_gesture_axis_option_field bits.
@@ -2394,6 +2480,9 @@ pub struct mln_gesture_axis_options {
  report one event, with the kind of the first in the list.*/
     pub notches: *const mln_gesture_notch,
     pub notch_count: usize,
+    /// Whether gestures yield elastically past limits on this axis.
+    pub elastic: bool,
+    pub elasticity: mln_axis_elasticity,
 }
 /// Camera-level rules for each part of the camera.
 #[repr(C)]

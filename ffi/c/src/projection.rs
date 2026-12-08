@@ -88,7 +88,6 @@ fn map_view(view: &mln_map_view) -> Result<MapView, Error> {
             constrain_mode: constrain_mode(viewport.constrain_mode)?,
             frustum_offset: geo::edge_insets(viewport.frustum_offset, "view frustum offset")?,
             center_clamped_to_ground: viewport.center_clamped_to_ground,
-            globe_free_bearing: viewport.globe_free_bearing,
         },
         projection: ViewProjection::BuiltIn(projection_definition(&view.projection)?),
     })
@@ -169,7 +168,6 @@ pub(crate) fn from_map_view(view: &MapView) -> mln_map_view {
             },
             frustum_offset: geo::from_edge_insets(viewport.frustum_offset),
             center_clamped_to_ground: viewport.center_clamped_to_ground,
-            globe_free_bearing: viewport.globe_free_bearing,
         },
         projection: mln_projection_definition {
             from: from_projection_type(projection.from),

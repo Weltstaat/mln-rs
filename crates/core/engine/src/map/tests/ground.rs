@@ -143,7 +143,8 @@ pub(super) fn pitchable(style: &str, run_loop: &Queue<()>) -> Map {
     let mut map = super::test_map(file_source, options);
     map.load_style_json(style);
     map.process_events();
-    map.set_bounds(&BoundOptions { max_pitch: Some(180.0), ..Default::default() }).unwrap();
+    map.set_bounds(&BoundOptions { max_pitch: Some(crate::camera::MaxPitch::Fixed(180.0)), ..Default::default() })
+        .unwrap();
     map
 }
 

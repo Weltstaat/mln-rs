@@ -56,7 +56,10 @@ fn globe(size: u32, camera: &CameraOptions) -> Transform {
     let mut transform = transform(size, size);
     transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
     transform
-        .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(80.0), ..*transform.state().limits() })
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::MaxPitch::Fixed(mln_style::math::deg2rad(80.0)),
+            ..*transform.state().limits()
+        })
         .unwrap();
     transform.jump_to(camera);
     assert!(transform.view().is_globe());
@@ -544,7 +547,10 @@ fn a_wide_pitched_view_lists_the_nearest_tiles_first() {
 fn steep_pitch_keeps_the_tiles_whose_buildings_stand_in_view() {
     let mut transform = transform(512, 512);
     transform
-        .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(90.0), ..*transform.state().limits() })
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::MaxPitch::Fixed(mln_style::math::deg2rad(90.0)),
+            ..*transform.state().limits()
+        })
         .unwrap();
     transform.jump_to(&CameraOptions { pitch: Some(80.0), ..at(0.0, 0.0, 14.0) });
 
@@ -884,7 +890,10 @@ impl Camera {
     fn transform(&self) -> Transform {
         let mut transform = transform(self.size.0, self.size.1);
         transform
-            .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(85.0), ..*transform.state().limits() })
+            .set_limits(CameraLimits {
+                max_pitch: crate::camera::MaxPitch::Fixed(mln_style::math::deg2rad(85.0)),
+                ..*transform.state().limits()
+            })
             .unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(self.center.1, self.center.0)),

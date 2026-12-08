@@ -213,6 +213,11 @@ pub struct CameraDelta {
     /// held. It needs one of them, and it combines with `offset` and one of
     /// the others only in a delta without a duration.
     pub anchor: Option<ScreenCoordinate>,
+    /// How pan, fling, and anchored zoom gestures move the camera on a globe.
+    pub globe_pan_mode: crate::camera::GlobePanMode,
+    /// Per-axis elastic overscroll and spring-back behavior when this gesture
+    /// pushes against a camera limit.
+    pub elasticity: crate::camera::CameraElasticity,
     /// How the gesture keeps moving after this delta, which only a delta in
     /// the [`GesturePhase::End`] phase carries. Its parts' snaps apply only
     /// to the parts the gesture changed. With momentum, `animation` may set
@@ -267,6 +272,9 @@ pub enum CameraError {
     /// fields, so it would replace an animated pan.
     #[error("a camera delta anchor combines with offset only in an immediate delta")]
     AnimatedAnchoredOffset,
+    /// Elasticity parameters on the delta are invalid.
+    #[error("a camera delta elasticity needs non-negative overshoot, resistance in (0, 1], and a valid cubic bezier")]
+    InvalidElasticity,
 }
 
 impl CameraDelta {
@@ -283,6 +291,9 @@ impl CameraDelta {
         }
         if self.scale.is_some_and(|scale| !scale.is_finite() || scale <= 0.0) {
             return Err(CameraError::InvalidScale);
+        }
+        if self.elasticity.validate().is_err() {
+            return Err(CameraError::InvalidElasticity);
         }
         let anchored = self.scale.is_some() || self.bearing.is_some() || self.pitch.is_some();
         if self.anchor.is_some() && !anchored && self.offset.is_none() {

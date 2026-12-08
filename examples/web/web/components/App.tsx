@@ -1,5 +1,6 @@
 import {
   Activity,
+  Camera as CameraIcon,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
@@ -22,13 +23,19 @@ import {
   Collapsible,
   Popover,
   ScrollArea,
+  Slider,
+  Switch,
   Tabs,
   ToggleGroup,
   Tooltip,
 } from "radix-ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import type { MapBridge } from "../map-bridge.ts";
+import type {
+  DistanceTaperState,
+  MapBridge,
+  NorthUpState,
+} from "../map-bridge.ts";
 import type { ProjectionType } from "../protocol.ts";
 import { ShowcaseControl } from "../ui/Controls.tsx";
 import { ShowcaseIcon } from "../ui/icons.tsx";
@@ -59,12 +66,14 @@ export function App({ bridge }: { bridge: MapBridge }) {
   // OSM requires attribution to be visible initially without interaction;
   // users can collapse it after load.
   const [attrOpen, setAttrOpen] = useState(true);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
 
   // Dismiss transient popovers only on a confirmed primary single-tap on the
   // map (never on panning, wheel zoom, or right-click rotate/tilt drags).
   useEffect(() => {
     if (state.mapTapCount > 0) {
+      setCameraOpen(false);
       setToolsOpen(false);
     }
   }, [state.mapTapCount]);
@@ -89,6 +98,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
       } else if (e.key === "Escape") {
         if (bridge.getSnapshot().lab?.popup) {
           bridge.actions.clearPopup();
+        } else if (cameraOpen) {
+          setCameraOpen(false);
         } else if (toolsOpen) {
           setToolsOpen(false);
         } else {
@@ -98,7 +109,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bridge, toolsOpen]);
+  }, [bridge, cameraOpen, toolsOpen]);
 
   if (state.fixedViewport) {
     // Fixed-size headless render checks (?width=...&height=...) render bare canvas.
@@ -112,6 +123,12 @@ export function App({ bridge }: { bridge: MapBridge }) {
     label_boxes: false,
     inspect: false,
   };
+  const anyCameraActive =
+    state.globePanMode === "trackball" ||
+    state.northUp.enabled ||
+    state.flattenPitch.enabled ||
+    Math.abs(state.cameraFull[5]) > 0.5 ||
+    Math.abs(state.maxPitch - 85) > 0.5;
   const anyToolActive =
     tools.tile_grid ||
     tools.label_boxes ||
@@ -121,6 +138,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
     state.capDrapeMemory;
 
   const [, , , bearing, pitch] = state.camera;
+  const camMetrics = cameraMetrics(state.cameraFull, state.mapSize[1]);
   const compassActive = Math.abs(bearing) > 0.5 || Math.abs(pitch) > 0.5;
 
   const selectShowcase = (id: string) => {
@@ -383,16 +401,278 @@ export function App({ bridge }: { bridge: MapBridge }) {
             })}
           </ToggleGroup.Root>
 
-          {/* Tools Popover (dismisses on primary map click, Escape, or trigger; stays open on map drags) */}
-          <Popover.Root open={toolsOpen} onOpenChange={setToolsOpen}>
-            <div className="survey-surface pointer-events-auto rounded-[12px] p-1">
+          {/* Camera & Tools Popovers (dismiss on primary map click, Escape, or trigger; stay open on map drags) */}
+          <div className="survey-surface pointer-events-auto flex flex-col gap-0.5 rounded-[12px] p-1">
+            <Popover.Root
+              open={cameraOpen}
+              onOpenChange={(open) => {
+                setCameraOpen(open);
+                if (open) setToolsOpen(false);
+              }}
+            >
+              <Tooltip.Root>
+                <Tooltip.Trigger asChild>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Camera controls"
+                      className={`relative flex size-8 items-center justify-center rounded-[8px] transition-colors ${
+                        cameraOpen
+                          ? "bg-accent/16 text-accent"
+                          : "text-ink hover:bg-hover"
+                      }`}
+                    >
+                      <CameraIcon className="size-4" strokeWidth={1.75} />
+                      {anyCameraActive && (
+                        <span
+                          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  </Popover.Trigger>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content
+                    side="left"
+                    sideOffset={8}
+                    className="survey-surface z-50 rounded-[6px] px-2 py-1 text-[11px] text-ink"
+                  >
+                    Camera
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+
+              <Popover.Portal>
+                <Popover.Content
+                  side="left"
+                  align="start"
+                  sideOffset={10}
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  onPointerDownOutside={(e) => e.preventDefault()}
+                  onFocusOutside={(e) => e.preventDefault()}
+                  onInteractOutside={(e) => e.preventDefault()}
+                  className="survey-surface pointer-events-auto z-50 w-[272px] space-y-3 rounded-[12px] p-3 text-ink"
+                >
+                  <div className="space-y-1.5 rounded-[8px] bg-well p-2 text-[11px]">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-ink-muted">Center</span>
+                      <span className="font-mono text-ink tabular-nums">
+                        {state.cameraFull[0].toFixed(4)},{" "}
+                        {state.cameraFull[1].toFixed(4)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-ink-muted">Zoom</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {state.cameraFull[2].toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-ink-muted">Scale</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {formatScale(camMetrics.metersPerPixel)}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-ink-muted">Bearing</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {state.cameraFull[3].toFixed(1)}°
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-ink-muted">Tilt</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {state.cameraFull[4].toFixed(1)}°
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-ink-muted">Altitude</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {formatDistance(camMetrics.altitudeM)}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-ink-muted">Distance</span>
+                        <span className="font-mono text-ink tabular-nums">
+                          {formatDistance(camMetrics.distanceM)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[12.5px] font-medium text-ink">
+                        Pitch limit
+                      </span>
+                      <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums">
+                        {Math.round(state.maxPitch)}°
+                      </span>
+                    </div>
+                    <Slider.Root
+                      className="relative flex h-5 w-full touch-none select-none items-center"
+                      value={[Math.min(85, Math.max(0, state.maxPitch))]}
+                      min={0}
+                      max={85}
+                      step={1}
+                      onValueChange={([next]) => {
+                        if (next !== undefined)
+                          bridge.actions.setMaxPitch(next);
+                      }}
+                    >
+                      <Slider.Track className="relative h-1.5 grow overflow-hidden rounded-full bg-well">
+                        <Slider.Range className="absolute h-full bg-accent" />
+                      </Slider.Track>
+                      <Slider.Thumb
+                        aria-label="Pitch limit"
+                        className="block size-4 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
+                      />
+                    </Slider.Root>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[12.5px] font-medium text-ink">
+                        Roll
+                      </span>
+                      <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums">
+                        {Math.round(state.cameraFull[5])}°
+                      </span>
+                    </div>
+                    <Slider.Root
+                      className="relative flex h-5 w-full touch-none select-none items-center"
+                      value={[Math.min(45, Math.max(-45, state.cameraFull[5]))]}
+                      min={-45}
+                      max={45}
+                      step={1}
+                      onValueChange={([next]) => {
+                        if (next !== undefined) bridge.actions.setRoll(next);
+                      }}
+                    >
+                      <Slider.Track className="relative h-1.5 grow overflow-hidden rounded-full bg-well">
+                        <Slider.Range className="absolute h-full bg-accent" />
+                      </Slider.Track>
+                      <Slider.Thumb
+                        aria-label="Roll"
+                        className="block size-4 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
+                      />
+                    </Slider.Root>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-3">
+                      <span className="text-[12.5px] font-medium text-ink">
+                        North-up at low zoom
+                      </span>
+                      <Switch.Root
+                        checked={state.northUp.enabled}
+                        onCheckedChange={(checked) =>
+                          bridge.actions.setNorthUp({
+                            ...state.northUp,
+                            enabled: checked,
+                          })
+                        }
+                        className="relative h-5 w-9 shrink-0 rounded-full bg-well transition-colors data-[state=checked]:bg-accent"
+                      >
+                        <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-surface shadow-xs transition-transform data-[state=checked]:translate-x-[18px]" />
+                      </Switch.Root>
+                    </label>
+                    {state.northUp.enabled && (
+                      <NorthUpSliders
+                        northUp={state.northUp}
+                        onChange={(next) => bridge.actions.setNorthUp(next)}
+                      />
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-3">
+                      <span className="text-[12.5px] font-medium text-ink">
+                        Flatten pitch at low zoom
+                      </span>
+                      <Switch.Root
+                        checked={state.flattenPitch.enabled}
+                        onCheckedChange={(checked) =>
+                          bridge.actions.setFlattenPitch({
+                            ...state.flattenPitch,
+                            enabled: checked,
+                          })
+                        }
+                        className="relative h-5 w-9 shrink-0 rounded-full bg-well transition-colors data-[state=checked]:bg-accent"
+                      >
+                        <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-surface shadow-xs transition-transform data-[state=checked]:translate-x-[18px]" />
+                      </Switch.Root>
+                    </label>
+                    {state.flattenPitch.enabled && (
+                      <DistanceTaperSliders
+                        label="Flatten pitch"
+                        taper={state.flattenPitch}
+                        onChange={(next) =>
+                          bridge.actions.setFlattenPitch(next)
+                        }
+                      />
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 border-t border-rule pt-2.5">
+                    <div className="space-y-1.5">
+                      <div className="text-[12px] font-medium text-ink-muted">
+                        Globe pan
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
+                        {(
+                          [
+                            ["turntable", "Turntable"],
+                            ["trackball", "Trackball"],
+                          ] as const
+                        ).map(([mode, label]) => {
+                          const selected = state.globePanMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() =>
+                                bridge.actions.setGlobePanMode(mode)
+                              }
+                              className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
+                                selected
+                                  ? "bg-surface text-ink ring-1 ring-rule"
+                                  : "text-ink-muted hover:text-ink"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+
+            <div className="mx-1 h-px bg-rule" />
+
+            <Popover.Root
+              open={toolsOpen}
+              onOpenChange={(open) => {
+                setToolsOpen(open);
+                if (open) setCameraOpen(false);
+              }}
+            >
               <Tooltip.Root>
                 <Tooltip.Trigger asChild>
                   <Popover.Trigger asChild>
                     <button
                       type="button"
                       aria-label="Map tools"
-                      className="relative flex size-8 items-center justify-center rounded-[8px] text-ink transition-colors hover:bg-hover"
+                      className={`relative flex size-8 items-center justify-center rounded-[8px] transition-colors ${
+                        toolsOpen
+                          ? "bg-accent/16 text-accent"
+                          : "text-ink hover:bg-hover"
+                      }`}
                     >
                       <SlidersHorizontal
                         className="size-4"
@@ -417,103 +697,106 @@ export function App({ bridge }: { bridge: MapBridge }) {
                   </Tooltip.Content>
                 </Tooltip.Portal>
               </Tooltip.Root>
-            </div>
 
-            <Popover.Portal>
-              <Popover.Content
-                side="left"
-                align="start"
-                sideOffset={10}
-                onOpenAutoFocus={(e) => e.preventDefault()}
-                onPointerDownOutside={(e) => e.preventDefault()}
-                onFocusOutside={(e) => e.preventDefault()}
-                onInteractOutside={(e) => e.preventDefault()}
-                className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
-              >
-                <div className="grid grid-cols-2 gap-1.5">
-                  <ToolTile
-                    icon={<Grid2x2 className="size-3.5" />}
-                    label="Tile grid"
-                    active={tools.tile_grid}
-                    onClick={() =>
-                      bridge.actions.setTool("tile-grid", !tools.tile_grid)
-                    }
-                  />
-                  <ToolTile
-                    icon={<SquareDashed className="size-3.5" />}
-                    label="Label boxes"
-                    active={tools.label_boxes}
-                    onClick={() =>
-                      bridge.actions.setTool("label-boxes", !tools.label_boxes)
-                    }
-                  />
-                  <ToolTile
-                    icon={<Crosshair className="size-3.5" />}
-                    label="Inspect"
-                    active={tools.inspect}
-                    onClick={() =>
-                      bridge.actions.setTool("inspect", !tools.inspect)
-                    }
-                  />
-                  <ToolTile
-                    icon={<Activity className="size-3.5" />}
-                    label="Performance"
-                    active={state.telemetry.enabled}
-                    onClick={() =>
-                      bridge.actions.setTelemetry(!state.telemetry.enabled)
-                    }
-                  />
-                </div>
-
-                <ToolTile
-                  icon={<Columns2 className="size-3.5" />}
-                  label="Compare with GL JS"
-                  active={state.compare}
-                  fullWidth
-                  onClick={() => bridge.actions.setCompare(!state.compare)}
-                />
-
-                <ToolTile
-                  icon={<Gauge className="size-3.5" />}
-                  label="Cap drape memory"
-                  active={state.capDrapeMemory}
-                  fullWidth
-                  onClick={() =>
-                    bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)
-                  }
-                />
-
-                {state.canSwitchBackend && (
-                  <div className="space-y-1.5 border-t border-rule pt-2.5">
-                    <div className="text-[12px] font-medium text-ink-muted">
-                      Renderer
-                    </div>
-                    <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
-                      {(["webgpu", "webgl2"] as const).map((b) => {
-                        const selected = state.backend === b;
-                        return (
-                          <button
-                            key={b}
-                            type="button"
-                            onClick={() => {
-                              if (!selected) bridge.actions.switchBackend();
-                            }}
-                            className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
-                              selected
-                                ? "bg-surface text-ink ring-1 ring-rule"
-                                : "text-ink-muted hover:text-ink"
-                            }`}
-                          >
-                            {b === "webgpu" ? "WebGPU" : "WebGL 2"}
-                          </button>
-                        );
-                      })}
-                    </div>
+              <Popover.Portal>
+                <Popover.Content
+                  side="left"
+                  align="start"
+                  sideOffset={10}
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  onPointerDownOutside={(e) => e.preventDefault()}
+                  onFocusOutside={(e) => e.preventDefault()}
+                  onInteractOutside={(e) => e.preventDefault()}
+                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
+                >
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <ToolTile
+                      icon={<Grid2x2 className="size-3.5" />}
+                      label="Tile grid"
+                      active={tools.tile_grid}
+                      onClick={() =>
+                        bridge.actions.setTool("tile-grid", !tools.tile_grid)
+                      }
+                    />
+                    <ToolTile
+                      icon={<SquareDashed className="size-3.5" />}
+                      label="Label boxes"
+                      active={tools.label_boxes}
+                      onClick={() =>
+                        bridge.actions.setTool(
+                          "label-boxes",
+                          !tools.label_boxes,
+                        )
+                      }
+                    />
+                    <ToolTile
+                      icon={<Crosshair className="size-3.5" />}
+                      label="Inspect"
+                      active={tools.inspect}
+                      onClick={() =>
+                        bridge.actions.setTool("inspect", !tools.inspect)
+                      }
+                    />
+                    <ToolTile
+                      icon={<Activity className="size-3.5" />}
+                      label="Performance"
+                      active={state.telemetry.enabled}
+                      onClick={() =>
+                        bridge.actions.setTelemetry(!state.telemetry.enabled)
+                      }
+                    />
                   </div>
-                )}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+
+                  <ToolTile
+                    icon={<Columns2 className="size-3.5" />}
+                    label="Compare with GL JS"
+                    active={state.compare}
+                    fullWidth
+                    onClick={() => bridge.actions.setCompare(!state.compare)}
+                  />
+
+                  <ToolTile
+                    icon={<Gauge className="size-3.5" />}
+                    label="Cap drape memory"
+                    active={state.capDrapeMemory}
+                    fullWidth
+                    onClick={() =>
+                      bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)
+                    }
+                  />
+
+                  {state.canSwitchBackend && (
+                    <div className="space-y-1.5 border-t border-rule pt-2.5">
+                      <div className="text-[12px] font-medium text-ink-muted">
+                        Renderer
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
+                        {(["webgpu", "webgl2"] as const).map((b) => {
+                          const selected = state.backend === b;
+                          return (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => {
+                                if (!selected) bridge.actions.switchBackend();
+                              }}
+                              className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
+                                selected
+                                  ? "bg-surface text-ink ring-1 ring-rule"
+                                  : "text-ink-muted hover:text-ink"
+                              }`}
+                            >
+                              {b === "webgpu" ? "WebGPU" : "WebGL 2"}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          </div>
 
           {/* Zoom + / − and Compass */}
           <div className="survey-surface pointer-events-auto flex flex-col overflow-hidden rounded-[12px]">
@@ -685,5 +968,219 @@ function ToolTile({
       {icon}
       <span className="truncate">{label}</span>
     </button>
+  );
+}
+
+const EARTH_RADIUS_M = 6371008.8;
+const MERCATOR_MAX_LAT = 85.05112877980659;
+
+function cameraMetrics(
+  full: readonly [number, number, number, number, number, number, number],
+  viewportHeight: number,
+) {
+  const [lat, , zoom, , pitch, , fov] = full;
+  const latRad =
+    (Math.min(MERCATOR_MAX_LAT, Math.max(-MERCATOR_MAX_LAT, lat)) * Math.PI) /
+    180;
+  const metersPerPixel =
+    (2 * Math.PI * EARTH_RADIUS_M * Math.cos(latRad)) / (512 * 2 ** zoom);
+  const halfFovRad = (Math.min(179, Math.max(1, fov)) * 0.5 * Math.PI) / 180;
+  const cameraToCenterPx =
+    (0.5 * Math.max(1, viewportHeight)) / Math.tan(halfFovRad);
+  const distanceM = cameraToCenterPx * metersPerPixel;
+  const altitudeM = distanceM * Math.max(0, Math.cos((pitch * Math.PI) / 180));
+  return { metersPerPixel, distanceM, altitudeM };
+}
+
+function formatScale(metersPerPixel: number): string {
+  if (metersPerPixel >= 1000) {
+    return `${(metersPerPixel / 1000).toFixed(1)} km/px`;
+  }
+  if (metersPerPixel >= 10) {
+    return `${Math.round(metersPerPixel)} m/px`;
+  }
+  return `${metersPerPixel.toFixed(2)} m/px`;
+}
+
+function formatDistance(meters: number): string {
+  if (meters >= 1_000_000) {
+    return `${Math.round(meters / 1000).toLocaleString()} km`;
+  }
+  if (meters >= 10_000) {
+    return `${Math.round(meters / 1000)} km`;
+  }
+  if (meters >= 1000) {
+    return `${(meters / 1000).toFixed(1)} km`;
+  }
+  return `${Math.round(meters)} m`;
+}
+
+const TAPER_MIN_KM = 10;
+const TAPER_MAX_KM = 30000;
+const TAPER_STEPS = 1000;
+const TAPER_LOG_RATIO = Math.log(TAPER_MAX_KM / TAPER_MIN_KM);
+
+function kmToLogPos(km: number): number {
+  const clamped = Math.min(TAPER_MAX_KM, Math.max(TAPER_MIN_KM, km));
+  return Math.round(
+    (TAPER_STEPS * Math.log(clamped / TAPER_MIN_KM)) / TAPER_LOG_RATIO,
+  );
+}
+
+function logPosToKm(pos: number): number {
+  return Math.round(
+    TAPER_MIN_KM * Math.exp((TAPER_LOG_RATIO * pos) / TAPER_STEPS),
+  );
+}
+
+function formatKm(km: number): string {
+  return `${Math.round(km).toLocaleString()} km`;
+}
+
+function NorthUpSliders({
+  northUp,
+  onChange,
+}: {
+  northUp: NorthUpState;
+  onChange: (next: NorthUpState) => void;
+}) {
+  return (
+    <div className="space-y-1.5 border-l border-rule pl-3">
+      <div className="space-y-0.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11.5px] text-ink-muted">Distance</span>
+          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+            {formatKm(northUp.distanceKm)}
+          </span>
+        </div>
+        <Slider.Root
+          className="relative flex h-4 w-full touch-none select-none items-center"
+          value={[kmToLogPos(northUp.distanceKm)]}
+          min={0}
+          max={TAPER_STEPS}
+          step={1}
+          onValueChange={([pos]) => {
+            if (pos === undefined) return;
+            onChange({ ...northUp, distanceKm: logPosToKm(pos) });
+          }}
+        >
+          <Slider.Track className="relative h-1 grow overflow-hidden rounded-full bg-well">
+            <Slider.Range className="absolute h-full bg-accent" />
+          </Slider.Track>
+          <Slider.Thumb
+            aria-label="North-up distance"
+            className="block size-3.5 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
+          />
+        </Slider.Root>
+      </div>
+
+      <div className="space-y-0.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11.5px] text-ink-muted">Duration</span>
+          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+            {Math.round(northUp.durationMs)} ms
+          </span>
+        </div>
+        <Slider.Root
+          className="relative flex h-4 w-full touch-none select-none items-center"
+          value={[Math.min(1500, Math.max(0, northUp.durationMs))]}
+          min={0}
+          max={1500}
+          step={50}
+          onValueChange={([durationMs]) => {
+            if (durationMs === undefined) return;
+            onChange({ ...northUp, durationMs });
+          }}
+        >
+          <Slider.Track className="relative h-1 grow overflow-hidden rounded-full bg-well">
+            <Slider.Range className="absolute h-full bg-accent" />
+          </Slider.Track>
+          <Slider.Thumb
+            aria-label="North-up duration"
+            className="block size-3.5 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
+          />
+        </Slider.Root>
+      </div>
+    </div>
+  );
+}
+
+function DistanceTaperSliders({
+  label,
+  taper,
+  onChange,
+}: {
+  label: string;
+  taper: DistanceTaperState;
+  onChange: (next: DistanceTaperState) => void;
+}) {
+  return (
+    <div className="space-y-1.5 border-l border-rule pl-3">
+      <div className="space-y-0.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11.5px] text-ink-muted">Start</span>
+          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+            {formatKm(taper.startKm)}
+          </span>
+        </div>
+        <Slider.Root
+          className="relative flex h-4 w-full touch-none select-none items-center"
+          value={[kmToLogPos(taper.startKm)]}
+          min={0}
+          max={TAPER_STEPS}
+          step={1}
+          onValueChange={([pos]) => {
+            if (pos === undefined) return;
+            const startKm = logPosToKm(pos);
+            onChange({
+              ...taper,
+              startKm,
+              endKm: Math.max(taper.endKm, startKm),
+            });
+          }}
+        >
+          <Slider.Track className="relative h-1 grow overflow-hidden rounded-full bg-well">
+            <Slider.Range className="absolute h-full bg-accent" />
+          </Slider.Track>
+          <Slider.Thumb
+            aria-label={`${label} start distance`}
+            className="block size-3.5 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
+          />
+        </Slider.Root>
+      </div>
+
+      <div className="space-y-0.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11.5px] text-ink-muted">End</span>
+          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+            {formatKm(taper.endKm)}
+          </span>
+        </div>
+        <Slider.Root
+          className="relative flex h-4 w-full touch-none select-none items-center"
+          value={[kmToLogPos(taper.endKm)]}
+          min={0}
+          max={TAPER_STEPS}
+          step={1}
+          onValueChange={([pos]) => {
+            if (pos === undefined) return;
+            const endKm = logPosToKm(pos);
+            onChange({
+              ...taper,
+              startKm: Math.min(taper.startKm, endKm),
+              endKm,
+            });
+          }}
+        >
+          <Slider.Track className="relative h-1 grow overflow-hidden rounded-full bg-well">
+            <Slider.Range className="absolute h-full bg-accent" />
+          </Slider.Track>
+          <Slider.Thumb
+            aria-label={`${label} end distance`}
+            className="block size-3.5 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
+          />
+        </Slider.Root>
+      </div>
+    </div>
   );
 }

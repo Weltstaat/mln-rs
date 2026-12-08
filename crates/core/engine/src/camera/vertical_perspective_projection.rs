@@ -7,6 +7,7 @@ use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
+use crate::camera::mode::GlobePanMode;
 use crate::camera::projection::{ProjectedTilePoint, ProjectionData, mercator_tile_coords};
 use crate::camera::transform_state::TransformState;
 use crate::camera::view::{NorthOrientation, View};
@@ -122,6 +123,16 @@ pub struct CenterAndBearing {
     pub(crate) bearing: f64,
 }
 
+/// The instantaneous planet-space rotation of a trackball drag along a unit
+/// screen direction: its fixed axis and its angular rate per logical pixel.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GlobeRotation {
+    /// Unit axis in the planet's surface-vector frame.
+    pub(crate) axis: DVec3,
+    /// Radians turned per logical pixel of drag in the release direction.
+    pub(crate) radians_per_pixel: f64,
+}
+
 // How a zoom around a point near the horizon eases from the exact solution
 // to the damped one.
 const RAY_SURFACE_DISTANCE_FOR_SLOWING_START: f64 = 0.3;
@@ -134,6 +145,14 @@ const INTERPOLATE_TO_HEURISTIC_END_HORIZON: f64 = 0.999;
 const SLOWING_RADIUS_START: f64 = 0.9;
 const SLOWING_RADIUS_STOP: f64 = 0.5;
 const SLOWING_RADIUS_SLOW_FACTOR: f64 = 0.25;
+// When zooming out on the globe, smoothly taper off-center anchoring down to
+// pure center-anchored zoom once the whole planet comes into view (or when the
+// anchor nears the limb), so zooming out shrinks the globe cleanly in place
+// instead of shoving the center toward a pole.
+const ZOOM_OUT_CENTER_RADIUS_START: f64 = 1.25;
+const ZOOM_OUT_CENTER_RADIUS_STOP: f64 = 0.55;
+const ZOOM_OUT_LIMB_START: f64 = 0.60;
+const ZOOM_OUT_LIMB_STOP: f64 = 0.90;
 // How many times the view the area past the Mercator range has grown to when
 // the center is back on its edge.
 const POLE_AREA_FADE_SCALE: f64 = 4.0;
@@ -141,6 +160,23 @@ const POLE_AREA_FADE_SCALE: f64 = 4.0;
 fn remap_saturate(value: f64, old_min: f64, old_max: f64, new_min: f64, new_max: f64) -> f64 {
     let t = ((value - old_min) / (old_max - old_min)).clamp(0.0, 1.0);
     new_min + (new_max - new_min) * t
+}
+
+/// C^1 Hermite smoothstep from `0.0` at `edge0` to `1.0` at `edge1`. Works
+/// whether `edge0 < edge1` or `edge0 > edge1`.
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Anchored drag state for [`GlobePanMode::Trackball`]: holds the drag's start
+/// view and grabbed surface direction so Shoemake arcball rotation is computed
+/// directly from drag start to the current cursor, avoiding spherical holonomy
+/// (viewing-axis spin) when panning in a closed loop.
+#[derive(Clone, Debug)]
+pub(crate) struct TrackballHold {
+    start_view: View,
+    start_surface: DVec3,
 }
 
 impl VerticalPerspectiveProjection {
@@ -347,6 +383,64 @@ impl VerticalPerspectiveProjection {
         ray_sphere_intersection(camera_over_sphere(view, height), direction).is_some()
     }
 
+    /// Conditions a screen anchor (y up) for bearing/pitch/roll pivoting on
+    /// the globe so the solve stays away from the limb and high-latitude
+    /// singularities of [`Self::center_for_location_at_point`].
+    ///
+    /// Returns the original anchor when well inside the globe face (including
+    /// everywhere on screen at city/regional zoom), smoothly slides it toward
+    /// the padded view center approaching the rim or pole infeasibility zone,
+    /// and returns `None` (pure center pivot) at the outer rim or in space.
+    #[must_use]
+    pub(crate) fn conditioned_pivot_anchor(
+        view: &View,
+        anchor_yup: &ScreenCoordinate,
+        height: f64,
+    ) -> Option<ScreenCoordinate> {
+        if !view.is_globe() || view.size().is_empty() {
+            return Some(*anchor_yup);
+        }
+        if !Self::screen_coordinate_hits_globe(view, anchor_yup, height) {
+            return None;
+        }
+        let surface = Self::screen_coordinate_to_surface(view, anchor_yup, height);
+        let inv_vp = view.inverse_globe_view_projection_matrix();
+        let ray_dir = ray_direction_from_pixel(view, anchor_yup, &inv_vp);
+        let center_vec = Self::surface_vector(&view.center(WrapMode::Unwrapped));
+        let size = view.size();
+        let view_center = view.padding().center_in(size);
+        let view_center_yup = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
+        let center_ray = ray_direction_from_pixel(view, &view_center_yup, &inv_vp);
+
+        // 1. Incidence relative to the view center: 1.0 across the middle ~60%
+        //    of the globe disk (and everywhere at city/regional zoom), fading
+        //    smoothly to 0.0 by ~86% of the silhouette radius so the outer rim
+        //    and pitched horizons pivot calmly around the center.
+        let center_rim_cos = (-center_ray).dot(center_vec).max(1e-4);
+        let rim_cos = (-ray_dir).dot(surface).max(0.0);
+        let rel_rim = (rim_cos / center_rim_cos).clamp(0.0, 1.0);
+        let rim_weight = smoothstep(0.50, 0.80, rel_rim);
+
+        // 2. Polar/meridian feasibility margin for `center_for_location_at_point`:
+        //    `sin(arc)` must stay comfortably below `cos(lat_anchor)`.
+        let center_cos = surface.dot(center_vec).clamp(-1.0, 1.0);
+        let r_xy = (1.0 - center_cos * center_cos).max(0.0).sqrt();
+        let lat_cos = surface.xz().length();
+        let pole_weight = if lat_cos <= 1e-4 { 0.0 } else { smoothstep(lat_cos * 0.75, lat_cos * 0.40, r_xy) };
+
+        let weight = rim_weight * pole_weight;
+        if weight <= 0.0 {
+            return None;
+        }
+        if weight >= 1.0 {
+            return Some(*anchor_yup);
+        }
+        Some(ScreenCoordinate::new(
+            view_center_yup.x + (anchor_yup.x - view_center_yup.x) * weight,
+            view_center_yup.y + (anchor_yup.y - view_center_yup.y) * weight,
+        ))
+    }
+
     /// The location under a screen pixel (y up) on the sphere `height`
     /// meters above sea level ([`Self::screen_coordinate_to_surface`]).
     pub(crate) fn screen_coordinate_to_lat_lng(
@@ -455,10 +549,10 @@ impl VerticalPerspectiveProjection {
     /// After the zoom changed by `zoom_delta`, move the center so that
     /// `zoom_location` stays under `anchor`, exactly where that is well posed
     /// and by a damped heuristic near the horizon, where a pixel is worth
-    /// degrees of arc and the exact solution jumps or does not exist. With
-    /// `free_bearing` the planet turns as one body instead and the bearing
-    /// follows it, so near a pole, where the longitude of the center swings,
-    /// the view does not spin: the exact part is the rotation that brings
+    /// degrees of arc and the exact solution jumps or does not exist. In
+    /// [`GlobePanMode::Trackball`] the planet turns as one body instead and
+    /// the bearing follows it, so near a pole, where the longitude of the
+    /// center swings, the view does not spin: the exact part is the rotation that brings
     /// `zoom_location` back under `anchor`, the heuristic part moves the center
     /// along the great circle towards it. `zoom_location` stands on the sphere
     /// `height` meters above sea level, which the exact part solves on.
@@ -468,7 +562,7 @@ impl VerticalPerspectiveProjection {
         zoom_location: &LatLng,
         height: f64,
         zoom_delta: f64,
-        free_bearing: bool,
+        pan_mode: GlobePanMode,
     ) {
         if zoom_delta == 0.0 {
             return;
@@ -510,13 +604,31 @@ impl VerticalPerspectiveProjection {
         let size = state.view().size();
         let radius = Self::globe_radius_pixels(Projection::world_size(state.view().scale()), center.latitude())
             / f64::from(size.width.min(size.height));
+        let out_weight = if zoom_delta < 0.0 {
+            let w_scale = smoothstep(ZOOM_OUT_CENTER_RADIUS_STOP, ZOOM_OUT_CENTER_RADIUS_START, radius);
+            let w_limb = smoothstep(ZOOM_OUT_LIMB_STOP, ZOOM_OUT_LIMB_START, ray_distance_from_globe_center);
+            w_scale * w_limb
+        } else {
+            1.0
+        };
+        if out_weight <= 0.0 {
+            return;
+        }
         let radius_factor =
             remap_saturate(radius, SLOWING_RADIUS_START, SLOWING_RADIUS_STOP, 1.0, SLOWING_RADIUS_SLOW_FACTOR);
         let slowing_factor = f64::min(distance_factor, 1.0 + (radius_factor - 1.0) * interpolation_factor_horizon);
 
         let factor = (1.0 - 2.0f64.powf(-zoom_delta)) * slowing_factor;
-        if free_bearing {
-            zoom_turning_the_planet(state, anchor, zoom_location, height, factor, interpolation_factor_horizon);
+        if pan_mode == GlobePanMode::Trackball {
+            zoom_turning_the_planet(
+                state,
+                anchor,
+                zoom_location,
+                height,
+                factor,
+                interpolation_factor_horizon,
+                out_weight,
+            );
             return;
         }
         let heuristic_center = LatLng::saturating(
@@ -540,16 +652,23 @@ impl VerticalPerspectiveProjection {
         );
         let heuristic_factor = f64::max(interpolation_factor_longitude, interpolation_factor_horizon)
             .powf(INTERPOLATE_TO_HEURISTIC_EXPONENT);
-        let target = LatLng::saturating(
-            (exact_center.latitude()
-                + Self::difference_of_angles_degrees(exact_center.latitude(), heuristic_center.latitude())
-                    * heuristic_factor)
-                .clamp(-90.0, 90.0),
-            exact_center.longitude()
-                + Self::difference_of_angles_degrees(exact_center.longitude(), heuristic_center.longitude())
-                    * heuristic_factor,
-            WrapMode::Unwrapped,
-        );
+        let target_lat = (exact_center.latitude()
+            + Self::difference_of_angles_degrees(exact_center.latitude(), heuristic_center.latitude())
+                * heuristic_factor)
+            .clamp(-90.0, 90.0);
+        let target_lng = exact_center.longitude()
+            + Self::difference_of_angles_degrees(exact_center.longitude(), heuristic_center.longitude())
+                * heuristic_factor;
+        let target = if out_weight < 1.0 {
+            LatLng::saturating(
+                (center.latitude() + Self::difference_of_angles_degrees(center.latitude(), target_lat) * out_weight)
+                    .clamp(-90.0, 90.0),
+                center.longitude() + Self::difference_of_angles_degrees(center.longitude(), target_lng) * out_weight,
+                WrapMode::Unwrapped,
+            )
+        } else {
+            LatLng::saturating(target_lat, target_lng, WrapMode::Unwrapped)
+        };
         let constrained = state.constrained_center(&target, state.view().zoom());
         let zoom = state.view().zoom() + Self::zoom_adjustment(center.latitude(), constrained.latitude());
         state.set_lat_lng_zoom(&constrained, zoom);
@@ -577,75 +696,227 @@ impl VerticalPerspectiveProjection {
         LATITUDE_MAX + mln_style::math::rad2deg(area_radians * center_pixels / area_pixels)
     }
 
-    /// The center after a pan of `offset`
-    /// pixels, turning the planet by degrees per pixel at the center's
-    /// latitude. The longitude is unwrapped and the latitude clamped to the
-    /// poles.
+    /// Pure turntable pan for a screen offset `offset` (y down) on the sphere
+    /// `height` meters above sea level: unrolls `roll` and `north_orientation`,
+    /// rotates by `bearing`, and turns horizontally about the polar axis
+    /// (longitude) and vertically along the meridian (latitude), clamping at
+    /// the poles.
     #[must_use]
-    pub(crate) fn pan_center(view: &View, offset: &ScreenCoordinate) -> LatLng {
-        // The pan turns by the bearing, which is the view's angle with the sign
-        // flipped.
+    pub(crate) fn turntable_pan(view: &View, offset: &ScreenCoordinate, height: f64) -> LatLng {
+        const MAX_PITCH_GAIN: f64 = 3.0;
+        let (du, dv) = unroll_offset(view, offset);
+        let pitch_gain = (1.0 / view.pitch().cos().max(1e-6)).min(MAX_PITCH_GAIN);
+        let dv_ground = dv * pitch_gain;
+
+        // Rotate from unrolled camera screen basis into geographic (east, north).
         let bearing = -view.angle();
-        let x = offset.x * bearing.cos() - offset.y * bearing.sin();
-        let y = offset.x * bearing.sin() + offset.y * bearing.cos();
+        let (sin_b, cos_b) = bearing.sin_cos();
+        let x_east = du * cos_b - dv_ground * sin_b;
+        let y_north = du * sin_b + dv_ground * cos_b;
 
         let center = view.center(WrapMode::Unwrapped);
         let latitude = center.latitude();
         let inverse_scale = |lat: f64| 1.0 / Self::planet_scale(lat);
-        // Longitude speeds up towards the poles, where the planet is
-        // narrower, but as the globe zooms out from 7 to 3 the latitude it
-        // speeds up for is capped at 60°, so that a pan far out stays
-        // steady near the poles.
-        let zoomed_out = ((7.0 - (view.zoom() + Self::zoom_adjustment(latitude, 0.0))) / 4.0).clamp(0.0, 1.0);
+        // At regional/city zoom, longitude scales by 1 / cos(lat) so screen
+        // travel matches local ground scale; when zoomed out to the whole
+        // planet, cap that factor at 60° so spinning near the poles stays calm.
+        let eq_zoom = view.zoom() + Self::zoom_adjustment(latitude, 0.0);
+        let zoomed_out = smoothstep(6.0, 2.5, eq_zoom);
         let longitude_speed =
             interpolate(&inverse_scale(latitude), &inverse_scale(f64::min(latitude.abs(), 60.0)), zoomed_out);
-        let degrees_per_pixel =
-            360.0 / (2.0 * PI * Self::globe_radius_pixels(Projection::world_size(view.scale()), latitude));
+        let r_px = Self::globe_radius_pixels(Projection::world_size(view.scale()), latitude);
+        let degrees_per_pixel = (180.0 / (PI * r_px)) * sphere_height_scale(view, height);
         LatLng::saturating(
-            (latitude + y * degrees_per_pixel).clamp(-90.0, 90.0),
-            center.longitude() - x * degrees_per_pixel * longitude_speed,
+            (latitude + y_north * degrees_per_pixel).clamp(-90.0, 90.0),
+            center.longitude() - x_east * degrees_per_pixel * longitude_speed,
             WrapMode::Unwrapped,
         )
     }
 
-    /// The whole rotation that brings the location under `point - pan_delta`
-    /// under `point` (both y up), so the grabbed location tracks the cursor
-    /// exactly and the bearing turns with the planet, over the poles too. The
-    /// location is on the sphere `height` meters above sea level. The longitude
-    /// stays unwrapped around the current center, the latitude is not yet
-    /// constrained.
+    /// One anchored drag step in [`GlobePanMode::Turntable`]: holds `location`
+    /// (on the sphere `height` meters above sea level) strictly under
+    /// `point_yup` wherever well-conditioned, blending `C^1`-smoothly into
+    /// [`Self::turntable_pan`] near the poles, near the limb/horizon, and in
+    /// space.
+    ///
+    /// Returns `(new_center, held_exactly)`. When `held_exactly` is `true`,
+    /// callers may keep `location` pinned across subsequent steps.
     #[must_use]
-    pub(crate) fn drag_camera(
+    pub(crate) fn turntable_drag(
         view: &View,
-        point: &ScreenCoordinate,
-        pan_delta: &ScreenCoordinate,
+        location: Option<&LatLng>,
+        point_yup: &ScreenCoordinate,
+        offset_ydown: &ScreenCoordinate,
         height: f64,
-    ) -> CenterAndBearing {
-        center_and_bearing(
-            turned(
-                camera_orientation(view),
-                pan_surface_vector(view, &Point::new(point.x - pan_delta.x, point.y - pan_delta.y), height),
-                pan_surface_vector(view, point, height),
-            ),
-            &view.center(WrapMode::Unwrapped),
-        )
+    ) -> (LatLng, bool) {
+        let tt = Self::turntable_pan(view, offset_ydown, height);
+        let Some(location) = location else {
+            return (tt, false);
+        };
+        if !Self::screen_coordinate_hits_globe(view, point_yup, height) {
+            return (tt, false);
+        }
+        let Some(held) = Self::center_for_location_at_point(view, location, point_yup, height) else {
+            return (tt, false);
+        };
+
+        let center = view.center(WrapMode::Unwrapped);
+        // Smoothly taper exact hold when the Jacobian gain exceeds 2.5x near a
+        // pole or quarter-turn of longitude from center.
+        let gain_inv = (mln_style::math::deg2rad(location.latitude()).cos()
+            * mln_style::math::deg2rad(location.longitude() - held.longitude()).cos())
+        .abs();
+        let w_gain = smoothstep(0.25, 0.40, gain_inv);
+
+        // Smoothly taper exact hold approaching the sphere silhouette / horizon.
+        let w_limb = smoothstep(0.95, 0.88, silhouette_ratio(view, point_yup, height));
+
+        // Guard against steep perspective gain (e.g. pitched horizon grazing)
+        // by comparing the exact angular step to the turntable step.
+        let tt_dlat = tt.latitude() - center.latitude();
+        let tt_dlng = tt.longitude() - center.longitude();
+        let ex_dlat = held.latitude() - center.latitude();
+        let ex_dlng = Self::difference_of_angles_degrees(center.longitude(), held.longitude());
+        let cos_c = Self::planet_scale(center.latitude());
+        let tt_step = tt_dlat.hypot(tt_dlng * cos_c);
+        let ex_step = ex_dlat.hypot(ex_dlng * cos_c);
+        let w_step = if tt_step > 1e-9 { smoothstep(3.5, 2.5, ex_step / tt_step) } else { 1.0 };
+
+        let w = w_gain * w_limb * w_step;
+        if w >= 1.0 - 1e-9 {
+            return (LatLng::saturating(held.latitude(), center.longitude() + ex_dlng, WrapMode::Unwrapped), true);
+        }
+        let lat = (center.latitude() + interpolate(&tt_dlat, &ex_dlat, w)).clamp(-90.0, 90.0);
+        let lng = center.longitude() + interpolate(&tt_dlng, &ex_dlng, w);
+        (LatLng::saturating(lat, lng, WrapMode::Unwrapped), false)
     }
 
-    /// Where a fling of `offset` pixels (y up) ends with the bearing free:
-    /// the planet turns about the axis a drag in that direction at `center`
-    /// (y up) turns it about, by a pan's degrees per pixel at the center's
-    /// latitude and short of half a turn, the orientation carried along. Its
-    /// axis is the sea-level sphere's, as its pace is.
+    /// One drag step in [`GlobePanMode::Trackball`]: turns the planet in 3D so
+    /// the grabbed point tracks the cursor on the sphere `height` meters above
+    /// sea level (including across poles), easing smoothly across the limb and
+    /// blending into a steady center-rate virtual trackball when dragging in
+    /// space around the globe.
     #[must_use]
-    pub(crate) fn fling_camera(view: &View, center: &ScreenCoordinate, offset: &ScreenCoordinate) -> CenterAndBearing {
+    pub(crate) fn trackball_drag(
+        view: &View,
+        point_yup: &ScreenCoordinate,
+        pan_delta_yup: &ScreenCoordinate,
+        height: f64,
+    ) -> CenterAndBearing {
+        let from = Point::new(point_yup.x - pan_delta_yup.x, point_yup.y - pan_delta_yup.y);
+        let v_from = pan_surface_vector(view, &from, height);
+        let v_to = pan_surface_vector(view, point_yup, height);
+        let q_surface = rotation(v_from.cross(v_to), v_from.dot(v_to).clamp(-1.0, 1.0).acos());
+
+        let w_space = smoothstep(1.15, 1.8, silhouette_ratio(view, point_yup, height));
+        let dist = pan_delta_yup.x.hypot(pan_delta_yup.y);
+        let q = if w_space > 0.0 && dist > 0.0 {
+            let dir = ScreenCoordinate::new(pan_delta_yup.x / dist, pan_delta_yup.y / dist);
+            if let Some(center_rot) = center_trackball_rotation(view, &dir, height) {
+                let q_center = rotation(center_rot.axis, center_rot.radians_per_pixel * dist);
+                q_surface.slerp(q_center, w_space)
+            } else {
+                q_surface
+            }
+        } else {
+            q_surface
+        };
+        center_and_bearing(camera_orientation(view) * q, &view.center(WrapMode::Unwrapped))
+    }
+
+    /// Continuous anchored drag step in [`GlobePanMode::Trackball`].
+    ///
+    /// While the cursor stays on or near the planet (`silhouette_ratio <= 1.15`)
+    /// and short of the antipode (`dot > -0.9`), applies Shoemake's direct
+    /// start-to-current rotation from `hold.start_view` so tracing any closed
+    /// loop returns to the exact starting orientation without accumulating
+    /// viewing-axis holonomy spin. In deep space or past 154° from start,
+    /// hands off seamlessly to incremental [`Self::trackball_drag`] so the user
+    /// can keep spinning freely.
+    #[must_use]
+    pub(crate) fn trackball_drag_anchored(
+        view: &View,
+        hold: Option<TrackballHold>,
+        point_yup: &ScreenCoordinate,
+        pan_delta_yup: &ScreenCoordinate,
+        height: f64,
+    ) -> (CenterAndBearing, Option<TrackballHold>) {
+        let from = Point::new(point_yup.x - pan_delta_yup.x, point_yup.y - pan_delta_yup.y);
+        let hold = hold.or_else(|| {
+            (silhouette_ratio(view, &from, height) <= 1.15).then(|| TrackballHold {
+                start_view: view.clone(),
+                start_surface: pan_surface_vector(view, &from, height),
+            })
+        });
+        if let Some(tb) = hold
+            && silhouette_ratio(&tb.start_view, point_yup, height) <= 1.15
+        {
+            let v_to = pan_surface_vector(&tb.start_view, point_yup, height);
+            let dot = tb.start_surface.dot(v_to).clamp(-1.0, 1.0);
+            if dot > -0.9 {
+                let q = rotation(tb.start_surface.cross(v_to), dot.acos());
+                let drag =
+                    center_and_bearing(camera_orientation(&tb.start_view) * q, &view.center(WrapMode::Unwrapped));
+                return (drag, Some(tb));
+            }
+        }
+        (Self::trackball_drag(view, point_yup, pan_delta_yup, height), None)
+    }
+
+    /// The instantaneous planet-space rotation of a [`GlobePanMode::Trackball`]
+    /// drag at `point_yup` along unit screen direction `dir_yup` (both y up),
+    /// on the sphere `height` meters above sea level. Matches
+    /// [`Self::trackball_drag`] on the planet, across the limb, and in space.
+    #[must_use]
+    pub(crate) fn trackball_drag_rotation(
+        view: &View,
+        point_yup: &ScreenCoordinate,
+        dir_yup: &ScreenCoordinate,
+        height: f64,
+    ) -> Option<GlobeRotation> {
+        let center_rot = center_trackball_rotation(view, dir_yup, height)?;
+        let half = ScreenCoordinate::new(0.5 * dir_yup.x, 0.5 * dir_yup.y);
+        let v_minus = pan_surface_vector(view, &Point::new(point_yup.x - half.x, point_yup.y - half.y), height);
+        let v_plus = pan_surface_vector(view, &Point::new(point_yup.x + half.x, point_yup.y + half.y), height);
+        let surface_axis = v_minus.cross(v_plus);
+        let surface_rate =
+            v_minus.dot(v_plus).clamp(-1.0, 1.0).acos().min(MAX_TRACKBALL_EDGE_GAIN * center_rot.radians_per_pixel);
+        let omega_surface = surface_axis.normalize_or_zero() * surface_rate;
+        let omega_center = center_rot.axis * center_rot.radians_per_pixel;
+        let w_space = smoothstep(1.15, 1.8, silhouette_ratio(view, point_yup, height));
+        let omega = omega_surface.lerp(omega_center, w_space);
+        let rate = omega.length();
+        if rate > 1e-12 && rate.is_finite() {
+            Some(GlobeRotation { axis: omega / rate, radians_per_pixel: rate })
+        } else {
+            Some(center_rot)
+        }
+    }
+
+    /// Turns the globe camera by `angle` radians about planet-fixed `axis` (in
+    /// the surface-vector frame), carrying the bearing along.
+    #[must_use]
+    pub(crate) fn turn_camera(view: &View, axis: DVec3, angle: f64) -> CenterAndBearing {
+        center_and_bearing(camera_orientation(view) * rotation(axis, angle), &view.center(WrapMode::Unwrapped))
+    }
+
+    /// Where an animated [`GlobePanMode::Trackball`] fling of `offset` pixels
+    /// (y up) ends: turns about the axis a drag at the padded view center turns
+    /// about, short of half a turn, carrying the bearing along.
+    #[must_use]
+    pub(crate) fn fling_camera(
+        view: &View,
+        center_yup: &ScreenCoordinate,
+        offset_yup: &ScreenCoordinate,
+    ) -> CenterAndBearing {
         let lat_lng = view.center(WrapMode::Unwrapped);
-        let pixels = offset.x.hypot(offset.y);
+        let pixels = offset_yup.x.hypot(offset_yup.y);
         if pixels == 0.0 {
             return CenterAndBearing { center: lat_lng, bearing: -mln_style::math::rad2deg(view.angle()) };
         }
-        let axis =
-            pan_surface_vector(view, &Point::new(center.x - offset.x / pixels, center.y - offset.y / pixels), 0.0)
-                .cross(pan_surface_vector(view, center, 0.0));
+        let dir = ScreenCoordinate::new(offset_yup.x / pixels, offset_yup.y / pixels);
+        let axis = pan_surface_vector(view, &Point::new(center_yup.x - dir.x, center_yup.y - dir.y), 0.0)
+            .cross(pan_surface_vector(view, center_yup, 0.0));
         let degrees_per_pixel =
             360.0 / (2.0 * PI * Self::globe_radius_pixels(Projection::world_size(view.scale()), lat_lng.latitude()));
         center_and_bearing(
@@ -664,113 +935,6 @@ impl VerticalPerspectiveProjection {
                 .slerp(orientation_from_lat_lng_bearing(&to.center, to.bearing), t),
             &from.center,
         )
-    }
-
-    /// With the bearing held, as a drag holds it: the center after the one
-    /// rotation that brings the location under `point - pan_delta` back under
-    /// `point` (both y up), on the sphere `height` meters above sea level.
-    /// Within 12 degrees of the pole's edge the cursor turns a dial around the
-    /// pole, and a swing over a pole stops on it. The longitude stays unwrapped
-    /// around the current center, the latitude is not yet constrained.
-    #[must_use]
-    pub(crate) fn drag_center(
-        view: &View,
-        point: &ScreenCoordinate,
-        pan_delta: &ScreenCoordinate,
-        height: f64,
-    ) -> LatLng {
-        let center = view.center(WrapMode::Unwrapped);
-        // The bearing is the view's angle with the sign flipped.
-        let bearing = -mln_style::math::rad2deg(view.angle());
-        let swung = orientation_to_lat_lng_bearing(turned(
-            camera_orientation(view),
-            pan_surface_vector(view, &Point::new(point.x - pan_delta.x, point.y - pan_delta.y), height),
-            pan_surface_vector(view, point, height),
-        ));
-
-        // A swing over a pole turns the bearing around; with the bearing held,
-        // the center stops on that pole.
-        let latitude = if Self::difference_of_angles_degrees(bearing, swung.bearing).abs() <= 90.0 {
-            swung.latitude
-        } else if swung.latitude > 0.0 {
-            90.0
-        } else {
-            -90.0
-        };
-
-        // The swing's longitude is ill-conditioned near the pole, so within
-        // the last 12 degrees before the pole's edge the cursor turns a dial
-        // around the pole instead, blended in with a smoothstep and in full
-        // from the edge on. The sweep is taken on the screen with y down.
-        let pole_latitude = if center.latitude() >= 0.0 { 90.0 } else { -90.0 };
-        let (pole, _) = Self::lat_lng_to_screen_coordinate(
-            view,
-            &LatLng::saturating(pole_latitude, 0.0, WrapMode::Unwrapped),
-            height,
-        );
-        let rx = point.x - pole.x;
-        let ry = pole.y - point.y;
-        let ramp = (1.0 - (LATITUDE_MAX - center.latitude().abs()) / DIAL_RAMP_DEGREES).clamp(0.0, 1.0);
-        let dial = ramp * ramp * (3.0 - 2.0 * ramp);
-        let d_lng_swing = mln_style::math::wrap(swung.longitude - center.longitude() + 180.0, 0.0, 360.0) - 180.0;
-        let mut d_lng_dial = 0.0;
-        if dial > 0.0 {
-            let radius_squared = f64::max(rx * rx + ry * ry, DIAL_MIN_RADIUS_PIXELS * DIAL_MIN_RADIUS_PIXELS);
-            let d_theta = (rx * -pan_delta.y - ry * pan_delta.x) / radius_squared;
-            d_lng_dial = (if pole_latitude > 0.0 { 1.0 } else { -1.0 }) * mln_style::math::rad2deg(d_theta);
-        }
-        LatLng::saturating(
-            latitude,
-            center.longitude() + (1.0 - dial) * d_lng_swing + dial * d_lng_dial,
-            WrapMode::Unwrapped,
-        )
-    }
-
-    /// The center that puts `location`, on the sphere `height` meters above
-    /// sea level, under `point` (y up) with the bearing held, where a drag
-    /// can hold a location exactly. Elsewhere `None`, and
-    /// [`Self::drag_center`] makes the step:
-    ///
-    /// - `point` is off the planet, or in the band at its edge where the
-    ///   drag eases off;
-    /// - the center is where the cursor turns the dial around a pole;
-    /// - no center puts `location` there, or the one that does turns more
-    ///   than `DRAG_HOLD_MAX_GAIN` times as far as the cursor moves, as for
-    ///   a location near a pole or a quarter turn of longitude from the
-    ///   center.
-    ///
-    /// The planet keeps its size on screen as the center changes latitude
-    /// ([`Self::zoom_adjustment`]), so the center holds `location` at the
-    /// adjusted zoom. The longitude stays unwrapped around the current
-    /// center, the latitude is not yet constrained.
-    #[must_use]
-    pub(crate) fn drag_center_holding(
-        view: &View,
-        location: &LatLng,
-        point: &ScreenCoordinate,
-        height: f64,
-    ) -> Option<LatLng> {
-        let center = view.center(WrapMode::Unwrapped);
-        if center.latitude().abs() > LATITUDE_MAX - DIAL_RAMP_DEGREES
-            || !Self::screen_coordinate_hits_globe(view, point, height)
-            || pan_falloff(view, point, height).is_some()
-        {
-            return None;
-        }
-        let held = Self::center_for_location_at_point(view, location, point, height)?;
-        // A pixel of cursor travel turns the center 1 / (cos(latitude) *
-        // cos(longitude from the center)) times as far as it does for a
-        // location at the center.
-        let gain = mln_style::math::deg2rad(location.latitude()).cos()
-            * mln_style::math::deg2rad(location.longitude() - held.longitude()).cos();
-        if gain.abs() * DRAG_HOLD_MAX_GAIN < 1.0 {
-            return None;
-        }
-        Some(LatLng::saturating(
-            held.latitude(),
-            center.longitude() + Self::difference_of_angles_degrees(center.longitude(), held.longitude()),
-            WrapMode::Unwrapped,
-        ))
     }
 
     /// The shorter signed way around from one angle to the other, in degrees.
@@ -818,16 +982,71 @@ impl VerticalPerspectiveProjection {
     }
 }
 
-// How a drag eases off past the planet's silhouette and turns into a dial
-// around a pole.
+// How a trackball drag eases off past the planet's silhouette.
 const PAN_FALLOFF_BAND: f64 = 0.1;
-const DIAL_MIN_RADIUS_PIXELS: f64 = 20.0;
-const DIAL_RAMP_DEGREES: f64 = 12.0;
 const PAN_MAX_ANGLE: f64 = PI * 0.98;
 
-/// The most a held location may turn the center per pixel, relative to a
-/// location at the center, before the drag stops holding it exactly.
-const DRAG_HOLD_MAX_GAIN: f64 = 2.5;
+/// Maximum angular-rate multiplier near the globe's limb for trackball
+/// momentum relative to the center rate, preventing grazing-edge flicks from
+/// launching the planet wildly.
+const MAX_TRACKBALL_EDGE_GAIN: f64 = 2.5;
+
+/// Expresses a screen offset `(dx, dy)` (y down) in the camera's unrolled
+/// screen basis `(du right, dv down)`.
+fn unroll_offset(view: &View, offset: &ScreenCoordinate) -> (f64, f64) {
+    let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+    (offset.x * cos_psi - offset.y * sin_psi, offset.x * sin_psi + offset.y * cos_psi)
+}
+
+/// Ratio of camera distance to the sphere at `height` vs the sphere at
+/// `center_altitude`, clamped to `[0.1, 2.0]`. Equals `1.0` when
+/// `height == center_altitude`.
+fn sphere_height_scale(view: &View, height: f64) -> f64 {
+    let d_center = (camera_over_sphere(view, view.center_altitude()).length() - 1.0).max(1e-9);
+    let d_height = (camera_over_sphere(view, height).length() - 1.0).max(0.0);
+    (d_height / d_center).clamp(0.1, 2.0)
+}
+
+/// Ratio of the ray's angle off the planet-center line to the sphere's horizon
+/// angle (`< 1.0` on the planet, `1.0` on the silhouette, `> 1.0` in space).
+fn silhouette_ratio(view: &View, point_yup: &ScreenCoordinate, height: f64) -> f64 {
+    let origin = camera_over_sphere(view, height);
+    let distance = origin.length();
+    if distance <= 1.0 {
+        return 0.0;
+    }
+    let toward_camera = origin / distance;
+    let direction = ray_direction_from_pixel(view, point_yup, &view.inverse_globe_view_projection_matrix());
+    let c = -direction.dot(toward_camera);
+    let lateral = (direction + toward_camera * c).length();
+    let angle = lateral.atan2(c);
+    let horizon = (1.0 / distance).asin().max(1e-9);
+    angle / horizon
+}
+
+/// Instantaneous trackball rotation at the padded view center along unit
+/// screen direction `dir_yup` (y up), on the sphere `height` meters above sea
+/// level. Naturally respects bearing, pitch, roll, padding, and terrain height.
+fn center_trackball_rotation(view: &View, dir_yup: &ScreenCoordinate, height: f64) -> Option<GlobeRotation> {
+    let size = view.size();
+    let center = view.padding().center_in(size);
+    let center_yup = ScreenCoordinate::new(center.x, f64::from(size.height) - center.y);
+    let half = ScreenCoordinate::new(0.5 * dir_yup.x, 0.5 * dir_yup.y);
+    let v_minus = pan_surface_vector(view, &Point::new(center_yup.x - half.x, center_yup.y - half.y), height);
+    let v_plus = pan_surface_vector(view, &Point::new(center_yup.x + half.x, center_yup.y + half.y), height);
+    let axis = v_minus.cross(v_plus);
+    let len = axis.length();
+    if len < 1e-12 || !len.is_finite() {
+        return None;
+    }
+    let r_px = VerticalPerspectiveProjection::globe_radius_pixels(
+        Projection::world_size(view.scale()),
+        view.center(WrapMode::Unwrapped).latitude(),
+    );
+    let max_rate = (3.0 / r_px) * sphere_height_scale(view, height);
+    let rate = v_minus.dot(v_plus).clamp(-1.0, 1.0).acos().min(max_rate);
+    (rate > 1e-12 && rate.is_finite()).then_some(GlobeRotation { axis: axis / len, radians_per_pixel: rate })
+}
 
 /// The rotation by `-longitude` about x, then `-latitude` about y, then
 /// `bearing_degrees` (the view's angle with the sign flipped) about z.
@@ -997,6 +1216,7 @@ fn zoom_turning_the_planet(
     height: f64,
     factor: f64,
     interpolation_factor_horizon: f64,
+    out_weight: f64,
 ) {
     let center = state.view().center(WrapMode::Unwrapped);
     let orientation = camera_orientation(state.view());
@@ -1004,10 +1224,9 @@ fn zoom_turning_the_planet(
     let center_vector = VerticalPerspectiveProjection::surface_vector(&center);
     let exact = turned(orientation, location, pan_surface_vector(state.view(), anchor, height));
     let heuristic = turned(orientation, slerp_vec3(center_vector, location, factor), center_vector);
-    let camera = center_and_bearing(
-        exact.slerp(heuristic, interpolation_factor_horizon.powf(INTERPOLATE_TO_HEURISTIC_EXPONENT)),
-        &center,
-    );
+    let anchored = exact.slerp(heuristic, interpolation_factor_horizon.powf(INTERPOLATE_TO_HEURISTIC_EXPONENT));
+    let final_orientation = if out_weight < 1.0 { orientation.slerp(anchored, out_weight) } else { anchored };
+    let camera = center_and_bearing(final_orientation, &center);
     let constrained = state.constrained_center(&camera.center, state.view().zoom());
     let zoom =
         state.view().zoom() + VerticalPerspectiveProjection::zoom_adjustment(center.latitude(), constrained.latitude());

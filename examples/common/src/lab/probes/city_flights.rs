@@ -102,9 +102,7 @@ impl Probe for CityFlightsProbe {
             ),
             Control::slider("pitch", "Tilt", cam.pitch, 0.0, 85.0, 1.0, "°").with_live(CameraField::Pitch),
             Control::slider("bearing", "Bearing", cam.bearing, -180.0, 180.0, 1.0, "°").with_live(CameraField::Bearing),
-            Control::slider("roll", "Roll", cam.roll, -45.0, 45.0, 1.0, "°").with_live(CameraField::Roll),
             Control::slider("fov", "Field of view", cam.fov, 20.0, 70.0, 1.0, "°").with_live(CameraField::Fov),
-            Control::switch("free-bearing", "Free bearing on globe", host.free_bearing),
         ]
     }
 
@@ -148,14 +146,8 @@ impl Probe for CityFlightsProbe {
             ("bearing", ControlValue::Number(v)) => {
                 Self::jump_camera(cx, CameraOptions { bearing: Some(v), ..Default::default() });
             }
-            ("roll", ControlValue::Number(v)) => {
-                Self::jump_camera(cx, CameraOptions { roll: Some(v), ..Default::default() });
-            }
             ("fov", ControlValue::Number(v)) => {
                 Self::jump_camera(cx, CameraOptions { fov: Some(v), ..Default::default() });
-            }
-            ("free-bearing", ControlValue::Bool(on)) => {
-                cx.emit(LabEffect::SetFreeBearing(on));
             }
             _ => {}
         }

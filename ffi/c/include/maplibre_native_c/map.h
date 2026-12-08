@@ -76,6 +76,7 @@ typedef enum MLN_BINDING("kind=bitmask") mln_bound_option_field : uint32_t {
    * with MLN_BOUND_OPTION_BOUNDS.
    */
   MLN_BOUND_OPTION_UNBOUNDED = 1U << 5U,
+  MLN_BOUND_OPTION_BEARING = 1U << 6U,
 } mln_bound_option_field;
 
 /** A set of mln_bound_option_field bits. */
@@ -131,7 +132,6 @@ typedef enum MLN_BINDING(
   MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE = 1U << 1U,
   MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET = 1U << 2U,
   MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND = 1U << 3U,
-  MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING = 1U << 4U,
 } mln_map_viewport_option_field;
 
 /** A set of mln_map_viewport_option_field bits. */
@@ -712,6 +712,58 @@ typedef struct mln_lat_lng_bounds {
   mln_lat_lng northeast;
 } mln_lat_lng_bounds;
 
+/** How a map's maximum pitch behaves with camera distance. */
+typedef enum mln_max_pitch_mode : uint32_t {
+  /** Keeps `max_degrees` at all camera distances. */
+  MLN_MAX_PITCH_MODE_FIXED = 0,
+  /**
+   * Keeps `max_degrees` up to `start_distance_m`, then smoothly tapers toward
+   * 0 degrees by `end_distance_m` in log camera-to-center distance using
+   * `easing`, on both flat and globe projections.
+   */
+  MLN_MAX_PITCH_MODE_TAPERED = 1,
+} mln_max_pitch_mode;
+
+/**
+ * Maximum pitch ceiling for mln_bound_options and mln_camera_bounds.
+ *
+ * When `mode` is MLN_MAX_PITCH_MODE_FIXED, only `max_degrees` is read. When
+ * `mode` is MLN_MAX_PITCH_MODE_TAPERED, `start_distance_m` must be finite and
+ * positive, `end_distance_m` finite and at least `start_distance_m`, and
+ * `easing` a valid unit Bézier (`x1` and `x2` between 0 and 1).
+ */
+typedef struct mln_max_pitch {
+  mln_max_pitch_mode mode;
+  /** Peak pitch ceiling, in degrees. */
+  double max_degrees;
+  /** For MLN_MAX_PITCH_MODE_TAPERED: distance in meters where tapering begins.
+   */
+  double start_distance_m;
+  /** For MLN_MAX_PITCH_MODE_TAPERED: distance in meters where tapering
+   * completes. */
+  double end_distance_m;
+  /** For MLN_MAX_PITCH_MODE_TAPERED: cubic Bézier curve over log-distance
+   * progress. */
+  mln_unit_bezier easing;
+} mln_max_pitch;
+
+/** How a map constrains camera bearing. */
+typedef enum mln_bearing_limit_mode : uint32_t {
+  /** Bearing is unconstrained at all camera distances. */
+  MLN_BEARING_LIMIT_MODE_FREE = 0,
+  /** Bearing returns to north (0 degrees) once camera distance reaches
+     `distance_m`. */
+  MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND = 1,
+} mln_bearing_limit_mode;
+
+/** Bearing constraint for mln_bound_options and mln_camera_bounds. */
+typedef struct mln_bearing_limit {
+  mln_bearing_limit_mode mode;
+  /** For MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND: threshold distance in meters.
+   */
+  double distance_m;
+} mln_bearing_limit;
+
 /** Limits on the camera, for mln_map_set_bounds(). */
 typedef struct mln_bound_options {
   uint32_t size;
@@ -723,8 +775,12 @@ typedef struct mln_bound_options {
   double max_zoom MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_MAX_ZOOM");
   /** The lowest pitch, in degrees. */
   double min_pitch MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_MIN_PITCH");
-  /** The highest pitch, in degrees. */
-  double max_pitch MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_MAX_PITCH");
+  /** The highest pitch ceiling, fixed or distance-tapered. */
+  mln_max_pitch max_pitch
+    MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_MAX_PITCH");
+  /** Bearing constraint, free or north-up beyond a camera distance. */
+  mln_bearing_limit bearing
+    MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_BEARING");
 } mln_bound_options;
 
 /**
@@ -744,8 +800,10 @@ typedef struct mln_camera_bounds {
   double max_zoom;
   /** The lowest pitch, in degrees. */
   double min_pitch;
-  /** The highest pitch, in degrees. */
-  double max_pitch;
+  /** The highest pitch ceiling, fixed or distance-tapered. */
+  mln_max_pitch max_pitch;
+  /** Bearing constraint. */
+  mln_bearing_limit bearing;
 } mln_camera_bounds;
 
 /** An offline region that covers a rectangle of the map. */
@@ -1083,13 +1141,6 @@ typedef struct mln_map_viewport_options {
   bool center_clamped_to_ground MLN_BINDING(
     "mask=fields;bit=MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND"
   );
-  /**
-   * Whether drags and zooms on a globe turn the bearing to keep the planet's
-   * orientation, which lets a drag carry the camera over a pole. Off by
-   * default.
-   */
-  bool globe_free_bearing
-    MLN_BINDING("mask=fields;bit=MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING");
 } mln_map_viewport_options;
 
 /**
@@ -1102,7 +1153,6 @@ typedef struct mln_map_viewport {
   mln_constrain_mode constrain_mode;
   mln_edge_insets frustum_offset;
   bool center_clamped_to_ground;
-  bool globe_free_bearing;
 } mln_map_viewport;
 
 /**

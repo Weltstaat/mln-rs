@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ::mln_engine::camera::{
-    AnimationOptions, AxonometricMode, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate,
-    CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, NorthOrientation, ProjectionMode, TransitionEnd,
-    TransitionOutcome,
+    AnimationOptions, AxonometricMode, BearingLimit, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate,
+    CameraUpdateMode, ConstrainMode, DistanceTaper, FreeCameraOptions, GesturePhase, MaxPitch, NorthOrientation,
+    ProjectionMode, TransitionEnd, TransitionOutcome,
 };
 use ::mln_engine::tile_store::TileLodMode;
 use mln_engine::camera::constants::{MAX_ZOOM, MIN_ZOOM};
@@ -33,6 +33,7 @@ use crate::generated::abi::{
 use crate::generated::types::{
     MLN_ANIMATION_OPTION_DURATION, MLN_ANIMATION_OPTION_EASING, MLN_ANIMATION_OPTION_MAX_DURATION,
     MLN_ANIMATION_OPTION_MIN_ZOOM, MLN_ANIMATION_OPTION_TRANSITION_ID, MLN_ANIMATION_OPTION_VELOCITY,
+    MLN_BEARING_LIMIT_MODE_FREE, MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND, MLN_BOUND_OPTION_BEARING,
     MLN_BOUND_OPTION_BOUNDS, MLN_BOUND_OPTION_MAX_PITCH, MLN_BOUND_OPTION_MAX_ZOOM, MLN_BOUND_OPTION_MIN_PITCH,
     MLN_BOUND_OPTION_MIN_ZOOM, MLN_BOUND_OPTION_UNBOUNDED, MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING,
     MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH, MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_OPTION_BEARING,
@@ -47,15 +48,16 @@ use crate::generated::types::{
     MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS, MLN_MAP_TILE_OPTION_LOD_MODE, MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD,
     MLN_MAP_TILE_OPTION_LOD_SCALE, MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
     MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
-    MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
-    MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
-    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_PROJECTION_MODE_OPTION_AXONOMETRIC,
-    MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW, MLN_TILE_LOD_MODE_DEFAULT,
-    MLN_TILE_LOD_MODE_DISTANCE, mln_animation_options, mln_bound_options, mln_buffer_view, mln_camera,
-    mln_camera_delta, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
-    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_canonical_tile_id, mln_completion,
-    mln_diagnostic, mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size,
-    mln_map, mln_map_tile_options, mln_map_viewport_options, mln_projection_mode_options, mln_screen_point, mln_status,
+    MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, MLN_MAX_PITCH_MODE_FIXED,
+    MLN_MAX_PITCH_MODE_TAPERED, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT,
+    MLN_NORTH_ORIENTATION_UP, MLN_PROJECTION_MODE_OPTION_AXONOMETRIC, MLN_PROJECTION_MODE_OPTION_X_SKEW,
+    MLN_PROJECTION_MODE_OPTION_Y_SKEW, MLN_TILE_LOD_MODE_DEFAULT, MLN_TILE_LOD_MODE_DISTANCE, mln_animation_options,
+    mln_bearing_limit, mln_bound_options, mln_buffer_view, mln_camera, mln_camera_delta, mln_camera_fit_options,
+    mln_camera_fit_update, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
+    mln_camera_transition_handler, mln_camera_update, mln_canonical_tile_id, mln_completion, mln_diagnostic,
+    mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size, mln_map,
+    mln_map_tile_options, mln_map_viewport_options, mln_max_pitch, mln_projection_mode_options, mln_screen_point,
+    mln_status, mln_unit_bezier,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -351,6 +353,81 @@ fn frustum_offset(offset: mln_edge_insets) -> Result<EdgeInsets, Error> {
     Ok(EdgeInsets { top, left, bottom, right })
 }
 
+pub(crate) fn max_pitch(value: mln_max_pitch) -> Result<MaxPitch, Error> {
+    if !value.max_degrees.is_finite() {
+        return Err(Error::invalid_argument("max_pitch.max_degrees must be finite"));
+    }
+    match value.mode {
+        MLN_MAX_PITCH_MODE_FIXED => Ok(MaxPitch::Fixed(value.max_degrees)),
+        MLN_MAX_PITCH_MODE_TAPERED => {
+            if !value.start_distance_m.is_finite() || value.start_distance_m <= 0.0 {
+                return Err(Error::invalid_argument("max_pitch.start_distance_m must be finite and greater than 0"));
+            }
+            if !value.end_distance_m.is_finite() || value.end_distance_m < value.start_distance_m {
+                return Err(Error::invalid_argument(
+                    "max_pitch.end_distance_m must be finite and at least start_distance_m",
+                ));
+            }
+            let easing = abi::unit_bezier(value.easing, "max_pitch.easing")?.into();
+            Ok(MaxPitch::Tapered {
+                max: value.max_degrees,
+                taper: DistanceTaper {
+                    start_distance: value.start_distance_m,
+                    end_distance: value.end_distance_m,
+                    easing,
+                },
+            })
+        }
+        _ => Err(Error::invalid_argument("max_pitch.mode is invalid")),
+    }
+}
+
+pub(crate) fn from_max_pitch(value: MaxPitch) -> mln_max_pitch {
+    match value {
+        MaxPitch::Fixed(max) => mln_max_pitch {
+            mode: MLN_MAX_PITCH_MODE_FIXED,
+            max_degrees: max,
+            start_distance_m: 0.0,
+            end_distance_m: 0.0,
+            easing: mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 },
+        },
+        MaxPitch::Tapered { max, taper } => mln_max_pitch {
+            mode: MLN_MAX_PITCH_MODE_TAPERED,
+            max_degrees: max,
+            start_distance_m: taper.start_distance,
+            end_distance_m: taper.end_distance,
+            easing: mln_unit_bezier {
+                x1: taper.easing[0],
+                y1: taper.easing[1],
+                x2: taper.easing[2],
+                y2: taper.easing[3],
+            },
+        },
+    }
+}
+
+pub(crate) fn bearing_limit(value: mln_bearing_limit) -> Result<BearingLimit, Error> {
+    match value.mode {
+        MLN_BEARING_LIMIT_MODE_FREE => Ok(BearingLimit::Free),
+        MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND => {
+            if !value.distance_m.is_finite() || value.distance_m <= 0.0 {
+                return Err(Error::invalid_argument("bearing.distance_m must be finite and greater than 0"));
+            }
+            Ok(BearingLimit::NorthUpBeyond { distance: value.distance_m })
+        }
+        _ => Err(Error::invalid_argument("bearing.mode is invalid")),
+    }
+}
+
+pub(crate) fn from_bearing_limit(value: BearingLimit) -> mln_bearing_limit {
+    match value {
+        BearingLimit::Free => mln_bearing_limit { mode: MLN_BEARING_LIMIT_MODE_FREE, distance_m: 0.0 },
+        BearingLimit::NorthUpBeyond { distance } => {
+            mln_bearing_limit { mode: MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND, distance_m: distance }
+        }
+    }
+}
+
 fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOptions, Error> {
     let fields = Fields::new(options.fields, KNOWN_MAP_VIEWPORT_OPTION_FIELDS, "mln_map_viewport_options.fields")?;
     let invalid = |name: &str| Error::invalid_argument(format!("{name} is invalid"));
@@ -374,14 +451,7 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
         fields.get(MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, options.frustum_offset).map(frustum_offset).transpose()?;
     let center_clamped_to_ground =
         fields.get(MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND, options.center_clamped_to_ground);
-    let globe_free_bearing = fields.get(MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING, options.globe_free_bearing);
-    Ok(ViewportOptions {
-        north_orientation,
-        constrain_mode,
-        frustum_offset,
-        center_clamped_to_ground,
-        globe_free_bearing,
-    })
+    Ok(ViewportOptions { north_orientation, constrain_mode, frustum_offset, center_clamped_to_ground })
 }
 
 /// `mln_map_set_viewport_options()`.
@@ -508,6 +578,7 @@ pub(crate) unsafe extern "C" fn mln_map_apply_camera_delta(
             momentum: None,
             animation,
             phase: GesturePhase::None,
+            ..CameraDelta::default()
         };
         delta.validate().map_err(|error| Error::invalid_argument(error.to_string()))?;
         // SAFETY: the caller's contract.
@@ -848,8 +919,9 @@ fn bound_options(options: &mln_bound_options) -> Result<BoundOptions, Error> {
     let min_zoom = fields.get(MLN_BOUND_OPTION_MIN_ZOOM, options.min_zoom);
     let max_zoom = fields.get(MLN_BOUND_OPTION_MAX_ZOOM, options.max_zoom);
     let min_pitch = fields.get(MLN_BOUND_OPTION_MIN_PITCH, options.min_pitch);
-    let max_pitch = fields.get(MLN_BOUND_OPTION_MAX_PITCH, options.max_pitch);
-    if ![min_zoom, max_zoom, min_pitch, max_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
+    let max_pitch = fields.get(MLN_BOUND_OPTION_MAX_PITCH, options.max_pitch).map(max_pitch).transpose()?;
+    let bearing = fields.get(MLN_BOUND_OPTION_BEARING, options.bearing).map(bearing_limit).transpose()?;
+    if ![min_zoom, max_zoom, min_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
         return Err(Error::invalid_argument("bound numeric fields must be finite"));
     }
     if let (Some(min), Some(max)) = (min_zoom, max_zoom)
@@ -858,11 +930,11 @@ fn bound_options(options: &mln_bound_options) -> Result<BoundOptions, Error> {
         return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
     }
     if let (Some(min), Some(max)) = (min_pitch, max_pitch)
-        && min > max
+        && min > max.max()
     {
         return Err(Error::invalid_argument("min_pitch must be less than or equal to max_pitch"));
     }
-    Ok(BoundOptions { bounds, max_zoom, min_zoom, max_pitch, min_pitch })
+    Ok(BoundOptions { bounds, max_zoom, min_zoom, max_pitch, min_pitch, bearing })
 }
 
 /// `mln_map_set_bounds()`.
@@ -1160,5 +1232,41 @@ mod tests {
         options.fields = MLN_BOUND_OPTION_MIN_PITCH | MLN_BOUND_OPTION_MAX_PITCH;
         options.min_pitch = 30.0;
         assert!(bound_options(&options).unwrap_err().message().starts_with("min_pitch"));
+    }
+
+    #[test]
+    fn max_pitch_and_bearing_limit_validate_and_round_trip() {
+        let free = mln_bearing_limit { mode: MLN_BEARING_LIMIT_MODE_FREE, distance_m: -1.0 };
+        assert_eq!(bearing_limit(free).unwrap(), BearingLimit::Free);
+
+        let north_up = BearingLimit::DEFAULT_NORTH_UP;
+        assert_eq!(bearing_limit(from_bearing_limit(north_up)).unwrap(), north_up);
+        assert!(
+            bearing_limit(mln_bearing_limit { mode: MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND, distance_m: 0.0 }).is_err()
+        );
+        assert!(bearing_limit(mln_bearing_limit { mode: 99, distance_m: 1_000.0 }).is_err());
+
+        let fixed = MaxPitch::Fixed(60.0);
+        assert_eq!(max_pitch(from_max_pitch(fixed)).unwrap(), fixed);
+
+        let tapered = MaxPitch::Tapered { max: 60.0, taper: DistanceTaper::DEFAULT_PITCH };
+        assert_eq!(max_pitch(from_max_pitch(tapered)).unwrap(), tapered);
+
+        let bad_cases = [
+            mln_max_pitch { max_degrees: f64::NAN, ..from_max_pitch(fixed) },
+            mln_max_pitch { mode: 99, ..from_max_pitch(fixed) },
+            mln_max_pitch { start_distance_m: 0.0, ..from_max_pitch(tapered) },
+            mln_max_pitch {
+                end_distance_m: DistanceTaper::DEFAULT_PITCH.start_distance - 1.0,
+                ..from_max_pitch(tapered)
+            },
+            mln_max_pitch {
+                easing: mln_unit_bezier { x1: -0.1, y1: 0.0, x2: 0.5, y2: 1.0 },
+                ..from_max_pitch(tapered)
+            },
+        ];
+        for bad in bad_cases {
+            assert!(max_pitch(bad).is_err());
+        }
     }
 }

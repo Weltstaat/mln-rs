@@ -144,7 +144,7 @@ impl TransformState {
         let DVec3 { x: dx, y: dy, z: dz } = camera.forward();
 
         let (new_roll, mut new_pitch, new_bearing) = camera.orientation_angles();
-        new_pitch = mln_style::math::clamp_f64(new_pitch, self.limits.min_pitch, self.limits.max_pitch);
+        new_pitch = mln_style::math::clamp_f64(new_pitch, self.limits.min_pitch, self.max_pitch_now());
 
         // The zoom from the camera's altitude, and how far along its line of
         // sight the ground is.
@@ -258,10 +258,6 @@ impl TransformState {
         self.update(|p| p.center_clamped_to_ground = clamped);
     }
 
-    pub(crate) fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        self.update(|p| p.globe_free_bearing = free_bearing);
-    }
-
     #[cfg(test)]
     pub(crate) fn set_padding(&mut self, padding: &EdgeInsets) {
         self.update(|p| p.padding = *padding);
@@ -325,6 +321,24 @@ impl TransformState {
     #[must_use]
     pub fn limits(&self) -> &CameraLimits {
         &self.limits
+    }
+
+    /// Resting maximum pitch (in radians) at the camera's current physical
+    /// distance.
+    #[must_use]
+    pub(crate) fn max_pitch_now(&self) -> f64 {
+        if self.view.size().is_empty() {
+            self.limits.max_pitch.max().max(self.limits.min_pitch)
+        } else {
+            self.limits.max_pitch_at(self.view.camera_distance_meters())
+        }
+    }
+
+    /// Whether the map's bearing limit locks north-up at the camera's current
+    /// physical distance.
+    #[must_use]
+    pub(crate) fn is_north_up_now(&self) -> bool {
+        !self.view.size().is_empty() && self.limits.bearing.is_north_up_at(self.view.camera_distance_meters())
     }
 
     /// Sets the limits the camera moves within, clamped to what any map
@@ -925,7 +939,7 @@ impl TransformState {
         if raised == 0.0 {
             return false;
         }
-        let pitch = mln_style::math::clamp_f64(across.atan2(up), self.limits.min_pitch, self.limits.max_pitch);
+        let pitch = mln_style::math::clamp_f64(across.atan2(up), self.limits.min_pitch, self.max_pitch_now());
         let zoom = view.zoom() + (distance / raised).log2();
         let center = view.center(WrapMode::Unwrapped);
         let before = view.params().clone();

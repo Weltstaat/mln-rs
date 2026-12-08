@@ -22,10 +22,10 @@ pub use camera::{
     AnimationOptions, CameraDelta, CameraError, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
     CameraVelocity, GesturePhase, TransitionEnd, TransitionOutcome,
 };
-pub use camera_limits::{CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW};
+pub use camera_limits::{BearingLimit, CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW, MaxPitch};
 pub use camera_momentum::{
-    AnchoredMomentum, CameraMomentum, InvalidMomentum, MomentumDecay, MomentumDecayModel, MomentumEasing,
-    MomentumGlide, MomentumSnap,
+    AnchoredMomentum, AxisElasticity, CameraElasticity, CameraMomentum, InvalidMomentum, MomentumDecay,
+    MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap,
 };
 pub use elevation::Elevation;
 pub use frame_projection::{ClipDepthRange, FrameProjection};
@@ -33,7 +33,7 @@ pub use frame_projection::{ClipDepthRange, FrameProjection};
 pub(crate) use ground::GroundHit;
 pub use map_projection::MapProjection;
 pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
-pub use mode::ConstrainMode;
+pub use mode::{ConstrainMode, DistanceTaper, GlobePanMode};
 pub use projection_mode::{AxonometricMode, ProjectionMode};
 mod camera_pose;
 pub mod constants;

@@ -763,9 +763,28 @@ async function run({
         case "resetNorth":
           map.reset_north();
           break;
-        case "globeFreeBearing":
-          map.set_globe_free_bearing(data.on);
-          syncLab();
+        case "globePanMode":
+          map.set_globe_pan_mode(data.mode);
+          break;
+        case "northUp":
+          map.set_north_up(
+            data.enabled,
+            data.distanceKm * 1000,
+            data.durationMs,
+          );
+          break;
+        case "flattenPitch":
+          map.set_flatten_pitch(
+            data.enabled,
+            data.startKm * 1000,
+            data.endKm * 1000,
+          );
+          break;
+        case "roll":
+          map.set_roll(data.roll);
+          break;
+        case "maxPitch":
+          map.set_max_pitch(data.maxPitch);
           break;
         case "projection":
           map.set_projection(data.projection ?? undefined);

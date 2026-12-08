@@ -21,8 +21,12 @@ pub(crate) struct Settings {
     pub network: Network,
     /// Don't keep what the map loads in the cache database.
     pub cache_disabled: bool,
-    /// Drags and zooms on the globe turn the bearing with the planet.
-    pub free_bearing: bool,
+    /// How pan, fling, and anchored zoom gestures move the camera on the globe.
+    pub globe_pan_mode: mln_engine::camera::GlobePanMode,
+    /// Return bearing to north past a camera distance threshold.
+    pub bearing_limit: mln_engine::camera::BearingLimit,
+    /// Flatten max pitch toward 0° when pulling away from the surface.
+    pub flatten_pitch: Option<mln_engine::camera::DistanceTaper>,
 }
 
 impl Default for Settings {
@@ -36,11 +40,12 @@ impl Default for Settings {
             pitch: 0.0,
             roll: 0.0,
             fov: mln_style::math::rad2deg(DEFAULT_FOV),
-            // Past the map's default of 60°, to look across terrain.
-            max_pitch: 85.0,
+            max_pitch: 60.0,
             network: Network::Online,
             cache_disabled: false,
-            free_bearing: false,
+            globe_pan_mode: mln_engine::camera::GlobePanMode::Turntable,
+            bearing_limit: mln_engine::camera::BearingLimit::Free,
+            flatten_pitch: None,
         }
     }
 }

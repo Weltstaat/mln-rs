@@ -1194,17 +1194,6 @@ impl Map {
         self.forward_camera_events();
     }
 
-    /// Sets whether drags and zooms on the globe turn the bearing
-    /// ([`Viewport::globe_free_bearing`]), as
-    /// [`set_viewport`](Self::set_viewport) does.
-    #[cfg(test)]
-    pub(crate) fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        if free_bearing != self.transform.is_globe_free_bearing() {
-            self.transform.set_globe_free_bearing(free_bearing);
-            self.changed();
-        }
-    }
-
     /// Samples the camera's animations at the host's frame time, from now on,
     /// and starts new ones from it: call it at the start of each frame with
     /// `Instant::now()`, before rendering. A stale frame time counts as
@@ -1390,7 +1379,8 @@ impl Map {
             min_zoom: options.min_zoom.unwrap_or(current.min_zoom),
             max_zoom: options.max_zoom.unwrap_or(current.max_zoom),
             min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
-            max_pitch: options.max_pitch.map_or(current.max_pitch, mln_style::math::deg2rad),
+            max_pitch: options.max_pitch.map_or(current.max_pitch, |max| max.map(mln_style::math::deg2rad)),
+            bearing: options.bearing.unwrap_or(current.bearing),
         };
         self.transform.set_limits(limits)?;
         if *options != BoundOptions::default() {
@@ -1418,13 +1408,20 @@ impl Map {
             change_camera = true;
             camera_options.zoom = Some(limits.max_zoom);
         }
-        if options.max_pitch.is_some() && view.pitch() > limits.max_pitch {
-            change_camera = true;
-            camera_options.pitch = Some(mln_style::math::rad2deg(limits.max_pitch));
+        if options.max_pitch.is_some() {
+            let max_pitch = state.max_pitch_now();
+            if view.pitch() > max_pitch {
+                change_camera = true;
+                camera_options.pitch = Some(mln_style::math::rad2deg(max_pitch));
+            }
         }
         if options.min_pitch.is_some() && view.pitch() < limits.min_pitch {
             change_camera = true;
             camera_options.pitch = Some(mln_style::math::rad2deg(limits.min_pitch));
+        }
+        if options.bearing.is_some() && state.is_north_up_now() && view.angle().abs() > 1e-4 {
+            change_camera = true;
+            camera_options.bearing = Some(0.0);
         }
 
         if change_camera {
@@ -1452,9 +1449,6 @@ impl Map {
         }
         if viewport.center_clamped_to_ground != self.center_clamped_to_ground() {
             self.transform.set_center_clamped_to_ground(viewport.center_clamped_to_ground);
-        }
-        if viewport.globe_free_bearing != self.transform.is_globe_free_bearing() {
-            self.transform.set_globe_free_bearing(viewport.globe_free_bearing);
         }
         self.on_update();
     }
@@ -1694,7 +1688,8 @@ impl Map {
                 min_zoom: state.min_zoom(),
                 max_zoom: state.limits().max_zoom,
                 min_pitch: mln_style::math::rad2deg(state.limits().min_pitch),
-                max_pitch: mln_style::math::rad2deg(state.limits().max_pitch),
+                max_pitch: state.limits().max_pitch.map(mln_style::math::rad2deg),
+                bearing: state.limits().bearing,
             },
             free_camera: FreeCamera {
                 position: free_camera.position.unwrap_or_default(),

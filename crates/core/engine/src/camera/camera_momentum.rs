@@ -187,6 +187,85 @@ impl MomentumSnap {
     }
 }
 
+/// How an interactive gesture yields elastically past an axis limit and
+/// springs back on release (or when zooming across a distance-gated limit).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxisElasticity {
+    /// Asymptotic overshoot past the limit (in degrees for bearing and pitch).
+    pub overshoot: f64,
+    /// Overscroll resistance in `[0.0, 1.0)` — higher values feel stiffer
+    /// (initial yield slope is `1.0 - resistance`, so `0.0` yields 1:1 up to
+    /// `overshoot` and values approaching `1.0` resist strongly).
+    pub resistance: f64,
+    /// Duration of the spring-back ease onto the limit. `Duration::ZERO` snaps
+    /// immediately.
+    pub duration: Duration,
+    /// Control points `[x1, y1, x2, y2]` of the cubic Bézier easing curve for
+    /// the spring-back (`x1` and `x2` in `0.0..=1.0`).
+    pub easing: [f64; 4],
+}
+
+impl AxisElasticity {
+    /// Standard CSS `ease` curve (`[0.25, 0.1, 0.25, 1.0]`): enters smoothly
+    /// and glides gently onto the limit.
+    pub const EASE: [f64; 4] = [0.25, 0.1, 0.25, 1.0];
+
+    /// Default bearing elasticity: yields up to 15° past north-up with firm
+    /// resistance (`0.65`) and springs back over 350 ms.
+    pub const BEARING: Self =
+        Self { overshoot: 15.0, resistance: 0.65, duration: Duration::from_millis(350), easing: Self::EASE };
+
+    /// Default pitch elasticity: yields up to 10° past the pitch ceiling with
+    /// firm resistance (`0.70`) and springs back over 300 ms.
+    pub const PITCH: Self =
+        Self { overshoot: 10.0, resistance: 0.70, duration: Duration::from_millis(300), easing: Self::EASE };
+
+    /// Default zoom elasticity: 0.5 zoom levels with firm resistance (`0.65`)
+    /// over 300 ms.
+    pub const ZOOM: Self =
+        Self { overshoot: 0.5, resistance: 0.65, duration: Duration::from_millis(300), easing: Self::EASE };
+
+    /// Checks that overshoot is non-negative and finite, resistance is in
+    /// `[0, 1)`, and easing control points are finite with `x1`/`x2` in `[0, 1]`.
+    pub fn validate(&self) -> Result<(), InvalidMomentum> {
+        if self.overshoot.is_finite()
+            && self.overshoot >= 0.0
+            && self.resistance.is_finite()
+            && self.resistance >= 0.0
+            && self.resistance < 1.0
+            && self.easing.iter().all(|v| v.is_finite())
+            && (0.0..=1.0).contains(&self.easing[0])
+            && (0.0..=1.0).contains(&self.easing[2])
+        {
+            Ok(())
+        } else {
+            Err(InvalidMomentum(
+                "axis elasticity needs a non-negative finite overshoot, resistance in [0, 1), and a valid cubic bezier",
+            ))
+        }
+    }
+}
+
+/// Per-axis elastic overscroll and spring-back settings carried by a
+/// [`CameraDelta`](crate::camera::CameraDelta).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraElasticity {
+    pub bearing: Option<AxisElasticity>,
+    pub pitch: Option<AxisElasticity>,
+}
+
+impl CameraElasticity {
+    pub fn validate(&self) -> Result<(), InvalidMomentum> {
+        if let Some(bearing) = &self.bearing {
+            bearing.validate()?;
+        }
+        if let Some(pitch) = &self.pitch {
+            pitch.validate()?;
+        }
+        Ok(())
+    }
+}
+
 /// How one part glides after release: from `velocity`, per second, by
 /// `decay`. A pan's decay applies to its speed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,6 +302,9 @@ pub struct AnchoredMomentum {
 pub struct CameraMomentum {
     /// Without one, the pan stops where the gesture leaves it.
     pub(crate) pan: Option<MomentumGlide<ScreenCoordinate>>,
+    /// The screen point the pan held at release (pointer position or pinch
+    /// midpoint); without one, pan glides around the padded view center.
+    pub(crate) pan_anchor: Option<ScreenCoordinate>,
     pub(crate) zoom: AnchoredMomentum,
     pub(crate) bearing: AnchoredMomentum,
     pub(crate) pitch: AnchoredMomentum,

@@ -104,33 +104,19 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     &viewport.frustum_offset, &snapshot.view.viewport.frustum_offset,
     sizeof(viewport.frustum_offset)
   );
-  // The clamp is on and the free bearing off by default, so the first pass
-  // flips each. Each changes only with its bit, and the frustum offset stays.
+  // The clamp defaults to on; toggle it while keeping the frustum offset.
   TEST_ASSERT_TRUE(snapshot.view.viewport.center_clamped_to_ground);
-  TEST_ASSERT_FALSE(snapshot.view.viewport.globe_free_bearing);
   for (size_t pass = 0; pass < 2; pass += 1) {
     const bool clamped = pass != 0;
     mln_map_viewport_options flags = {
       .size = sizeof(mln_map_viewport_options),
       .fields = MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
       .center_clamped_to_ground = clamped,
-      .globe_free_bearing = true,
     };
     COMMIT(
       "center clamped to ground",
       mln_map_set_viewport_options(map, &flags, &completion.descriptor, NULL)
     );
-    TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
-    TEST_ASSERT_EQUAL(pass != 0, snapshot.view.viewport.globe_free_bearing);
-    // The map draws Mercator, so the setting changes only the snapshot.
-    flags.fields = MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING;
-    flags.center_clamped_to_ground = !clamped;
-    flags.globe_free_bearing = pass == 0;
-    COMMIT(
-      "globe free bearing",
-      mln_map_set_viewport_options(map, &flags, &completion.descriptor, NULL)
-    );
-    TEST_ASSERT_EQUAL(pass == 0, snapshot.view.viewport.globe_free_bearing);
     TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
     TEST_ASSERT_FALSE(snapshot.globe_rendering);
     TEST_ASSERT_EQUAL_MEMORY(
@@ -230,19 +216,38 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
 
   mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
   bounds.fields = MLN_BOUND_OPTION_MIN_ZOOM | MLN_BOUND_OPTION_MAX_ZOOM |
-                  MLN_BOUND_OPTION_MIN_PITCH | MLN_BOUND_OPTION_MAX_PITCH;
+                  MLN_BOUND_OPTION_MIN_PITCH | MLN_BOUND_OPTION_MAX_PITCH |
+                  MLN_BOUND_OPTION_BEARING;
   bounds.min_zoom = 2.0;
   bounds.max_zoom = 15.0;
   bounds.min_pitch = 10.0;
-  bounds.max_pitch = 45.0;
+  bounds.max_pitch = (mln_max_pitch){
+    .mode = MLN_MAX_PITCH_MODE_TAPERED,
+    .max_degrees = 45.0,
+    .start_distance_m = 50000.0,
+    .end_distance_m = 2000000.0,
+    .easing = {.x1 = 0.42, .y1 = 0.0, .x2 = 0.58, .y2 = 1.0},
+  };
+  bounds.bearing = (mln_bearing_limit){
+    .mode = MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND,
+    .distance_m = 2000000.0,
+  };
   COMMIT(
-    "zoom and pitch limits",
+    "zoom, pitch, and bearing limits",
     mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL_DOUBLE(2.0, snapshot.bounds.min_zoom);
   TEST_ASSERT_EQUAL_DOUBLE(15.0, snapshot.bounds.max_zoom);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 10.0, snapshot.bounds.min_pitch);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.bounds.max_pitch);
+  TEST_ASSERT_EQUAL(MLN_MAX_PITCH_MODE_TAPERED, snapshot.bounds.max_pitch.mode);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.bounds.max_pitch.max_degrees);
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 2000000.0, snapshot.bounds.max_pitch.end_distance_m
+  );
+  TEST_ASSERT_EQUAL(
+    MLN_BEARING_LIMIT_MODE_NORTH_UP_BEYOND, snapshot.bounds.bearing.mode
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 2000000.0, snapshot.bounds.bearing.distance_m);
   bounds.fields = MLN_BOUND_OPTION_BOUNDS;
   bounds.bounds = (mln_lat_lng_bounds){{-45.0, -120.0}, {45.0, 120.0}};
   COMMIT(

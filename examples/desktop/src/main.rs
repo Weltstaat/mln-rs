@@ -93,7 +93,9 @@ const USAGE: &str = "  mln-desktop {OPTIONS}
       --readback=[file.png]             Write the map once it is idle
       --quit-after=[seconds]            Close the window after this time
       --gesture-test                    Replay scripted input, log the camera, quit
-      --free-bearing                    Let drags and zooms on the globe turn the bearing
+      --trackball                       Use free 3D trackball panning on the globe
+      --north-up-at-low-zoom            Unwind bearing toward north when zoomed out on the globe
+      --flatten-pitch-at-low-zoom       Flatten max pitch toward 0° when zoomed out on the globe
       --no-system-fonts                Don't fall back to system fonts for complex scripts and CJK
 ";
 
@@ -122,7 +124,9 @@ pub(crate) struct Args {
     pub(crate) readback: Option<String>,
     pub(crate) quit_after: Option<f64>,
     pub(crate) gesture_test: bool,
-    pub(crate) free_bearing: bool,
+    pub(crate) trackball: bool,
+    pub(crate) north_up_at_low_zoom: bool,
+    pub(crate) flatten_pitch_at_low_zoom: bool,
     pub(crate) no_system_fonts: bool,
     /// `None` renders on the device that the library picks.
     pub(crate) backend: Option<backend::Kind>,
@@ -195,7 +199,9 @@ fn parse_args() -> Result<Args, String> {
             "readback" => args.readback = Some(value(&name)?),
             "quit-after" => args.quit_after = Some(number(value(&name)?, &name)?),
             "gesture-test" => args.gesture_test = true,
-            "free-bearing" => args.free_bearing = true,
+            "trackball" => args.trackball = true,
+            "north-up-at-low-zoom" => args.north_up_at_low_zoom = true,
+            "flatten-pitch-at-low-zoom" => args.flatten_pitch_at_low_zoom = true,
             "no-system-fonts" => args.no_system_fonts = true,
             "backend" => args.backend = Some(backend::Kind::parse(&value(&name)?)?),
             _ => return Err(format!("Flag could not be matched: {name}")),
@@ -225,7 +231,17 @@ fn main() {
     let mut settings = Settings {
         network: args.network,
         cache_disabled: args.disable_cache,
-        free_bearing: args.free_bearing,
+        globe_pan_mode: if args.trackball {
+            mln_engine::camera::GlobePanMode::Trackball
+        } else {
+            mln_engine::camera::GlobePanMode::Turntable
+        },
+        bearing_limit: if args.north_up_at_low_zoom {
+            mln_engine::camera::BearingLimit::DEFAULT_NORTH_UP
+        } else {
+            mln_engine::camera::BearingLimit::Free
+        },
+        flatten_pitch: args.flatten_pitch_at_low_zoom.then_some(mln_engine::camera::DistanceTaper::DEFAULT_PITCH),
         ..Default::default()
     };
     for (value, field) in [

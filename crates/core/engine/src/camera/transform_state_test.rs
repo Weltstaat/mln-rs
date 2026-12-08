@@ -172,7 +172,7 @@ fn numbers_out_of_range_do_not_panic() {
             let _ = s.set_limits(CameraLimits { min_pitch: v, ..*s.limits() });
         }),
         ("max pitch", |s, v| {
-            let _ = s.set_limits(CameraLimits { max_pitch: v, ..*s.limits() });
+            let _ = s.set_limits(CameraLimits { max_pitch: crate::camera::MaxPitch::Fixed(v), ..*s.limits() });
         }),
         ("center altitude", |s, v| s.set_center_altitude(v)),
         ("zoom", |s, v| s.set_lat_lng_zoom(&LatLng::new(10.0, 10.0).unwrap(), v)),
@@ -245,10 +245,10 @@ fn limits_apply_as_a_whole() {
     assert!(state.set_limits(crossed_past_the_range).is_err());
     assert_eq!(raised, *state.limits());
     // Out of the range any map allows, they are clamped to it.
-    let wide = CameraLimits { min_zoom: -3.0, max_pitch: 4.0, ..*state.limits() };
+    let wide = CameraLimits { min_zoom: -3.0, max_pitch: crate::camera::MaxPitch::Fixed(4.0), ..*state.limits() };
     state.set_limits(wide).unwrap();
     assert_eq!(0.0, state.limits().min_zoom);
-    assert_eq!(crate::camera::constants::PITCH_MAX, state.limits().max_pitch);
+    assert_eq!(crate::camera::MaxPitch::Fixed(crate::camera::constants::PITCH_MAX), state.limits().max_pitch);
 }
 
 #[test]
@@ -896,7 +896,12 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
     use mln_style::geo::WrapMode;
 
     let mut state = pitched(70.0);
-    state.set_limits(CameraLimits { max_pitch: crate::camera::constants::PITCH_MAX, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::MaxPitch::Fixed(crate::camera::constants::PITCH_MAX),
+            ..*state.limits()
+        })
+        .unwrap();
     state.set_angle(0.5);
     state.set_roll(0.1);
     state.set_center_altitude(1000.0);
@@ -935,7 +940,12 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
 #[test]
 fn an_eye_raised_level_with_the_center_looks_level() {
     let mut state = pitched(95.0);
-    state.set_limits(CameraLimits { max_pitch: crate::camera::constants::PITCH_MAX, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::MaxPitch::Fixed(crate::camera::constants::PITCH_MAX),
+            ..*state.limits()
+        })
+        .unwrap();
     state.set_pitch(mln_style::math::deg2rad(95.0));
     let eye = state.view().eye_position();
     assert!(eye.z < 0.0, "{eye}");
@@ -1050,7 +1060,12 @@ fn on_globe(pitch: f64, bearing: f64, center_altitude: f64) -> TransformState {
     }
     .to_state()
     .unwrap();
-    state.set_limits(CameraLimits { max_pitch: crate::camera::constants::PITCH_MAX, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::MaxPitch::Fixed(crate::camera::constants::PITCH_MAX),
+            ..*state.limits()
+        })
+        .unwrap();
     assert!(state.view().is_globe());
     state
 }

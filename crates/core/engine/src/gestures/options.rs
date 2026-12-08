@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::camera::{InvalidMomentum, MomentumDecay, MomentumSnap};
+use crate::camera::{AxisElasticity, GlobePanMode, InvalidMomentum, MomentumDecay, MomentumSnap};
 
 /// Values every `spacing` from `offset`, in the part's unit, that report a
 /// [`GestureEvent::Notch`](crate::gestures::GestureEvent::Notch) as a gesture moves the
@@ -43,6 +43,8 @@ pub struct PanOptions {
     /// How a release glides; without it, the pan stops where the gesture
     /// leaves it.
     pub momentum: Option<MomentumDecay>,
+    /// How pan, fling, and anchored zoom gestures move the camera on a globe.
+    pub globe_mode: GlobePanMode,
 }
 
 /// How gestures move the zoom, the bearing or the pitch.
@@ -56,6 +58,9 @@ pub struct AxisOptions {
     /// Where the part settles once its glide ends, after a gesture that
     /// changed it.
     pub snap: Option<MomentumSnap>,
+    /// How interactive gestures yield elastically past a camera limit and
+    /// spring back on release (or when zooming across a distance-gated limit).
+    pub elasticity: Option<AxisElasticity>,
     /// Where the part reports notches while the recognizer's gestures, their
     /// glides and their snaps move it. Several notches at one value report
     /// one event, with the kind of the first in the list.
@@ -86,17 +91,26 @@ pub struct GestureAxes {
 
 impl Default for GestureAxes {
     fn default() -> Self {
-        let axis = |momentum: MomentumDecay, snap: Option<MomentumSnap>, notches: Vec<Notch>| AxisOptions {
+        let axis = |momentum: MomentumDecay,
+                    snap: Option<MomentumSnap>,
+                    elasticity: Option<AxisElasticity>,
+                    notches: Vec<Notch>| AxisOptions {
             enabled: true,
             momentum: Some(momentum),
             snap,
+            elasticity,
             notches,
         };
         GestureAxes {
-            pan: PanOptions { enabled: true, momentum: Some(MomentumDecay::PAN) },
-            zoom: axis(MomentumDecay::ZOOM, None, Vec::new()),
-            bearing: axis(MomentumDecay::BEARING, Some(MomentumSnap::BEARING), vec![Notch::NORTH]),
-            pitch: axis(MomentumDecay::PITCH, None, Vec::new()),
+            pan: PanOptions { enabled: true, momentum: Some(MomentumDecay::PAN), globe_mode: GlobePanMode::Turntable },
+            zoom: axis(MomentumDecay::ZOOM, None, None, Vec::new()),
+            bearing: axis(
+                MomentumDecay::BEARING,
+                Some(MomentumSnap::BEARING),
+                Some(AxisElasticity::BEARING),
+                vec![Notch::NORTH],
+            ),
+            pitch: axis(MomentumDecay::PITCH, None, Some(AxisElasticity::PITCH), Vec::new()),
         }
     }
 }
@@ -315,6 +329,8 @@ pub enum InvalidGestureOptions {
     Momentum(&'static str, InvalidMomentum),
     #[error("the snap of {0}: {1}")]
     Snap(&'static str, InvalidMomentum),
+    #[error("the elasticity of {0}: {1}")]
+    Elasticity(&'static str, InvalidMomentum),
     #[error("a notch of {0} needs a positive spacing and a finite offset")]
     Notch(&'static str),
     #[error("gesture rates and tap zoom levels must be finite")]
@@ -371,6 +387,9 @@ impl GestureOptions {
             momentum(name, part.momentum)?;
             if let Some(snap) = part.snap {
                 snap.validate().map_err(|error| InvalidGestureOptions::Snap(name, error))?;
+            }
+            if let Some(elasticity) = part.elasticity {
+                elasticity.validate().map_err(|error| InvalidGestureOptions::Elasticity(name, error))?;
             }
             let valid = |notch: &Notch| notch.spacing.is_finite() && notch.spacing > 0.0 && notch.offset.is_finite();
             if !part.notches.iter().all(valid) {

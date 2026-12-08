@@ -3,20 +3,22 @@
 use std::f64::consts::PI;
 use std::time::Duration;
 
+use glam::DVec3;
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
 use super::anchor::sees_plane;
-use super::transition::Transition;
-use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, nanos_from_secs};
+use super::transition::{Transition, apply_pitch_limit};
+use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, flip_y, nanos_from_secs};
 use crate::camera::{
-    AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, CameraVelocity, MomentumDecay,
-    MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
+    AnchoredMomentum, AnimationOptions, AxisElasticity, CameraMomentum, CameraOptions, CameraVelocity, GlobePanMode,
+    MomentumDecay, MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
     VerticalPerspectiveProjection,
 };
 use crate::geo::ScreenCoordinate;
+use crate::geo::projection::Projection;
 use crate::log_target;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
@@ -175,12 +177,27 @@ fn scalar_momentum(momentum: &CameraMomentum, part: usize) -> &AnchoredMomentum 
     }
 }
 
+/// Planet-fixed axis turn for [`GlobePanMode::Trackball`] pan momentum.
+#[derive(Clone, Copy)]
+struct GlobeTurn {
+    axis: DVec3,
+    radians_per_pixel: f64,
+    release_radius: f64,
+}
+
 /// A momentum under way.
 pub(super) struct MomentumState {
     options: CameraMomentum,
     /// The pan's distance, with its direction.
     pan_total: ScreenCoordinate,
     pan: MomentumPart,
+    /// Single-axis turn planned at release for [`GlobePanMode::Trackball`] pan
+    /// momentum on the full globe.
+    globe_turn: Option<GlobeTurn>,
+    /// Globe pan mode active for this gesture's momentum.
+    globe_pan_mode: GlobePanMode,
+    /// Bearing elasticity used if zoom momentum crosses `BearingLimit::NorthUpBeyond`.
+    bearing_elasticity: Option<AxisElasticity>,
     /// The zoom, bearing and pitch parts, and each one's signed distance.
     scalars: [MomentumPart; 3],
     scalar_totals: [f64; 3],
@@ -276,7 +293,7 @@ impl Transform {
     ) -> super::CameraCommandId {
         self.command(|transform| {
             transform.with_source(CameraChangeSource::Momentum, |transform| {
-                transform.start_momentum_now(options, animation, None);
+                transform.start_momentum_now(options, animation, None, GlobePanMode::Turntable, None);
             });
         })
     }
@@ -288,6 +305,8 @@ impl Transform {
         options: &CameraMomentum,
         animation: &AnimationOptions,
         gesture: Option<u64>,
+        globe_pan_mode: GlobePanMode,
+        bearing_elasticity: Option<AxisElasticity>,
     ) {
         let momentum_change = |mode: CameraChangeMode, parts: CameraParts| CameraChange {
             mode,
@@ -298,6 +317,9 @@ impl Transform {
             options: *options,
             pan_total: ScreenCoordinate::new(0.0, 0.0),
             pan: MomentumPart::default(),
+            globe_turn: None,
+            globe_pan_mode,
+            bearing_elasticity,
             scalars: [MomentumPart::default(); 3],
             scalar_totals: [0.0; 3],
             replaced: false,
@@ -310,8 +332,34 @@ impl Transform {
         let mut settling_parts = CameraParts::default();
         let mut motion = Duration::ZERO;
         if let Some((glide, total)) = options.pan.as_ref().and_then(GlidePlan::pan) {
-            momentum.pan = MomentumPart { fields: CENTER, glide, moving: true, ..Default::default() };
-            moving |= CENTER;
+            let trackball_turn = (self.globe_on_screen()
+                && self.view().projection_transition() >= 1.0 - 1e-6
+                && globe_pan_mode == GlobePanMode::Trackball)
+                .then(|| {
+                    let view = self.view();
+                    let speed = total.x.hypot(total.y);
+                    if speed <= 0.0 {
+                        return None;
+                    }
+                    let anchor_ydown = options.pan_anchor.unwrap_or_else(|| view.padding().center_in(view.size()));
+                    let height = options
+                        .pan_anchor
+                        .map_or_else(|| view.center_altitude(), |anchor| self.anchor_height(&anchor, &anchor));
+                    let anchor_yup = flip_y(view, &anchor_ydown);
+                    let dir_yup = ScreenCoordinate::new(total.x / speed, -total.y / speed);
+                    let rot =
+                        VerticalPerspectiveProjection::trackball_drag_rotation(view, &anchor_yup, &dir_yup, height)?;
+                    let release_radius = VerticalPerspectiveProjection::globe_radius_pixels(
+                        Projection::world_size(view.scale()),
+                        view.center(WrapMode::Unwrapped).latitude(),
+                    );
+                    Some(GlobeTurn { axis: rot.axis, radians_per_pixel: rot.radians_per_pixel, release_radius })
+                })
+                .flatten();
+            let pan_fields = if trackball_turn.is_some() { CENTER | BEARING } else { CENTER };
+            momentum.pan = MomentumPart { fields: pan_fields, glide, moving: true, ..Default::default() };
+            momentum.globe_turn = trackball_turn;
+            moving |= pan_fields;
             moving_parts.pan = true;
             motion = glide.duration;
             momentum.pan_total = total;
@@ -367,7 +415,13 @@ impl Transform {
                     let Some(snap) = part.snap.filter(|_| part.snap_pending) else { continue };
                     part.snap_pending = false;
                     let delta = snap_delta(momentum_value(&self.state, i), &snap, i == MOMENTUM_BEARING);
-                    self.step_scalar(i, delta, momentum.anchor(i));
+                    self.step_scalar(
+                        i,
+                        delta,
+                        momentum.anchor(i),
+                        momentum.globe_pan_mode,
+                        momentum.bearing_elasticity,
+                    );
                 }
                 self.keep_clear_of_ground();
             }
@@ -422,11 +476,18 @@ impl Transform {
     }
 
     /// Steps the zoom, bearing or pitch part of a momentum.
-    fn step_scalar(&mut self, part: usize, amount: f64, anchor: Option<ScreenCoordinate>) -> bool {
+    fn step_scalar(
+        &mut self,
+        part: usize,
+        amount: f64,
+        anchor: Option<ScreenCoordinate>,
+        globe_pan_mode: GlobePanMode,
+        bearing_elasticity: Option<AxisElasticity>,
+    ) -> bool {
         match part {
-            MOMENTUM_ZOOM => self.step_zoom(amount, anchor),
+            MOMENTUM_ZOOM => self.step_zoom(amount, anchor, globe_pan_mode, bearing_elasticity),
             MOMENTUM_BEARING => {
-                self.step_bearing(amount, anchor);
+                self.step_bearing(amount, anchor, bearing_elasticity);
                 true
             }
             _ => self.step_pitch(amount, anchor),
@@ -454,11 +515,22 @@ impl Transform {
             }
             fraction
         };
+        let globe_pan_mode = momentum.globe_pan_mode;
+        let bearing_elasticity = momentum.bearing_elasticity;
         // A part that bounds or limits hold in place stops.
         let fraction = advance(&mut momentum.pan);
         if fraction != 0.0 {
-            let total = momentum.pan_total;
-            if !self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction)) {
+            let moved = if let Some(turn) = momentum.globe_turn
+                && self.globe_on_screen()
+                && self.view().projection_transition() >= 1.0 - 1e-6
+                && globe_pan_mode == GlobePanMode::Trackball
+            {
+                self.step_globe_turn(&turn, momentum.pan.glide.distance * fraction)
+            } else {
+                let total = momentum.pan_total;
+                self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction), globe_pan_mode)
+            };
+            if !moved {
                 momentum.pan.moving = false;
             }
         }
@@ -467,7 +539,7 @@ impl Transform {
             let total = momentum.scalar_totals[i];
             let part = &mut momentum.scalars[i];
             let fraction = advance(part);
-            if fraction != 0.0 && !self.step_scalar(i, total * fraction, anchor) {
+            if fraction != 0.0 && !self.step_scalar(i, total * fraction, anchor, globe_pan_mode, bearing_elasticity) {
                 part.moving = false;
             }
             // The part settles once it stops moving, which can be before its
@@ -501,7 +573,8 @@ impl Transform {
                 let eased = if t >= 1.0 { 1.0 } else { DEFAULT_TRANSITION_EASE.solve(t, 0.001) };
                 let fraction = eased - part.snap_applied;
                 part.snap_applied = eased;
-                let moved = fraction == 0.0 || self.step_scalar(i, delta * fraction, anchor);
+                let moved = fraction == 0.0
+                    || self.step_scalar(i, delta * fraction, anchor, globe_pan_mode, bearing_elasticity);
                 if t >= 1.0 || !moved {
                     part.snap_delta = None;
                 }
@@ -533,13 +606,33 @@ impl Transform {
         }
     }
 
+    /// Like [`Self::momentum_anchor`], but conditions globe anchors for
+    /// bearing/pitch pivoting so rim momentum turns calmly around the center.
+    fn pivot_momentum_anchor(&self, anchor: Option<ScreenCoordinate>) -> Option<(ScreenCoordinate, LatLng, f64)> {
+        let anchor = anchor?;
+        let height = self.anchor_height(&anchor, &anchor);
+        let point = ScreenCoordinate::new(anchor.x, f64::from(self.state.view().size().height) - anchor.y);
+        let point = if self.state.view().is_globe() {
+            VerticalPerspectiveProjection::conditioned_pivot_anchor(self.state.view(), &point, height)?
+        } else {
+            point
+        };
+        match self.state.view().screen_coordinate_to_lat_lng_at(&point, height, WrapMode::Unwrapped) {
+            Ok(lat_lng) => Some((point, lat_lng, height)),
+            Err(e) => {
+                tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring a momentum anchor that has no location");
+                None
+            }
+        }
+    }
+
     /// Moves the center so that `lat_lng`, on the plane at the height the
     /// anchor holds it on, is at `point` again; on a Mercator view, where the
     /// camera can hold it there (see `Transform::hold_anchor`), and the step
     /// moves around the view's center elsewhere.
     fn hold_momentum_anchor(&mut self, anchor: Option<(ScreenCoordinate, LatLng, f64)>) {
         let Some((point, lat_lng, height)) = anchor else { return };
-        if !self.view().is_globe() && !sees_plane(self.view(), &point, height) {
+        if !sees_plane(self.view(), &point, height) {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(&lat_lng, &point, height) {
@@ -550,7 +643,7 @@ impl Transform {
     // Momentum steps, applied to the state as it stands. Each returns whether
     // it moved the camera, which bounds and limits can prevent.
 
-    fn step_pan(&mut self, offset: ScreenCoordinate) -> bool {
+    fn step_pan(&mut self, offset: ScreenCoordinate, globe_pan_mode: GlobePanMode) -> bool {
         // Each step moves the content no farther than a drag moves it in one
         // event, so the travel on screen stays even at high pitch. A frame
         // that would need more steps than a frame can afford takes longer
@@ -567,7 +660,7 @@ impl Transform {
         let bounded = self.state.limits().bounds.is_some();
         for _ in 0..steps as u32 {
             if self.globe_on_screen() {
-                self.step_globe_pan(&step);
+                self.step_globe_pan(&step, globe_pan_mode);
                 continue;
             }
             let size = self.state.view().size();
@@ -593,23 +686,53 @@ impl Transform {
         self.view().center(WrapMode::Unwrapped) != before
     }
 
-    /// One pan step on the globe, as a drag around the view center
-    /// ([`Self::move_by_with_anchor`] without an anchor) makes it: the
-    /// planet turns, on the sphere at the center's altitude, the bearing too
-    /// when it is free, and the zoom keeps the planet's size as the latitude
-    /// changes.
-    fn step_globe_pan(&mut self, step: &ScreenCoordinate) {
+    /// One frame's share of a [`GlobePanMode::Trackball`] single-axis pan
+    /// glide, scaling the turn angle by the globe's apparent radius so a
+    /// concurrent zoom keeps on-screen speed steady.
+    fn step_globe_turn(&mut self, turn: &GlobeTurn, pixels: f64) -> bool {
         let view = self.state.view();
-        let size = view.size();
-        let view_center = view.padding().center_in(size);
-        let grab = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
-        let pan_delta = ScreenCoordinate::new(step.x, -step.y);
+        let center_before = view.center(WrapMode::Unwrapped);
+        let current_radius = VerticalPerspectiveProjection::globe_radius_pixels(
+            Projection::world_size(view.scale()),
+            center_before.latitude(),
+        );
+        let scale =
+            if current_radius > 0.0 && current_radius.is_finite() { turn.release_radius / current_radius } else { 1.0 };
+        let angle = pixels * turn.radians_per_pixel * scale;
+        if !angle.is_finite() || angle <= 0.0 {
+            return true;
+        }
+        let before_vec = VerticalPerspectiveProjection::surface_vector(&center_before);
+        let turned = VerticalPerspectiveProjection::turn_camera(view, turn.axis, angle);
+        let center = self.state.constrained_center(&turned.center, self.view().zoom());
+        let zoom = self.view().zoom()
+            + VerticalPerspectiveProjection::zoom_adjustment(
+                self.view().center(WrapMode::Wrapped).latitude(),
+                center.latitude(),
+            );
+        self.state.set_angle(mln_style::math::deg2rad(-turned.bearing));
+        self.state.set_lat_lng_zoom(&center, zoom);
+        let after_vec = VerticalPerspectiveProjection::surface_vector(&self.view().center(WrapMode::Unwrapped));
+        let moved_angle = before_vec.dot(after_vec).clamp(-1.0, 1.0).acos();
+        moved_angle >= angle * 1e-3
+    }
+
+    /// One pan step on the globe: in [`GlobePanMode::Turntable`], rotates
+    /// about the polar axis and meridian (bearing held); in
+    /// [`GlobePanMode::Trackball`], turns the planet around the view center.
+    fn step_globe_pan(&mut self, step: &ScreenCoordinate, globe_pan_mode: GlobePanMode) {
+        let view = self.state.view();
         let height = view.center_altitude();
-        let (center, bearing) = if self.state.view().globe_free_bearing() {
-            let drag = VerticalPerspectiveProjection::drag_camera(view, &grab, &pan_delta, height);
-            (drag.center, Some(drag.bearing))
-        } else {
-            (VerticalPerspectiveProjection::drag_center(view, &grab, &pan_delta, height), None)
+        let (center, bearing) = match globe_pan_mode {
+            GlobePanMode::Trackball => {
+                let size = view.size();
+                let view_center = view.padding().center_in(size);
+                let grab = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
+                let pan_delta = ScreenCoordinate::new(step.x, -step.y);
+                let drag = VerticalPerspectiveProjection::trackball_drag(view, &grab, &pan_delta, height);
+                (drag.center, Some(drag.bearing))
+            }
+            GlobePanMode::Turntable => (VerticalPerspectiveProjection::turntable_pan(view, step, height), None),
         };
         let center = self.state.constrained_center(&center, self.view().zoom());
         let zoom = self.view().zoom()
@@ -623,8 +746,15 @@ impl Transform {
         self.state.set_lat_lng_zoom(&center, zoom);
     }
 
-    fn step_zoom(&mut self, zoom: f64, anchor: Option<ScreenCoordinate>) -> bool {
+    fn step_zoom(
+        &mut self,
+        zoom: f64,
+        anchor: Option<ScreenCoordinate>,
+        globe_pan_mode: GlobePanMode,
+        bearing_elasticity: Option<AxisElasticity>,
+    ) -> bool {
         let before = self.state.view().zoom();
+        let was_north_up_locked = self.state.is_north_up_now();
         let anchor = self.momentum_anchor(anchor);
         let center = self.view().center(WrapMode::Unwrapped);
         let mut target = mln_style::math::clamp_f64(
@@ -640,23 +770,43 @@ impl Transform {
             // apply_transitions.
             Some((point, lat_lng, height)) if self.globe_on_screen() && self.state.view().zoom() != before => {
                 let zoom_delta = self.state.view().zoom() - before;
-                let free_bearing = self.state.view().globe_free_bearing();
                 VerticalPerspectiveProjection::zoom_around_point(
                     &mut self.state,
                     &point,
                     &lat_lng,
                     height,
                     zoom_delta,
-                    free_bearing,
+                    globe_pan_mode,
                 );
             }
             _ => self.hold_momentum_anchor(anchor),
         }
+        if !self.has_active_pitch_spring() {
+            apply_pitch_limit(&mut self.state);
+        }
+        if self.state.is_north_up_now()
+            && !was_north_up_locked
+            && self.view().angle().abs() > 1e-4
+            && !self.has_active_bearing_transition()
+        {
+            self.start_north_up_ease(bearing_elasticity);
+        }
         self.state.view().zoom() != before
     }
 
-    fn step_bearing(&mut self, bearing: f64, anchor: Option<ScreenCoordinate>) {
-        let anchor = self.momentum_anchor(anchor);
+    fn step_bearing(
+        &mut self,
+        bearing: f64,
+        anchor: Option<ScreenCoordinate>,
+        bearing_elasticity: Option<AxisElasticity>,
+    ) {
+        if self.state.is_north_up_now() {
+            if self.view().angle().abs() > 1e-4 && !self.has_active_bearing_transition() {
+                self.start_north_up_ease(bearing_elasticity);
+            }
+            return;
+        }
+        let anchor = self.pivot_momentum_anchor(anchor);
         self.state.set_angle(mln_style::math::wrap(
             self.state.view().angle() - mln_style::math::deg2rad(bearing),
             -PI,
@@ -666,12 +816,13 @@ impl Transform {
     }
 
     fn step_pitch(&mut self, pitch: f64, anchor: Option<ScreenCoordinate>) -> bool {
-        let anchor = self.momentum_anchor(anchor);
+        let anchor = self.pivot_momentum_anchor(anchor);
         let before = self.state.view().pitch();
+        let max_pitch = self.state.max_pitch_now();
         self.state.set_pitch(mln_style::math::clamp_f64(
             before + mln_style::math::deg2rad(pitch),
             self.state.limits().min_pitch,
-            self.state.limits().max_pitch,
+            max_pitch,
         ));
         if self.state.view().pitch() == before {
             return false;

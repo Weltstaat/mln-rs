@@ -39,10 +39,13 @@ use std::time::{Duration, Instant};
 
 use mln_engine::RenderMode;
 use mln_engine::camera::{
-    AnimationOptions, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+    AnimationOptions, BearingLimit, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
+    DistanceTaper, GesturePhase, GlobePanMode, MaxPitch,
 };
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind};
+use mln_engine::gestures::{
+    DragAction, GestureEvent, GestureOptions, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind,
+};
 use mln_engine::map::MapEvent;
 use mln_engine::query::RenderedQueryOptions;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
@@ -58,7 +61,7 @@ use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_runtime::{
     CacheDatabaseOperation, CameraFitArea, CameraFitUpdate, Completion, DemandMode, DemandOrigin, Device, ErrorKind,
     EventMask, EventType, FrameDemand, FrameDisposition, LogicalExtent, Map, MapOptions, RenderedQueryGeometry,
-    Runtime, RuntimeEventKind, RuntimeOptions, ViewportOptions,
+    Runtime, RuntimeEventKind, RuntimeOptions,
 };
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
@@ -190,7 +193,15 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     };
     let map =
         runtime.create_map(options).and_then(|(map, created)| created.wait().map(|_| map)).map_err(|e| e.message)?;
-    log_failure(map.set_bounds(BoundOptions { max_pitch: Some(settings.max_pitch), ..Default::default() }));
+    let initial_max_pitch = match settings.flatten_pitch {
+        Some(taper) => MaxPitch::Tapered { max: settings.max_pitch, taper },
+        None => MaxPitch::Fixed(settings.max_pitch),
+    };
+    log_failure(map.set_bounds(BoundOptions {
+        max_pitch: Some(initial_max_pitch),
+        bearing: Some(settings.bearing_limit),
+        ..Default::default()
+    }));
     let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
         Some(spec) => catalog::style_for(&spec),
         None => catalog::default_style(),
@@ -217,7 +228,6 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         }
     };
     log_failure(map.update_camera(CameraUpdate { camera, ..Default::default() }));
-    log_failure(map.set_viewport_options(free_bearing_options(settings.free_bearing)));
 
     let paint = SharedPaint::default();
     let (kind, device) = match args.backend {
@@ -241,14 +251,18 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     };
 
     let initial_probe = args.probe.clone();
-    let mut lab = Lab::new();
-    lab.set_free_bearing(settings.free_bearing);
+    let lab = Lab::new();
     let mut controls = Controls::default();
     if initial_probe.is_some() {
         controls.open_lab();
     }
     let style_dark = style.dark;
     let lab_snapshot = lab.snapshot();
+
+    let mut gestures = GestureRecognizer::new(map.clone());
+    let mut gesture_options = GestureOptions::default();
+    gesture_options.axes.pan.globe_mode = settings.globe_pan_mode;
+    let _ = gestures.set_options(gesture_options.clone());
 
     let mut view = View {
         inbox,
@@ -259,7 +273,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         plugin_handles,
         network,
         cache_disabled: settings.cache_disabled,
-        map: map.clone(),
+        map,
         surfaces,
         kind: window.kind(),
         window: Some(window),
@@ -270,7 +284,8 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         target_not_ready: false,
         style_loaded: false,
         idle: false,
-        gestures: GestureRecognizer::new(map),
+        gestures,
+        gesture_options,
         gestures_animating: false,
         gestures_deadline: None,
         center_anchored_zoom: false,
@@ -288,6 +303,15 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         style,
         active_dark: style_dark,
         projection: ProjectionOverride::default(),
+        max_pitch: settings.max_pitch,
+        globe_pan_mode: settings.globe_pan_mode,
+        bearing_limit: settings.bearing_limit,
+        north_up_distance_saved: match settings.bearing_limit {
+            BearingLimit::NorthUpBeyond { distance } => distance,
+            BearingLimit::Free => BearingLimit::DEFAULT_NORTH_UP_DISTANCE,
+        },
+        flatten_pitch: settings.flatten_pitch,
+        flatten_pitch_saved: settings.flatten_pitch.unwrap_or(DistanceTaper::DEFAULT_PITCH),
         lab,
         lab_snapshot,
         lab_snapshot_rev: 0,
@@ -441,6 +465,7 @@ struct View {
     /// The map has become idle since the view opened.
     idle: bool,
     gestures: GestureRecognizer<Map>,
+    gesture_options: GestureOptions,
     /// The recognizer eases a scroll, and wants frames.
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
@@ -473,6 +498,12 @@ struct View {
     active_dark: bool,
     /// The projection override picked in the Lab, applied to each style.
     projection: ProjectionOverride,
+    max_pitch: f64,
+    globe_pan_mode: GlobePanMode,
+    bearing_limit: BearingLimit,
+    north_up_distance_saved: f64,
+    flatten_pitch: Option<DistanceTaper>,
+    flatten_pitch_saved: DistanceTaper,
     lab: Lab,
     lab_snapshot: LabSnapshot,
     lab_snapshot_rev: u64,
@@ -607,13 +638,14 @@ impl View {
                     let projection = self.projection;
                     log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
                 }
-                LabEffect::SetFreeBearing(on) => {
-                    log_failure(self.map.set_viewport_options(free_bearing_options(on)));
-                    self.lab.set_free_bearing(on);
-                }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
-                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
+                    let mut opts = gesture_options_for_follow(on);
+                    opts.axes.pan.globe_mode = self.globe_pan_mode;
+                    opts.axes.pitch.elasticity = self.gesture_options.axes.pitch.elasticity;
+                    opts.axes.bearing.elasticity = self.gesture_options.axes.bearing.elasticity;
+                    self.gesture_options = opts.clone();
+                    let _ = self.gestures.set_options(opts);
                 }
                 LabEffect::SyncOpeningHoursClock(unix_seconds) => {
                     self.plugin_handles.set_opening_hours_unix_seconds(unix_seconds);
@@ -1064,6 +1096,13 @@ impl View {
             dark: self.active_dark,
             style_name: &self.style_info.name,
             projection: self.projection,
+            max_pitch: self.max_pitch,
+            viewport_height: f64::from(self.size.height),
+            globe_pan_mode: self.globe_pan_mode,
+            bearing_limit: self.bearing_limit,
+            pitch_elasticity: self.gesture_options.axes.pitch.elasticity,
+            bearing_elasticity: self.gesture_options.axes.bearing.elasticity,
+            flatten_pitch: self.flatten_pitch,
             camera: live_camera,
             attributions: &self.style_info.attributions,
             backend: self.kind,
@@ -1100,6 +1139,14 @@ impl View {
     }
 
     /// Carries out what the controls ask.
+    fn apply_max_pitch(&self) {
+        let max_pitch = match self.flatten_pitch {
+            Some(taper) => MaxPitch::Tapered { max: self.max_pitch, taper },
+            None => MaxPitch::Fixed(self.max_pitch),
+        };
+        log_failure(self.map.set_bounds(BoundOptions { max_pitch: Some(max_pitch), ..Default::default() }));
+    }
+
     fn apply(&mut self, action: Action, now: Instant) {
         match action {
             Action::ZoomIn => self.gesture(zoom_step(1.0), now),
@@ -1107,7 +1154,12 @@ impl View {
             Action::ResetNorth => {
                 let north = CameraUpdate {
                     mode: CameraUpdateMode::Ease,
-                    camera: CameraOptions { bearing: Some(0.0), pitch: Some(0.0), ..Default::default() },
+                    camera: CameraOptions {
+                        bearing: Some(0.0),
+                        pitch: Some(0.0),
+                        roll: Some(0.0),
+                        ..Default::default()
+                    },
                     animation: AnimationOptions::new(Duration::from_millis(500)),
                     phase: GesturePhase::None,
                 };
@@ -1132,6 +1184,58 @@ impl View {
             Action::SetProjection(projection) => {
                 self.projection = projection;
                 log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
+            }
+            Action::SetGlobePanMode(mode) => {
+                self.globe_pan_mode = mode;
+                self.gesture_options.axes.pan.globe_mode = mode;
+                let _ = self.gestures.set_options(self.gesture_options.clone());
+            }
+            Action::SetNorthUpEnabled(on) => {
+                self.bearing_limit = if on {
+                    BearingLimit::NorthUpBeyond { distance: self.north_up_distance_saved }
+                } else {
+                    BearingLimit::Free
+                };
+                log_failure(
+                    self.map.set_bounds(BoundOptions { bearing: Some(self.bearing_limit), ..Default::default() }),
+                );
+            }
+            Action::SetNorthUpDistance(distance) => {
+                self.north_up_distance_saved = distance;
+                self.bearing_limit = BearingLimit::NorthUpBeyond { distance };
+                log_failure(
+                    self.map.set_bounds(BoundOptions { bearing: Some(self.bearing_limit), ..Default::default() }),
+                );
+            }
+            Action::SetFlattenPitchEnabled(on) => {
+                self.flatten_pitch = on.then_some(self.flatten_pitch_saved);
+                self.apply_max_pitch();
+            }
+            Action::SetFlattenPitchTaper(taper) => {
+                self.flatten_pitch_saved = taper;
+                self.flatten_pitch = Some(taper);
+                self.apply_max_pitch();
+            }
+            Action::SetPitchElasticity(elasticity) => {
+                self.gesture_options.axes.pitch.elasticity = elasticity;
+                let _ = self.gestures.set_options(self.gesture_options.clone());
+            }
+            Action::SetBearingElasticity(elasticity) => {
+                self.gesture_options.axes.bearing.elasticity = elasticity;
+                let _ = self.gestures.set_options(self.gesture_options.clone());
+            }
+            Action::SetRoll(roll) => {
+                let update = CameraUpdate {
+                    mode: CameraUpdateMode::Jump,
+                    camera: CameraOptions { roll: Some(roll), ..Default::default() },
+                    animation: AnimationOptions::default(),
+                    phase: GesturePhase::None,
+                };
+                self.gestures.step_to(&update);
+            }
+            Action::SetMaxPitch(max_pitch) => {
+                self.max_pitch = max_pitch;
+                self.apply_max_pitch();
             }
             Action::SelectProbe(id) => {
                 let effects = self.lab.select_probe(id.as_deref(), &self.map);
@@ -1498,10 +1602,4 @@ fn zoom_step(levels: f64) -> Input {
         bearing: 0.0,
         pitch: 0.0,
     }
-}
-
-/// The viewport options that set whether drags and zooms on the globe turn
-/// the bearing, and nothing else.
-fn free_bearing_options(free_bearing: bool) -> ViewportOptions {
-    ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() }
 }

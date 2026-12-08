@@ -27,6 +27,18 @@ export interface TelemetryState {
   samples: FrameSample[];
 }
 
+export interface NorthUpState {
+  enabled: boolean;
+  distanceKm: number;
+  durationMs: number;
+}
+
+export interface DistanceTaperState {
+  enabled: boolean;
+  startKm: number;
+  endKm: number;
+}
+
 export interface BridgeState {
   theme: "light" | "dark";
   backend: Backend;
@@ -35,6 +47,10 @@ export interface BridgeState {
   styleName: string;
   attributions: string[];
   projection: ProjectionType | null;
+  maxPitch: number;
+  globePanMode: "turntable" | "trackball";
+  northUp: NorthUpState;
+  flattenPitch: DistanceTaperState;
   camera: Camera;
   cameraFull: CameraFull;
   mapSize: [number, number];
@@ -55,6 +71,11 @@ export interface BridgeActions {
   setTool(id: "tile-grid" | "label-boxes" | "inspect", on: boolean): void;
   clearPopup(): void;
   setProjection(projection: ProjectionType | null): void;
+  setGlobePanMode(mode: "turntable" | "trackball"): void;
+  setNorthUp(northUp: NorthUpState): void;
+  setFlattenPitch(taper: DistanceTaperState): void;
+  setRoll(roll: number): void;
+  setMaxPitch(maxPitch: number): void;
   selectStyle(style: Style): void;
   selectStyleUrl(url: string): void;
   zoomBy(delta: number): void;

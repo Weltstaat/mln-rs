@@ -418,6 +418,10 @@ const bridge = new MapBridge(
     styleName: current.name,
     attributions: [],
     projection: null,
+    maxPitch: 85,
+    globePanMode: "turntable",
+    northUp: { enabled: false, distanceKm: 2000, durationMs: 500 },
+    flattenPitch: { enabled: false, startKm: 50, endKm: 2000 },
     camera: initialCamera,
     cameraFull: latestCameraFull,
     mapSize: size,
@@ -453,6 +457,28 @@ const bridge = new MapBridge(
     },
     setProjection(projection) {
       applyProjection(projection, true);
+    },
+    setGlobePanMode(mode) {
+      setParam("globePan", mode === "trackball" ? "trackball" : null);
+      bridge.update({ globePanMode: mode });
+      toMap({ type: "globePanMode", mode });
+    },
+    setNorthUp(northUp) {
+      setParam("northUp", northUp.enabled ? "" : null);
+      bridge.update({ northUp });
+      toMap({ type: "northUp", ...northUp });
+    },
+    setFlattenPitch(taper) {
+      setParam("flattenPitch", taper.enabled ? "" : null);
+      bridge.update({ flattenPitch: taper });
+      toMap({ type: "flattenPitch", ...taper });
+    },
+    setRoll(roll) {
+      toMap({ type: "roll", roll });
+    },
+    setMaxPitch(maxPitch) {
+      bridge.update({ maxPitch });
+      toMap({ type: "maxPitch", maxPitch });
     },
     selectStyle(next) {
       if (probeOwnsStyle) {
@@ -649,9 +675,6 @@ function applyLabHostEffect(effect: WebLabHostEffect) {
       break;
     case "projection":
       applyProjection(effect.projection, false);
-      break;
-    case "freeBearing":
-      setParam("freeBearing", effect.on ? "" : null);
       break;
     case "syncClock":
       break;
@@ -891,9 +914,20 @@ void otherBackendCanDraw().then((can) => {
 
 // Apply initial URL parameters.
 if (params.has("compare")) void setComparing(true);
-if (params.has("freeBearing")) {
-  setParam("freeBearing", "");
-  toMap({ type: "globeFreeBearing", on: true });
+if (params.get("globePan") === "trackball") {
+  bridge.actions.setGlobePanMode("trackball");
+}
+if (params.has("northUp")) {
+  bridge.actions.setNorthUp({
+    ...bridge.getSnapshot().northUp,
+    enabled: true,
+  });
+}
+if (params.has("flattenPitch")) {
+  bridge.actions.setFlattenPitch({
+    ...bridge.getSnapshot().flattenPitch,
+    enabled: true,
+  });
 }
 const projectionParam = params.get("projection");
 if (projectionParam !== null) {

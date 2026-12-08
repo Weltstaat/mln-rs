@@ -23,8 +23,9 @@ use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
 use parking_lot::Mutex;
 
+use crate::camera::vertical_perspective_projection::TrackballHold;
 use crate::camera::{
-    AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
+    AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions, GlobePanMode,
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
     ViewProjection,
 };
@@ -253,15 +254,17 @@ pub struct Transform {
     raised_at_rest: Option<terrain::RaisedAtRest>,
 }
 
-/// The location a drag on the globe holds under the cursor, from the step
-/// that grabbed it. The next step carries the drag on if it starts where
-/// that one ended, at `cursor` with the camera and the view as that step
-/// left them; any other step grabs the location under where it starts.
-#[derive(Clone, Copy, Debug)]
+/// The sphere height (and, when exact cursor-hold is active in
+/// [`GlobePanMode::Turntable`], the grabbed location) held across the steps of
+/// a continuous drag on the globe. Capturing the terrain height once at drag
+/// start keeps sweeping across ridges or off the limb smooth in both pan modes.
+#[derive(Clone, Debug)]
 struct GlobeDragHold {
-    location: LatLng,
-    /// The height in meters of the sphere `location` is on.
+    location: Option<LatLng>,
+    trackball: Option<TrackballHold>,
+    /// The height in meters of the sphere the drag holds.
     height: f64,
+    mode: GlobePanMode,
     cursor: ScreenCoordinate,
     camera: CameraOptions,
     size: Size,
@@ -397,26 +400,34 @@ impl Transform {
         self.move_by_with_anchor(offset, None, animation)
     }
 
-    /// Moves the map by `offset`. A drag on the globe turns the planet so
-    /// that the location under `anchor` follows the cursor. The ground under
-    /// the cursor before the move follows it, on the plane at that ground's
-    /// height, or on the globe the sphere: sea level on the flat map, the
-    /// drawn ground over terrain ([`Self::set_terrain`]); without an anchor,
-    /// or with one that grabs no ground, the map moves on the plane or the
-    /// sphere at the center's altitude. On the globe, with the
-    /// bearing held, steps that follow one another, each starting at the
-    /// `anchor` of the one before with the camera as it left it, hold the
-    /// location the first of them grabbed, wherever
-    /// [`VerticalPerspectiveProjection::drag_center_holding`] has a center
-    /// that does. Fails as [`move_by`](Self::move_by) does.
+    /// Moves the map by `offset`. On the globe, [`GlobePanMode::Turntable`]
+    /// turns about the polar axis and meridian at whole-planet zoom and blends
+    /// smoothly into holding the grabbed surface point under `anchor` as you
+    /// zoom in, while [`GlobePanMode::Trackball`] rotates the planet freely in
+    /// 3D (carrying the bearing along). Over terrain, a continuous drag holds
+    /// the sphere or plane at the height of the ground its first step grabbed.
+    /// Fails as [`move_by`](Self::move_by) does.
+    #[cfg(test)]
     pub(crate) fn move_by_with_anchor(
         &mut self,
         offset: &ScreenCoordinate,
         anchor: Option<ScreenCoordinate>,
         animation: &AnimationOptions,
     ) -> Result<CameraCommandId, Error> {
+        let mode = self.gesture.globe_pan_mode;
+        self.move_by_with_mode(offset, anchor, mode, animation)
+    }
+
+    pub(crate) fn move_by_with_mode(
+        &mut self,
+        offset: &ScreenCoordinate,
+        anchor: Option<ScreenCoordinate>,
+        globe_pan_mode: GlobePanMode,
+        animation: &AnimationOptions,
+    ) -> Result<CameraCommandId, Error> {
         let mut moved = Ok(());
-        let command = self.command(|transform| moved = transform.move_by_now(offset, anchor, animation));
+        let command =
+            self.command(|transform| moved = transform.move_by_now(offset, anchor, globe_pan_mode, animation));
         moved.map(|()| command)
     }
 
@@ -424,6 +435,7 @@ impl Transform {
         &mut self,
         offset: &ScreenCoordinate,
         anchor: Option<ScreenCoordinate>,
+        globe_pan_mode: GlobePanMode,
         animation: &AnimationOptions,
     ) -> Result<(), Error> {
         let flipped = |state: &TransformState, point: &ScreenCoordinate| {
@@ -441,11 +453,10 @@ impl Transform {
         }
         if globe
             && let Some(duration) = fling_duration
-            && self.state.view().globe_free_bearing()
+            && globe_pan_mode == GlobePanMode::Trackball
         {
-            // A fling with the bearing free turns the planet on about the axis
-            // the drag turned it about, so it carries on over a pole instead
-            // of spinning round it.
+            // A trackball fling turns the planet on about one axis, so it
+            // carries on over a pole instead of clamping at it.
             let start = CenterAndBearing {
                 center: self.view().center(WrapMode::Unwrapped),
                 bearing: -mln_style::math::rad2deg(self.view().angle()),
@@ -485,13 +496,10 @@ impl Transform {
         }
 
         if globe && fling_duration.is_some() {
-            // An animated move, a fling, eases to the center a pan by the
-            // offset gives, not to the location under the offset's far end,
-            // which for a long one can be off the planet or over a pole. It
-            // stops short of half a turn, which the ease would take the other
-            // way round.
+            // A turntable fling eases along the polar axis and meridian,
+            // stopping short of half a turn so the ease doesn't wrap backwards.
             let mut center = self.state.constrained_center(
-                &VerticalPerspectiveProjection::pan_center(self.state.view(), offset),
+                &VerticalPerspectiveProjection::turntable_pan(self.state.view(), offset, self.view().center_altitude()),
                 self.view().zoom(),
             );
             let longitude = self.view().center(WrapMode::Unwrapped).longitude();
@@ -503,89 +511,105 @@ impl Transform {
         }
 
         if globe {
-            // A drag turns the globe by one rotation that brings the location
-            // under the cursor back under it with the bearing held, around the
-            // cursor when it is on the planet and around the center otherwise.
-            // With a free bearing the rotation turns the bearing too, so the
-            // location stays under the cursor.
-            //
-            // With the bearing held, that rotation loses the turn it would
-            // give the bearing, so step after step the location slips from
-            // under the cursor. Where a center holds it there exactly, the
-            // drag takes that center instead, for the location its first step
-            // grabbed. A step the exact center isn't for doesn't hold: the
-            // step after it grabs anew, so the drag goes from one way to the
-            // other without a jump.
-            //
-            // The location is on the sphere at the height of the ground the
-            // drag grabbed, or else at the center's altitude, as the planes
-            // of a drag on Mercator are.
+            // Capture the drag sphere's terrain height once at drag start and
+            // hold it across continuous steps in both pan modes so sweeping
+            // over mountain ridges or off the planet's limb never jumps.
+            let mode = globe_pan_mode;
             let from = anchor.map(|anchor| ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y));
             let held = self.globe_drag_hold.take().filter(|held| {
                 from.is_some_and(|from| (held.cursor.x - from.x).hypot(held.cursor.y - from.y) < 1e-3)
-                    && !self.state.view().globe_free_bearing()
+                    && held.mode == mode
                     && held.size == size
                     && held.camera == self.camera_options(None)
             });
-            let height = match (held, anchor.zip(from)) {
-                (Some(held), _) => held.height,
+            let height = match (&held, anchor.zip(from)) {
+                (Some(held), _) => self.clamp_anchor_height(held.height),
                 (None, Some((anchor, from))) => self.anchor_height(&from, &anchor),
                 (None, None) => self.view().center_altitude(),
             };
-            let on_globe = |state: &TransformState, point: &ScreenCoordinate| {
-                VerticalPerspectiveProjection::screen_coordinate_hits_globe(
-                    state.view(),
-                    &flipped(state, point),
-                    height,
-                )
-            };
-            let grab = match anchor {
-                Some(anchor) if on_globe(&self.state, &anchor) => anchor,
-                _ => view_center,
-            };
-            let pan_delta = ScreenCoordinate::new(offset.x, -offset.y);
             let mut camera = CameraOptions::default();
-            let hold = match anchor.zip(from) {
-                Some((anchor, from)) if !self.state.view().globe_free_bearing() && on_globe(&self.state, &anchor) => {
-                    let location = match held {
-                        Some(held) => Some(held.location),
-                        None if on_globe(&self.state, &from) => self
-                            .state
-                            .view()
-                            .screen_coordinate_to_lat_lng_at(&flipped(&self.state, &from), height, WrapMode::Unwrapped)
-                            .ok(),
-                        None => None,
-                    };
-                    location.and_then(|location| {
-                        VerticalPerspectiveProjection::drag_center_holding(
+            let (mut center, held_location, held_trackball) = match mode {
+                GlobePanMode::Trackball => {
+                    let grab = anchor.unwrap_or(view_center);
+                    let pan_delta = ScreenCoordinate::new(offset.x, -offset.y);
+                    let (drag, trackball) = if anchor.is_some() {
+                        VerticalPerspectiveProjection::trackball_drag_anchored(
                             self.state.view(),
-                            &location,
-                            &flipped(&self.state, &anchor),
+                            held.and_then(|h| h.trackball),
+                            &flipped(&self.state, &grab),
+                            &pan_delta,
                             height,
                         )
-                        .map(|center| (location, anchor, center))
-                    })
+                    } else {
+                        (
+                            VerticalPerspectiveProjection::trackball_drag(
+                                self.state.view(),
+                                &flipped(&self.state, &grab),
+                                &pan_delta,
+                                height,
+                            ),
+                            None,
+                        )
+                    };
+                    camera = CameraOptions { bearing: Some(drag.bearing), ..camera };
+                    (drag.center, None, trackball)
                 }
-                _ => None,
-            };
-            let mut center = if let Some((_, _, center)) = hold {
-                center
-            } else if self.state.view().globe_free_bearing() {
-                let drag = VerticalPerspectiveProjection::drag_camera(
-                    self.state.view(),
-                    &flipped(&self.state, &grab),
-                    &pan_delta,
-                    height,
-                );
-                camera = CameraOptions { bearing: Some(drag.bearing), ..camera };
-                drag.center
-            } else {
-                VerticalPerspectiveProjection::drag_center(
-                    self.state.view(),
-                    &flipped(&self.state, &grab),
-                    &pan_delta,
-                    height,
-                )
+                GlobePanMode::Turntable => {
+                    if let Some((anchor, from)) = anchor.zip(from) {
+                        let location = held.and_then(|h| h.location).or_else(|| {
+                            let from_yup = flipped(&self.state, &from);
+                            VerticalPerspectiveProjection::screen_coordinate_hits_globe(
+                                self.state.view(),
+                                &from_yup,
+                                height,
+                            )
+                            .then(|| {
+                                self.state
+                                    .view()
+                                    .screen_coordinate_to_lat_lng_at(&from_yup, height, WrapMode::Unwrapped)
+                                    .ok()
+                            })
+                            .flatten()
+                        });
+                        let (center, exact) = VerticalPerspectiveProjection::turntable_drag(
+                            self.state.view(),
+                            location.as_ref(),
+                            &flipped(&self.state, &anchor),
+                            offset,
+                            height,
+                        );
+                        (center, exact.then_some(location).flatten(), None)
+                    } else if self.state.view().pitch() > 1e-6 {
+                        // On a pitched globe, an unanchored pan moves the
+                        // ground under `view_center - offset` onto
+                        // `view_center` on the center's altitude sphere so
+                        // perspective foreshortening matches Mercator.
+                        let from = ScreenCoordinate::new(view_center.x - offset.x, view_center.y - offset.y);
+                        let from_yup = flipped(&self.state, &from);
+                        let location = VerticalPerspectiveProjection::screen_coordinate_hits_globe(
+                            self.state.view(),
+                            &from_yup,
+                            height,
+                        )
+                        .then(|| {
+                            self.state
+                                .view()
+                                .screen_coordinate_to_lat_lng_at(&from_yup, height, WrapMode::Unwrapped)
+                                .ok()
+                        })
+                        .flatten();
+                        let (center, _) = VerticalPerspectiveProjection::turntable_drag(
+                            self.state.view(),
+                            location.as_ref(),
+                            &flipped(&self.state, &view_center),
+                            offset,
+                            height,
+                        );
+                        (center, None, None)
+                    } else {
+                        (VerticalPerspectiveProjection::turntable_pan(self.state.view(), offset, height), None, None)
+                    }
+                }
             };
             center = self.state.constrained_center(&center, self.view().zoom());
             let zoom = self.view().zoom()
@@ -594,9 +618,11 @@ impl Transform {
                     center.latitude(),
                 );
             self.ease_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..camera }, animation);
-            self.globe_drag_hold = hold.map(|(location, cursor, _)| GlobeDragHold {
-                location,
+            self.globe_drag_hold = anchor.map(|cursor| GlobeDragHold {
+                location: held_location,
+                trackball: held_trackball,
                 height,
+                mode,
                 cursor,
                 camera: self.camera_options(None),
                 size,
@@ -690,14 +716,6 @@ impl Transform {
     /// animation's target as it constrains a jump.
     pub(crate) fn set_projection_for_zoom(&mut self, projection_for_zoom: Option<ProjectionForZoomFn>) {
         self.projection_for_zoom = projection_for_zoom;
-    }
-
-    pub(crate) fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        self.state.set_globe_free_bearing(free_bearing);
-    }
-
-    pub(crate) fn is_globe_free_bearing(&self) -> bool {
-        self.state.view().globe_free_bearing()
     }
 
     #[cfg(test)]

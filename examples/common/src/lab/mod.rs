@@ -38,8 +38,6 @@ pub enum LabEffect {
     FitBounds { bounds: LatLngBounds, padding: EdgeInsets, mode: CameraUpdateMode, duration_ms: Option<u64> },
     /// Override the map projection (`None` reverts to the style's own).
     SetProjection(Option<String>),
-    /// Toggle globe free bearing.
-    SetFreeBearing(bool),
     /// Toggle center-anchored zoom/rotation gestures (used while following a live puck).
     SetCenterAnchoredZoom(bool),
     /// Sync `OpeningHoursClock` across map + tile workers and invalidate `org.maplibre.is-open-now`.
@@ -239,14 +237,6 @@ impl Lab {
     #[must_use]
     pub fn needs_tick(&self) -> bool {
         self.active.and_then(|idx| self.probes.get(idx)).is_some_and(|p| p.needs_tick())
-    }
-
-    /// Updates host-mirrored state (`free_bearing`).
-    pub fn set_free_bearing(&mut self, free_bearing: bool) {
-        if self.host.free_bearing != free_bearing {
-            self.host.free_bearing = free_bearing;
-            self.revision += 1;
-        }
     }
 
     /// Updates the live camera without bumping snapshot revision on every drag

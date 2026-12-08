@@ -357,7 +357,8 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
             min_zoom: bounds.min_zoom,
             max_zoom: bounds.max_zoom,
             min_pitch: bounds.min_pitch,
-            max_pitch: bounds.max_pitch,
+            max_pitch: crate::camera::from_max_pitch(bounds.max_pitch),
+            bearing: crate::camera::from_bearing_limit(bounds.bearing),
         },
         free_camera: mln_free_camera {
             position: mln_vec3 { x, y, z },

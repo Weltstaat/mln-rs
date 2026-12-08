@@ -1651,6 +1651,28 @@ fn a_twist_and_its_snap_report_the_notches_they_reach() {
 }
 
 #[test]
+fn trackball_pan_crossing_north_reports_no_bearing_notch() {
+    let mut rig = globe_rig(60.0, 2.0, 0.0);
+    let mut options = GestureOptions::default();
+    options.axes.pan.globe_mode = crate::camera::GlobePanMode::Trackball;
+    rig.input.set_options(options).unwrap();
+    rig.input.camera.jump_to(&CameraOptions { bearing: Some(8.0), ..Default::default() });
+    // Pan horizontally at high latitude: trackball rotation carries bearing
+    // across 0°, which must not emit a bearing haptic notch.
+    rig.down(1, PointerKind::Touch, 400.0, 300.0);
+    for i in 1..=20 {
+        rig.now += 16.0;
+        rig.to(1, 400.0 + f64::from(i) * 8.0, 300.0);
+        rig.frame();
+    }
+    rig.now += 16.0;
+    rig.up(1, 560.0, 300.0);
+    rig.settle();
+    assert!(rig.bearing() < -2.0, "expected trackball pan to carry bearing across north, got {}", rig.bearing());
+    assert_eq!(notch_events(&mut rig), []);
+}
+
+#[test]
 fn a_delta_reports_zoom_notches() {
     let mut rig = Rig::new();
     let mut options = GestureOptions::default();
@@ -3206,4 +3228,33 @@ fn confirm_tap_ignores_stale_paired_or_already_confirmed_taps() {
     );
     assert!(!rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
     assert_eq!(rig.input.take_events(), []);
+}
+
+#[test]
+fn trackball_edge_flick_turns_faster_than_center_flick_via_pan_anchor() {
+    let flick = |start_x: f64| {
+        let mut rig = globe_rig(20.0, 1.0, 0.0);
+        let mut options = GestureOptions::default();
+        options.axes.pan.globe_mode = crate::camera::GlobePanMode::Trackball;
+        rig.input.set_options(options).unwrap();
+        rig.down(1, PointerKind::Mouse, start_x, 300.0);
+        let mut x = start_x;
+        for _ in 0..6 {
+            rig.now += 16.0;
+            x += 16.0;
+            rig.to(1, x, 300.0);
+        }
+        let before = crate::camera::VerticalPerspectiveProjection::surface_vector(
+            &rig.input.camera.view().center(WrapMode::Wrapped),
+        );
+        rig.up(1, x, 300.0);
+        rig.settle();
+        let after = crate::camera::VerticalPerspectiveProjection::surface_vector(
+            &rig.input.camera.view().center(WrapMode::Wrapped),
+        );
+        before.dot(after).clamp(-1.0, 1.0).acos()
+    };
+    let center_turn = flick(360.0);
+    let edge_turn = flick(470.0);
+    assert!(edge_turn > center_turn * 1.15, "edge={edge_turn} center={center_turn}");
 }

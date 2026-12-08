@@ -129,7 +129,12 @@ fn a_fit_takes_the_pitch_within_the_maps_limits() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
     for ((min, max), asked, limit) in [((0.0, 0.0), 45.0, 0.0), ((20.0, 60.0), 0.0, 20.0)] {
-        map.set_bounds(&BoundOptions { min_pitch: Some(min), max_pitch: Some(max), ..Default::default() }).unwrap();
+        map.set_bounds(&BoundOptions {
+            min_pitch: Some(min),
+            max_pitch: Some(crate::camera::MaxPitch::Fixed(max)),
+            ..Default::default()
+        })
+        .unwrap();
         let fit = |pitch| CameraFitOptions { pitch: Some(pitch), ..CameraFitOptions::default() };
         let camera = map.camera_for_lat_lng_bounds(&route(), &fit(asked)).unwrap();
         assert_eq!(camera.pitch, Some(limit));
@@ -180,7 +185,8 @@ fn the_globe_gives_the_area_a_camera_shows() {
 
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
-    map.set_bounds(&BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.set_bounds(&BoundOptions { max_pitch: Some(crate::camera::MaxPitch::Fixed(85.0)), ..Default::default() })
+        .unwrap();
     map.load_style_json(r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#);
     map.process_events();
     for [lng, lat, zoom, bearing, pitch, west, south, east, north] in cases {

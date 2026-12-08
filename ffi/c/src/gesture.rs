@@ -7,7 +7,9 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use ::mln_engine::camera::{MomentumDecay, MomentumDecayModel, MomentumEasing, MomentumSnap};
+use ::mln_engine::camera::{
+    AxisElasticity, GlobePanMode, MomentumDecay, MomentumDecayModel, MomentumEasing, MomentumSnap,
+};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
     AxisOptions, BoxZoomOptions, DeltaOptions, DragAction, DragOptions, Fling, GestureAnchor, GestureBehavior,
@@ -19,14 +21,16 @@ use parking_lot::Mutex;
 use crate::abi::{self, Fields};
 use crate::error::Error;
 use crate::generated::abi::{
-    KNOWN_GESTURE_AXIS_OPTION_FIELDS, KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS, KNOWN_GESTURE_DELTA_OPTION_FIELDS,
-    KNOWN_GESTURE_DRAG_OPTION_FIELDS, KNOWN_GESTURE_METRIC_FIELDS, KNOWN_GESTURE_MODES,
-    KNOWN_GESTURE_PAN_OPTION_FIELDS, KNOWN_GESTURE_PINCH_OPTION_FIELDS, KNOWN_GESTURE_POINTER_FLAGS,
-    KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS, KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS, KNOWN_MOMENTUM_DECAY_FIELDS,
-    KNOWN_MOMENTUM_SNAP_FIELDS,
+    KNOWN_AXIS_ELASTICITY_FIELDS, KNOWN_GESTURE_AXIS_OPTION_FIELDS, KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS,
+    KNOWN_GESTURE_DELTA_OPTION_FIELDS, KNOWN_GESTURE_DRAG_OPTION_FIELDS, KNOWN_GESTURE_METRIC_FIELDS,
+    KNOWN_GESTURE_MODES, KNOWN_GESTURE_PAN_OPTION_FIELDS, KNOWN_GESTURE_PINCH_OPTION_FIELDS,
+    KNOWN_GESTURE_POINTER_FLAGS, KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS, KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS,
+    KNOWN_MOMENTUM_DECAY_FIELDS, KNOWN_MOMENTUM_SNAP_FIELDS,
 };
 use crate::generated::types::{
-    MLN_GESTURE_ANCHOR_CAMERA_CENTER, MLN_GESTURE_ANCHOR_FOCAL_POINT, MLN_GESTURE_AXIS_BEARING,
+    MLN_AXIS_ELASTICITY_DURATION_MS, MLN_AXIS_ELASTICITY_EASING, MLN_AXIS_ELASTICITY_OVERSHOOT,
+    MLN_AXIS_ELASTICITY_RESISTANCE, MLN_GESTURE_ANCHOR_CAMERA_CENTER, MLN_GESTURE_ANCHOR_FOCAL_POINT,
+    MLN_GESTURE_AXIS_BEARING, MLN_GESTURE_AXIS_OPTION_ELASTIC, MLN_GESTURE_AXIS_OPTION_ELASTICITY,
     MLN_GESTURE_AXIS_OPTION_ENABLED, MLN_GESTURE_AXIS_OPTION_GLIDES, MLN_GESTURE_AXIS_OPTION_MOMENTUM,
     MLN_GESTURE_AXIS_OPTION_NOTCHES, MLN_GESTURE_AXIS_OPTION_SNAP, MLN_GESTURE_AXIS_OPTION_SNAPS,
     MLN_GESTURE_AXIS_PITCH, MLN_GESTURE_AXIS_ZOOM, MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS,
@@ -44,19 +48,20 @@ use crate::generated::types::{
     MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD, MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD,
     MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP, MLN_GESTURE_MODE_BOX_ZOOM, MLN_GESTURE_MODE_ROTATE,
     MLN_GESTURE_MODE_ZOOM_OUT, MLN_GESTURE_NEXT_TICK_AT, MLN_GESTURE_NEXT_TICK_FRAME, MLN_GESTURE_NEXT_TICK_NONE,
-    MLN_GESTURE_PAN_OPTION_ENABLED, MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_MOMENTUM,
-    MLN_GESTURE_PINCH_OPTION_PAN, MLN_GESTURE_PINCH_OPTION_PITCH, MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX,
-    MLN_GESTURE_PINCH_OPTION_ROTATE, MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR,
+    MLN_GESTURE_PAN_OPTION_ENABLED, MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_GLOBE_MODE,
+    MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_PINCH_OPTION_PAN, MLN_GESTURE_PINCH_OPTION_PITCH,
+    MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX, MLN_GESTURE_PINCH_OPTION_ROTATE, MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR,
     MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR,
     MLN_GESTURE_POINTER_ALLOW_PINCH, MLN_GESTURE_POINTER_ALLOW_TAP_DRAG, MLN_GESTURE_POINTER_ZOOM_OUT,
     MLN_GESTURE_RESULT_EVENT_CAPACITY, MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR, MLN_GESTURE_TAP_DRAG_OPTION_ENABLED,
     MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX, MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED,
-    MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS,
-    MLN_MOMENTUM_DECAY_EASING, MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE,
-    MLN_MOMENTUM_DECAY_MAX_SPEED, MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL,
-    MLN_MOMENTUM_DECAY_MODEL_CURVE, MLN_MOMENTUM_DECAY_MODEL_FRICTION, MLN_MOMENTUM_DECAY_REFERENCE_SPEED,
-    MLN_MOMENTUM_DECAY_STOP_SPEED, MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING,
-    MLN_MOMENTUM_SNAP_TOLERANCE, MLN_POINTER_KIND_MOUSE, MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_diagnostic,
+    MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, MLN_GLOBE_PAN_MODE_TRACKBALL, MLN_GLOBE_PAN_MODE_TURNTABLE,
+    MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING,
+    MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE, MLN_MOMENTUM_DECAY_MAX_SPEED,
+    MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL, MLN_MOMENTUM_DECAY_MODEL_CURVE,
+    MLN_MOMENTUM_DECAY_MODEL_FRICTION, MLN_MOMENTUM_DECAY_REFERENCE_SPEED, MLN_MOMENTUM_DECAY_STOP_SPEED,
+    MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING, MLN_MOMENTUM_SNAP_TOLERANCE,
+    MLN_POINTER_KIND_MOUSE, MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_axis_elasticity, mln_diagnostic,
     mln_gesture_anchor, mln_gesture_axis_options, mln_gesture_behavior_options, mln_gesture_box_zoom_options,
     mln_gesture_delta_options, mln_gesture_drag_options, mln_gesture_drag_pending, mln_gesture_event,
     mln_gesture_event_data, mln_gesture_input, mln_gesture_metrics, mln_gesture_notch, mln_gesture_notch_event,
@@ -100,18 +105,33 @@ unsafe fn options(options: *const mln_gesture_options, current: &GestureOptions)
         let axes = &raw const (*options).axes;
         pan(&raw const (*axes).pan, &mut next)?;
         let parts = [
-            (&raw const (*axes).zoom, &mut next.axes.zoom, MomentumDecay::ZOOM, MomentumSnap::ZOOM, "zoom"),
+            (
+                &raw const (*axes).zoom,
+                &mut next.axes.zoom,
+                MomentumDecay::ZOOM,
+                MomentumSnap::ZOOM,
+                AxisElasticity::ZOOM,
+                "zoom",
+            ),
             (
                 &raw const (*axes).bearing,
                 &mut next.axes.bearing,
                 MomentumDecay::BEARING,
                 MomentumSnap::BEARING,
+                AxisElasticity::BEARING,
                 "bearing",
             ),
-            (&raw const (*axes).pitch, &mut next.axes.pitch, MomentumDecay::PITCH, MomentumSnap::PITCH, "pitch"),
+            (
+                &raw const (*axes).pitch,
+                &mut next.axes.pitch,
+                MomentumDecay::PITCH,
+                MomentumSnap::PITCH,
+                AxisElasticity::PITCH,
+                "pitch",
+            ),
         ];
-        for (options, part, decay, snap, name) in parts {
-            axis(options, part, decay, snap, name)?;
+        for (options, part, decay, snap, default_elasticity, name) in parts {
+            axis(options, part, decay, snap, default_elasticity, name)?;
         }
         behavior(&raw const (*options).gestures, &mut next.gestures)?;
         metrics(&raw const (*options).metrics, &mut next.metrics)?;
@@ -140,6 +160,13 @@ unsafe fn pan(options: *const mln_gesture_pan_options, next: &mut GestureOptions
             MomentumDecay::PAN,
             "pan",
         )?;
+        if let Some(mode) = fields.read(MLN_GESTURE_PAN_OPTION_GLOBE_MODE, &raw const (*options).globe_mode) {
+            next.axes.pan.globe_mode = match mode {
+                MLN_GLOBE_PAN_MODE_TURNTABLE => GlobePanMode::Turntable,
+                MLN_GLOBE_PAN_MODE_TRACKBALL => GlobePanMode::Trackball,
+                _ => return Err(Error::invalid_argument(format!("pan.globe_mode {mode} is invalid"))),
+            };
+        }
     }
     Ok(())
 }
@@ -155,6 +182,7 @@ unsafe fn axis(
     part: &mut AxisOptions,
     default_decay: MomentumDecay,
     default_snap: MomentumSnap,
+    default_elasticity: AxisElasticity,
     name: &str,
 ) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
@@ -183,6 +211,18 @@ unsafe fn axis(
             (_, Some(snap)) => Some(snap?),
             (Some(true), None) => Some(part.snap.unwrap_or(default_snap)),
             (None, None) => part.snap,
+        };
+        let elastic = fields.read(MLN_GESTURE_AXIS_OPTION_ELASTIC, &raw const (*options).elastic);
+        let elasticity_value = if fields.has(MLN_GESTURE_AXIS_OPTION_ELASTICITY) {
+            Some(elasticity(&raw const (*options).elasticity, part.elasticity.unwrap_or(default_elasticity), name))
+        } else {
+            None
+        };
+        part.elasticity = match (elastic, elasticity_value) {
+            (Some(false), _) => None,
+            (_, Some(value)) => Some(value?),
+            (Some(true), None) => Some(part.elasticity.unwrap_or(default_elasticity)),
+            (None, None) => part.elasticity,
         };
         if fields.has(MLN_GESTURE_AXIS_OPTION_NOTCHES) {
             let notches_ptr = (*options).notches;
@@ -554,6 +594,38 @@ unsafe fn snap(options: *const mln_momentum_snap, mut snap: MomentumSnap) -> Res
     }
     snap.validate().map_err(|error| Error::invalid_argument(error.to_string()))?;
     Ok(snap)
+}
+
+/// `options` over `elasticity`.
+///
+/// # Safety
+///
+/// `options` points to a readable `mln_axis_elasticity` whose `fields` and
+/// mask-selected members are initialized.
+unsafe fn elasticity(
+    options: *const mln_axis_elasticity,
+    mut elasticity: AxisElasticity,
+    part: &str,
+) -> Result<AxisElasticity, Error> {
+    // SAFETY: `options.fields` is initialized.
+    let raw_fields = unsafe { (*options).fields };
+    let fields = Fields::new(raw_fields, KNOWN_AXIS_ELASTICITY_FIELDS, "mln_axis_elasticity.fields")?;
+    // SAFETY: each read is guarded by its field bit.
+    unsafe {
+        elasticity.overshoot =
+            fields.read(MLN_AXIS_ELASTICITY_OVERSHOOT, &raw const (*options).overshoot).unwrap_or(elasticity.overshoot);
+        elasticity.resistance = fields
+            .read(MLN_AXIS_ELASTICITY_RESISTANCE, &raw const (*options).resistance)
+            .unwrap_or(elasticity.resistance);
+        if let Some(ms) = fields.read(MLN_AXIS_ELASTICITY_DURATION_MS, &raw const (*options).duration_ms) {
+            elasticity.duration = abi::duration_ms(ms, &format!("the elasticity of {part} duration_ms"))?;
+        }
+        if let Some(curve) = fields.read(MLN_AXIS_ELASTICITY_EASING, &raw const (*options).easing) {
+            elasticity.easing = abi::unit_bezier(curve, &format!("the elasticity of {part} easing"))?.into();
+        }
+    }
+    elasticity.validate().map_err(|error| Error::invalid_argument(error.to_string()))?;
+    Ok(elasticity)
 }
 
 // MARK: - Inputs and results

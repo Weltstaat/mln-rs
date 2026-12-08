@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mln_engine::camera::ViewProjection;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{ResourceError, Response};
-use mln_runtime::{ErrorKind, GeoJsonSourceOptions, Map, ResourceRequest, ViewportOptions};
+use mln_runtime::{ErrorKind, GeoJsonSourceOptions, Map, ResourceRequest};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::Functions;
 use mln_style::geo::LatLng;
@@ -310,7 +310,7 @@ fn a_command_inside_a_group_names_the_update_that_its_end_shows() {
 fn root_properties_change_the_live_style_and_the_view() {
     let (_runtime, map) = styled_map();
     let snapshot = map.snapshot().unwrap();
-    assert!(!snapshot.globe_rendering && !snapshot.view.viewport.globe_free_bearing);
+    assert!(!snapshot.globe_rendering && snapshot.bounds.bearing == mln_runtime::BearingLimit::Free);
     assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(ProjectionDefinition::new(ProjectionType::Mercator)));
 
     wait(map.set_style_root_property("projection", r#"{"type":"globe"}"#));
@@ -320,8 +320,26 @@ fn root_properties_change_the_live_style_and_the_view() {
     let vertical_perspective = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
     assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(vertical_perspective));
 
-    wait(map.set_viewport_options(ViewportOptions { globe_free_bearing: Some(true), ..Default::default() }));
-    assert!(map.snapshot().unwrap().view.viewport.globe_free_bearing);
+    let max_pitch = mln_runtime::MaxPitch::Tapered { max: 60.0, taper: mln_runtime::DistanceTaper::DEFAULT_PITCH };
+    let bearing = mln_runtime::BearingLimit::DEFAULT_NORTH_UP;
+    wait(map.set_bounds(mln_engine::camera::BoundOptions {
+        max_pitch: Some(max_pitch),
+        bearing: Some(bearing),
+        ..Default::default()
+    }));
+    let bounds = map.snapshot().unwrap().bounds;
+    assert_eq!(bounds.max_pitch.taper(), Some(mln_runtime::DistanceTaper::DEFAULT_PITCH));
+    assert!((bounds.max_pitch.max() - 60.0).abs() < 1e-12);
+    assert_eq!(bounds.bearing, bearing);
+
+    wait(map.set_bounds(mln_engine::camera::BoundOptions {
+        bearing: Some(mln_runtime::BearingLimit::Free),
+        ..Default::default()
+    }));
+    let bounds = map.snapshot().unwrap().bounds;
+    assert_eq!(bounds.bearing, mln_runtime::BearingLimit::Free);
+    assert_eq!(bounds.max_pitch.taper(), Some(mln_runtime::DistanceTaper::DEFAULT_PITCH));
+    assert!((bounds.max_pitch.max() - 60.0).abs() < 1e-12);
 
     wait(map.set_style_root_property("sky", r#"{"atmosphere-blend":0.25}"#));
     assert_eq!(wait(map.style_root_property("sky")).as_deref(), Some(r#"{"atmosphere-blend":0.25}"#));

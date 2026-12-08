@@ -75,7 +75,7 @@ fn momentum_pans_its_distance_on_screen() {
 fn momentum_pan_at_extreme_pitch_caps_vertical_speed() {
     let glide_world_px = |velocity: ScreenCoordinate| {
         let mut transform = sized(800, 600);
-        limit(&mut transform, |limits| limits.max_pitch = 85.0_f64.to_radians()).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = MaxPitch::Fixed(85.0_f64.to_radians())).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
             zoom: Some(12.0),
@@ -341,7 +341,7 @@ fn momentum_pitches_a_padded_map_to_the_limit() {
     transform.start_momentum(&momentum, &AnimationOptions::default());
     transform.update_transitions(Some(start + Duration::from_secs(3)));
     assert!(!transform.in_transition());
-    assert_abs_diff_eq!(transform.view().pitch(), transform.state().limits().max_pitch, epsilon = 1e-12);
+    assert_abs_diff_eq!(transform.view().pitch(), transform.state().limits().max_pitch.max(), epsilon = 1e-12);
 }
 
 // A release too slow to glide, or a decay that can't, plans no glide; one

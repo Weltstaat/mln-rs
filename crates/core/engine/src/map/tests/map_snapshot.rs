@@ -64,7 +64,8 @@ fn snapshot_reports_every_member() {
         min_zoom: Some(1.0),
         max_zoom: Some(18.0),
         min_pitch: Some(5.0),
-        max_pitch: Some(50.0),
+        max_pitch: Some(crate::camera::MaxPitch::Fixed(50.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
     })
     .unwrap();
     map.set_tile_settings(&TileSettings {
@@ -118,7 +119,14 @@ fn snapshot_reports_every_member() {
 
     assert_eq!(
         snapshot.bounds,
-        CameraBounds { bounds: Some(bounds), min_zoom: 1.0, max_zoom: 18.0, min_pitch: 5.0, max_pitch: 50.0 }
+        CameraBounds {
+            bounds: Some(bounds),
+            min_zoom: 1.0,
+            max_zoom: 18.0,
+            min_pitch: 5.0,
+            max_pitch: crate::camera::MaxPitch::Fixed(50.0),
+            bearing: crate::camera::BearingLimit::Free,
+        }
     );
 
     let free_camera = map.transform_state().view().free_camera_options();
@@ -388,11 +396,15 @@ fn projection_from_a_globe_view_matches_the_map() {
         pitch: Some(10.0),
         ..Default::default()
     });
-    map.set_globe_free_bearing(true);
+    map.set_bounds(&BoundOptions {
+        bearing: Some(crate::camera::BearingLimit::DEFAULT_NORTH_UP),
+        ..Default::default()
+    })
+    .unwrap();
 
     let snapshot = map.snapshot();
     assert!(snapshot.globe_rendering);
-    assert!(snapshot.view.viewport.globe_free_bearing);
+    assert_eq!(snapshot.bounds.bearing, crate::camera::BearingLimit::DEFAULT_NORTH_UP);
     let view = snapshot.view;
     let vertical_perspective = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
     assert_eq!(view.projection, ViewProjection::BuiltIn(vertical_perspective));

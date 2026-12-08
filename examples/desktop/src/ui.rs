@@ -37,6 +37,24 @@ pub(crate) enum Action {
     PickStyle(usize),
     /// Override the map projection (`ProjectionOverride::Style` clears override).
     SetProjection(ProjectionOverride),
+    /// Set the globe pan mode (`Turntable` vs `Trackball`).
+    SetGlobePanMode(mln_engine::camera::GlobePanMode),
+    /// Toggle low-zoom north-up lock on flat and globe maps.
+    SetNorthUpEnabled(bool),
+    /// Update low-zoom north-up distance threshold.
+    SetNorthUpDistance(f64),
+    /// Toggle low-zoom pitch flattening on flat and globe maps.
+    SetFlattenPitchEnabled(bool),
+    /// Update the distance taper for low-zoom pitch flattening.
+    SetFlattenPitchTaper(mln_engine::camera::DistanceTaper),
+    /// Set pitch elasticity (`None` disables elastic overshoot).
+    SetPitchElasticity(Option<mln_engine::camera::AxisElasticity>),
+    /// Set bearing elasticity (`None` disables elastic overshoot).
+    SetBearingElasticity(Option<mln_engine::camera::AxisElasticity>),
+    /// Set camera roll in degrees.
+    SetRoll(f64),
+    /// Set maximum camera pitch (tilt) limit in degrees.
+    SetMaxPitch(f64),
     /// Activate a showcase by ID, or `None` to stop the active showcase.
     SelectProbe(Option<String>),
     /// Update one control of the active showcase.
@@ -70,6 +88,13 @@ pub(crate) struct Shown<'a> {
     /// The loaded style's own name, for a custom URL or showcase style.
     pub style_name: &'a str,
     pub projection: ProjectionOverride,
+    pub max_pitch: f64,
+    pub viewport_height: f64,
+    pub globe_pan_mode: mln_engine::camera::GlobePanMode,
+    pub bearing_limit: mln_engine::camera::BearingLimit,
+    pub pitch_elasticity: Option<mln_engine::camera::AxisElasticity>,
+    pub bearing_elasticity: Option<mln_engine::camera::AxisElasticity>,
+    pub flatten_pitch: Option<mln_engine::camera::DistanceTaper>,
     pub camera: LiveCamera,
     /// The sources' attributions, as HTML.
     pub attributions: &'a [String],
@@ -100,6 +125,9 @@ pub(crate) struct Controls {
     pub(crate) sheet_open: bool,
     tab: SheetTab,
     browsing_list: bool,
+    camera_open: bool,
+    pitch_elastic_open: bool,
+    bearing_elastic_open: bool,
     tools_open: bool,
     perf_open: bool,
     attribution_open: bool,
@@ -113,6 +141,9 @@ impl Default for Controls {
             sheet_open: false,
             tab: SheetTab::Showcases,
             browsing_list: false,
+            camera_open: false,
+            pitch_elastic_open: false,
+            bearing_elastic_open: false,
             tools_open: false,
             perf_open: false,
             // OSM requires attribution to be visible initially without interaction;
@@ -241,8 +272,14 @@ impl Controls {
             .constrain(true)
             .show(ctx, |ui| self.instruments(ui, shown, &palette, &mut actions));
 
-        // Tools popover (anchored just left of the top-right instrument column)
-        if self.tools_open {
+        // Camera / Tools popovers (anchored just left of the top-right instrument column)
+        if self.camera_open {
+            egui::Area::new(Id::unique("camera_popover"))
+                .anchor(Align2::RIGHT_TOP, vec2(-(GUTTER + TOOL_BTN + 18.0), GUTTER))
+                .order(Order::Tooltip)
+                .constrain(true)
+                .show(ctx, |ui| self.camera_popover(ui, shown, &palette, &mut actions));
+        } else if self.tools_open {
             egui::Area::new(Id::unique("tools_popover"))
                 .anchor(Align2::RIGHT_TOP, vec2(-(GUTTER + TOOL_BTN + 18.0), GUTTER))
                 .order(Order::Tooltip)
@@ -274,6 +311,8 @@ impl Controls {
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if shown.lab.popup.is_some() {
                 actions.push(Action::ClearPopup);
+            } else if self.camera_open {
+                self.camera_open = false;
             } else if self.tools_open {
                 self.tools_open = false;
             } else {
@@ -775,9 +814,14 @@ impl Controls {
             }
         });
 
-        // Tools button (accent indicator dot when any tool active)
+        // Camera & Tools buttons
+        let camera_active = shown.globe_pan_mode == mln_engine::camera::GlobePanMode::Trackball
+            || shown.bearing_limit != mln_engine::camera::BearingLimit::Free
+            || shown.flatten_pitch.is_some()
+            || shown.camera.roll.abs() > 0.5
+            || (shown.max_pitch - 60.0).abs() > 0.5;
         let tools = shown.lab.tools;
-        let any_active = tools.tile_grid
+        let tools_active = tools.tile_grid
             || tools.label_boxes
             || tools.inspect
             || self.perf_open
@@ -785,6 +829,44 @@ impl Controls {
             || shown.cache_disabled;
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
             ui.set_width(TOOL_BTN);
+            ui.spacing_mut().item_spacing.y = 2.0;
+
+            // Camera button
+            let (rect, resp) = ui.allocate_exact_size(vec2(TOOL_BTN, TOOL_BTN), Sense::click());
+            let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Camera");
+            let fill = if self.camera_open {
+                palette.accent.gamma_multiply(0.16)
+            } else if resp.hovered() {
+                palette.hover
+            } else {
+                Color32::TRANSPARENT
+            };
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::same(8), fill);
+            let fg = if self.camera_open { palette.accent } else { palette.ink };
+            let c = rect.center();
+            let body = Rect::from_center_size(pos2(c.x, c.y + 1.2), vec2(15.0, 10.5));
+            p.rect_stroke(body, CornerRadius::same(2), Stroke::new(1.5, fg), StrokeKind::Middle);
+            p.line_segment([pos2(c.x - 4.0, body.top()), pos2(c.x - 2.5, body.top() - 2.5)], Stroke::new(1.5, fg));
+            p.line_segment(
+                [pos2(c.x - 2.5, body.top() - 2.5), pos2(c.x + 2.5, body.top() - 2.5)],
+                Stroke::new(1.5, fg),
+            );
+            p.line_segment([pos2(c.x + 2.5, body.top() - 2.5), pos2(c.x + 4.0, body.top())], Stroke::new(1.5, fg));
+            p.circle_stroke(body.center(), 2.8, Stroke::new(1.4, fg));
+            if camera_active {
+                p.circle_filled(pos2(rect.right() - 6.0, rect.top() + 6.0), 3.0, palette.accent);
+            }
+            if resp.clicked() {
+                self.camera_open = !self.camera_open;
+                if self.camera_open {
+                    self.tools_open = false;
+                }
+            }
+
+            hairline_width(ui, TOOL_BTN, palette.rule);
+
+            // Tools button
             let (rect, resp) = ui.allocate_exact_size(vec2(TOOL_BTN, TOOL_BTN), Sense::click());
             let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Tools");
             let fill = if self.tools_open {
@@ -796,7 +878,6 @@ impl Controls {
             };
             let p = ui.painter();
             p.rect_filled(rect, CornerRadius::same(8), fill);
-            // Draw three horizontal slider lines cleanly.
             let fg = if self.tools_open { palette.accent } else { palette.ink };
             let c = rect.center();
             for (dy, knob_x) in [(-5.0, -3.5), (0.0, 3.5), (5.0, -1.5)] {
@@ -804,11 +885,14 @@ impl Controls {
                 p.line_segment([pos2(c.x - 7.5, y), pos2(c.x + 7.5, y)], Stroke::new(1.5, fg));
                 p.circle_filled(pos2(c.x + knob_x, y), 2.1, fg);
             }
-            if any_active {
+            if tools_active {
                 p.circle_filled(pos2(rect.right() - 6.0, rect.top() + 6.0), 3.0, palette.accent);
             }
             if resp.clicked() {
                 self.tools_open = !self.tools_open;
+                if self.tools_open {
+                    self.camera_open = false;
+                }
             }
         });
 
@@ -827,6 +911,159 @@ impl Controls {
             if compass_button(ui, shown.camera.bearing, palette).on_hover_text("Reset north").clicked() {
                 actions.push(Action::ResetNorth);
             }
+        });
+    }
+
+    fn camera_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
+        let cam = shown.camera;
+        let (meters_per_pixel, distance_m, altitude_m) = camera_metrics(&cam, shown.viewport_height);
+        palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.set_width(268.0);
+            egui::ScrollArea::vertical().max_height((shown.viewport_height as f32 - 120.0).max(240.0)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+
+                // Live camera readout
+                Frame::new()
+                    .fill(palette.well)
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 5.0;
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Center").size(11.0).color(palette.ink_muted));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!("{:.4}, {:.4}", cam.latitude, cam.longitude))
+                                        .size(11.0)
+                                        .monospace()
+                                        .color(palette.ink),
+                                );
+                            });
+                        });
+                        ui.columns(2, |cols| {
+                            metric_row(&mut cols[0], "Zoom", &format!("{:.2}", cam.zoom), palette);
+                            metric_row(&mut cols[1], "Scale", &format_scale(meters_per_pixel), palette);
+                        });
+                        ui.columns(2, |cols| {
+                            metric_row(&mut cols[0], "Bearing", &format!("{:.1}°", cam.bearing), palette);
+                            metric_row(&mut cols[1], "Tilt", &format!("{:.1}°", cam.pitch), palette);
+                        });
+                        ui.columns(2, |cols| {
+                            metric_row(&mut cols[0], "Altitude", &format_distance(altitude_m), palette);
+                            metric_row(&mut cols[1], "Distance", &format_distance(distance_m), palette);
+                        });
+                    });
+
+                // Pitch limit slider
+                let mut max_pitch = shown.max_pitch.clamp(0.0, 85.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Pitch limit").size(12.5).color(palette.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{}°", max_pitch.round() as i32))
+                                .size(11.5)
+                                .monospace()
+                                .color(palette.ink_muted),
+                        );
+                    });
+                });
+                ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+                if ui.add(egui::Slider::new(&mut max_pitch, 0.0..=85.0).step_by(1.0).show_value(false)).changed() {
+                    actions.push(Action::SetMaxPitch(max_pitch));
+                }
+
+                // Roll slider
+                let mut roll = shown.camera.roll.clamp(-45.0, 45.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Roll").size(12.5).color(palette.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{}°", roll.round() as i32))
+                                .size(11.5)
+                                .monospace()
+                                .color(palette.ink_muted),
+                        );
+                    });
+                });
+                ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+                if ui.add(egui::Slider::new(&mut roll, -45.0..=45.0).step_by(1.0).show_value(false)).changed() {
+                    actions.push(Action::SetRoll(roll));
+                }
+
+                let mut north_up =
+                    matches!(shown.bearing_limit, mln_engine::camera::BearingLimit::NorthUpBeyond { .. });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("North-up at low zoom").size(12.5).color(palette.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if pill_switch(ui, &mut north_up, palette).changed() {
+                            actions.push(Action::SetNorthUpEnabled(north_up));
+                        }
+                    });
+                });
+                if let mln_engine::camera::BearingLimit::NorthUpBeyond { distance } = shown.bearing_limit
+                    && let Some(distance) = north_up_distance_slider(ui, "north-up", distance, palette)
+                {
+                    actions.push(Action::SetNorthUpDistance(distance));
+                }
+                let mut flatten_pitch = shown.flatten_pitch.is_some();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Flatten pitch at low zoom").size(12.5).color(palette.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if pill_switch(ui, &mut flatten_pitch, palette).changed() {
+                            actions.push(Action::SetFlattenPitchEnabled(flatten_pitch));
+                        }
+                    });
+                });
+                if let Some(taper) = shown.flatten_pitch
+                    && let Some(updated) = taper_sliders(ui, "flatten-pitch", taper, palette)
+                {
+                    actions.push(Action::SetFlattenPitchTaper(updated));
+                }
+
+                hairline(ui, palette.rule);
+                elasticity_section(
+                    ui,
+                    "pitch-elastic",
+                    "Pitch elasticity",
+                    shown.pitch_elasticity,
+                    mln_engine::camera::AxisElasticity::PITCH,
+                    30.0,
+                    &mut self.pitch_elastic_open,
+                    palette,
+                    Action::SetPitchElasticity,
+                    actions,
+                );
+                elasticity_section(
+                    ui,
+                    "bearing-elastic",
+                    "Bearing elasticity",
+                    shown.bearing_elasticity,
+                    mln_engine::camera::AxisElasticity::BEARING,
+                    45.0,
+                    &mut self.bearing_elastic_open,
+                    palette,
+                    Action::SetBearingElasticity,
+                    actions,
+                );
+
+                hairline(ui, palette.rule);
+                ui.label(RichText::new("Globe pan").size(12.0).color(palette.ink_muted));
+                let active_mode = match shown.globe_pan_mode {
+                    mln_engine::camera::GlobePanMode::Turntable => "turntable",
+                    mln_engine::camera::GlobePanMode::Trackball => "trackball",
+                };
+                if let Some(chosen) =
+                    segmented_bar(ui, &[("turntable", "Turntable"), ("trackball", "Trackball")], active_mode, palette)
+                {
+                    let mode = if chosen == "trackball" {
+                        mln_engine::camera::GlobePanMode::Trackball
+                    } else {
+                        mln_engine::camera::GlobePanMode::Turntable
+                    };
+                    actions.push(Action::SetGlobePanMode(mode));
+                }
+            });
         });
     }
 
@@ -1004,6 +1241,259 @@ fn paint_map_popup(ctx: &egui::Context, popup: &MapPopup, palette: &Palette, act
     });
 }
 
+fn camera_metrics(cam: &LiveCamera, viewport_height: f64) -> (f64, f64, f64) {
+    const EARTH_RADIUS_M: f64 = 6_371_008.8;
+    const MERCATOR_MAX_LAT: f64 = 85.051_128_779_806_59;
+    let lat_rad = cam.latitude.clamp(-MERCATOR_MAX_LAT, MERCATOR_MAX_LAT).to_radians();
+    let meters_per_pixel =
+        (2.0 * std::f64::consts::PI * EARTH_RADIUS_M * lat_rad.cos()) / (512.0 * 2.0f64.powf(cam.zoom));
+    let half_fov = (cam.fov.clamp(1.0, 179.0) * 0.5).to_radians();
+    let camera_to_center_px = 0.5 * viewport_height.max(1.0) / half_fov.tan();
+    let distance_m = camera_to_center_px * meters_per_pixel;
+    let altitude_m = distance_m * cam.pitch.to_radians().cos().max(0.0);
+    (meters_per_pixel, distance_m, altitude_m)
+}
+
+fn format_scale(meters_per_pixel: f64) -> String {
+    if meters_per_pixel >= 1_000.0 {
+        format!("{:.1} km/px", meters_per_pixel / 1_000.0)
+    } else if meters_per_pixel >= 10.0 {
+        format!("{meters_per_pixel:.0} m/px")
+    } else {
+        format!("{meters_per_pixel:.2} m/px")
+    }
+}
+
+fn format_distance(meters: f64) -> String {
+    if meters >= 1_000_000.0 {
+        let km = (meters / 1_000.0).round() as u64;
+        format!("{},{:03} km", km / 1_000, km % 1_000)
+    } else if meters >= 10_000.0 {
+        format!("{:.0} km", meters / 1_000.0)
+    } else if meters >= 1_000.0 {
+        format!("{:.1} km", meters / 1_000.0)
+    } else {
+        format!("{meters:.0} m")
+    }
+}
+
+fn metric_row(ui: &mut Ui, label: &str, value: &str, palette: &Palette) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).size(11.0).color(palette.ink_muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(value).size(11.0).monospace().color(palette.ink));
+        });
+    });
+}
+
+fn format_km(meters: f64) -> String {
+    let km = (meters / 1_000.0).round() as u64;
+    if km >= 1_000 { format!("{},{:03} km", km / 1_000, km % 1_000) } else { format!("{km} km") }
+}
+
+fn north_up_distance_slider(ui: &mut Ui, id: &str, distance: f64, palette: &Palette) -> Option<f64> {
+    const MIN_KM: f64 = 10.0;
+    const MAX_KM: f64 = 30_000.0;
+    let mut km = (distance / 1_000.0).clamp(MIN_KM, MAX_KM);
+    let mut changed = false;
+
+    ui.push_id(id, |ui| {
+        ui.indent(id, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Distance").size(11.5).color(palette.ink_muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format_km(km * 1_000.0)).size(11.0).monospace().color(palette.ink_muted));
+                });
+            });
+            if ui.add(egui::Slider::new(&mut km, MIN_KM..=MAX_KM).logarithmic(true).show_value(false)).changed() {
+                km = km.round();
+                changed = true;
+            }
+        });
+    });
+
+    changed.then_some(km * 1_000.0)
+}
+
+#[expect(clippy::too_many_arguments, reason = "compact egui control helper")]
+fn elasticity_section(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    current: Option<mln_engine::camera::AxisElasticity>,
+    default_value: mln_engine::camera::AxisElasticity,
+    max_overshoot: f64,
+    open: &mut bool,
+    palette: &Palette,
+    make_action: fn(Option<mln_engine::camera::AxisElasticity>) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    let mut enabled = current.is_some();
+
+    ui.horizontal(|ui| {
+        let arrow = if enabled && *open { "▾" } else { "▸" };
+        let header = ui.add(
+            egui::Label::new(RichText::new(format!("{arrow} {label}")).size(12.5).color(palette.ink))
+                .sense(Sense::click()),
+        );
+        if enabled && header.clicked() {
+            *open = !*open;
+        }
+        if enabled {
+            header.on_hover_cursor(CursorIcon::PointingHand);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if pill_switch(ui, &mut enabled, palette).changed() {
+                actions.push(make_action(enabled.then_some(default_value)));
+            }
+            if let Some(e) = current {
+                ui.label(
+                    RichText::new(format!(
+                        "{}° · {}%",
+                        e.overshoot.round() as i32,
+                        (e.resistance * 100.0).round() as i32
+                    ))
+                    .size(10.5)
+                    .monospace()
+                    .color(palette.ink_muted),
+                );
+            }
+        });
+    });
+
+    if let Some(mut elastic) = current
+        && *open
+    {
+        let mut overshoot = elastic.overshoot.clamp(0.0, max_overshoot);
+        let mut resistance_pct = (elastic.resistance * 100.0).clamp(0.0, 95.0);
+        let mut duration_ms = (elastic.duration.as_secs_f64() * 1_000.0).clamp(0.0, 1_000.0);
+        let mut changed = false;
+
+        ui.push_id(id, |ui| {
+            ui.indent(id, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Overshoot").size(11.5).color(palette.ink_muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{}°", overshoot.round() as i32))
+                                .size(11.0)
+                                .monospace()
+                                .color(palette.ink_muted),
+                        );
+                    });
+                });
+                if ui
+                    .add(egui::Slider::new(&mut overshoot, 0.0..=max_overshoot).step_by(1.0).show_value(false))
+                    .changed()
+                {
+                    changed = true;
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Resistance").size(11.5).color(palette.ink_muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{}%", resistance_pct.round() as i32))
+                                .size(11.0)
+                                .monospace()
+                                .color(palette.ink_muted),
+                        );
+                    });
+                });
+                if ui.add(egui::Slider::new(&mut resistance_pct, 0.0..=95.0).step_by(5.0).show_value(false)).changed() {
+                    changed = true;
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Spring").size(11.5).color(palette.ink_muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} ms", duration_ms.round() as u64))
+                                .size(11.0)
+                                .monospace()
+                                .color(palette.ink_muted),
+                        );
+                    });
+                });
+                if ui.add(egui::Slider::new(&mut duration_ms, 0.0..=1_000.0).step_by(50.0).show_value(false)).changed()
+                {
+                    changed = true;
+                }
+            });
+        });
+
+        if changed {
+            elastic.overshoot = overshoot;
+            elastic.resistance = resistance_pct / 100.0;
+            elastic.duration = std::time::Duration::from_millis(duration_ms.round() as u64);
+            actions.push(make_action(Some(elastic)));
+        }
+    }
+}
+
+fn taper_sliders(
+    ui: &mut Ui,
+    id: &str,
+    taper: mln_engine::camera::DistanceTaper,
+    palette: &Palette,
+) -> Option<mln_engine::camera::DistanceTaper> {
+    const MIN_KM: f64 = 10.0;
+    const MAX_KM: f64 = 30_000.0;
+    let mut start_km = (taper.start_distance / 1_000.0).clamp(MIN_KM, MAX_KM);
+    let mut end_km = (taper.end_distance / 1_000.0).clamp(MIN_KM, MAX_KM);
+    let mut changed = false;
+
+    ui.push_id(id, |ui| {
+        ui.indent(id, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Start").size(11.5).color(palette.ink_muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format_km(start_km * 1_000.0)).size(11.0).monospace().color(palette.ink_muted),
+                    );
+                });
+            });
+            if ui.add(egui::Slider::new(&mut start_km, MIN_KM..=MAX_KM).logarithmic(true).show_value(false)).changed() {
+                start_km = start_km.round();
+                if end_km < start_km {
+                    end_km = start_km;
+                }
+                changed = true;
+            }
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("End").size(11.5).color(palette.ink_muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format_km(end_km * 1_000.0)).size(11.0).monospace().color(palette.ink_muted),
+                    );
+                });
+            });
+            if ui.add(egui::Slider::new(&mut end_km, MIN_KM..=MAX_KM).logarithmic(true).show_value(false)).changed() {
+                end_km = end_km.round();
+                if start_km > end_km {
+                    start_km = end_km;
+                }
+                changed = true;
+            }
+        });
+    });
+
+    changed.then_some(mln_engine::camera::DistanceTaper {
+        start_distance: start_km * 1_000.0,
+        end_distance: end_km * 1_000.0,
+        easing: taper.easing,
+    })
+}
+
 fn paint_box_zoom(ctx: &egui::Context, [a, b]: [ScreenCoordinate; 2], palette: &Palette) {
     let rect = Rect::from_two_pos(pos2(a.x as f32, a.y as f32), pos2(b.x as f32, b.y as f32));
     let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::unique("box_zoom")));
@@ -1054,6 +1544,13 @@ mod tests {
             dark: false,
             style_name: "Liberty",
             projection: ProjectionOverride::Style,
+            max_pitch: 60.0,
+            viewport_height: 800.0,
+            globe_pan_mode: mln_engine::camera::GlobePanMode::Turntable,
+            bearing_limit: mln_engine::camera::BearingLimit::DEFAULT_NORTH_UP,
+            pitch_elasticity: Some(mln_engine::camera::AxisElasticity::PITCH),
+            bearing_elasticity: Some(mln_engine::camera::AxisElasticity::BEARING),
+            flatten_pitch: Some(mln_engine::camera::DistanceTaper::DEFAULT_PITCH),
             camera: LiveCamera::default(),
             attributions: &attributions,
             backend: Kind::ALL[0],

@@ -151,8 +151,7 @@ export type WebLabHostEffect =
   | { type: "loadCatalogStyle"; key: string }
   | { type: "restoreCatalogStyle" }
   | { type: "probeStyleDark"; dark: boolean }
-  | { type: "projection"; projection: ProjectionType | null }
-  | { type: "freeBearing"; on: boolean };
+  | { type: "projection"; projection: ProjectionType | null };
 
 /** What the map draws with, each a build of the module. */
 export type Backend = "webgpu" | "webgl2";
@@ -284,9 +283,23 @@ export type ToMap =
   // (WebMap::set_projection): a style spec projection type, or null for the
   // style's own.
   | { type: "projection"; projection: ProjectionType | null }
-  // Whether drags and zooms on the globe turn the bearing
-  // (WebMap::set_globe_free_bearing).
-  | { type: "globeFreeBearing"; on: boolean }
+  // How pan, fling, and anchored zoom gestures move the camera on the globe
+  // (WebMap::set_globe_pan_mode).
+  | { type: "globePanMode"; mode: "turntable" | "trackball" }
+  | {
+      type: "northUp";
+      enabled: boolean;
+      distanceKm: number;
+      durationMs: number;
+    }
+  | {
+      type: "flattenPitch";
+      enabled: boolean;
+      startKm: number;
+      endKm: number;
+    }
+  | { type: "roll"; roll: number }
+  | { type: "maxPitch"; maxPitch: number }
   // Another map's camera, which this one follows.
   | { type: "follow"; camera: Camera }
   // Stop the camera's own motion: an ease, momentum, a wheel's eased zoom.

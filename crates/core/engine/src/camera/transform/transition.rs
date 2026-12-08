@@ -72,6 +72,9 @@ pub(super) struct Transition {
     /// For a gesture's momentum, the gesture's serial: its end ends the
     /// gesture, unless another one started since.
     pub(super) gesture: Option<u64>,
+    /// Allows pitch to exceed `effective_max_pitch` (still capped at
+    /// `limits.max_pitch`) while an elastic tilt spring-back transition runs.
+    pub(super) allow_pitch_overshoot: bool,
 }
 
 impl Transition {
@@ -104,6 +107,7 @@ impl Transition {
             parts: CameraParts::default(),
             command: None,
             gesture: None,
+            allow_pitch_overshoot: false,
         }
     }
 
@@ -264,13 +268,34 @@ impl ImmediateTarget {
     }
 }
 
+/// Physical rendering pitch ceiling (degrees) for elastic gesture overshoot,
+/// safely inside Mercator's 89.25° horizon limit.
+pub(super) const PHYSICAL_MAX_PITCH_DEG: f64 = 87.0;
+
+/// Highest pitch (in radians) an elastic tilt gesture may reach: at least
+/// `limits_max_pitch`, and up to `PHYSICAL_MAX_PITCH_DEG` above it.
+pub(super) fn physical_max_pitch(limits_max_pitch: f64) -> f64 {
+    mln_style::math::deg2rad(PHYSICAL_MAX_PITCH_DEG).max(limits_max_pitch)
+}
+
+/// Caps pitch to `state.max_pitch_now()` (the single resting pitch ceiling from
+/// `CameraLimits::max_pitch`) on both flat and globe projections.
+pub(super) fn apply_pitch_limit(state: &mut TransformState) {
+    let max_pitch = state.max_pitch_now();
+    if state.view().pitch() > max_pitch {
+        state.set_pitch(max_pitch);
+    }
+}
+
 /// Puts `camera`, composed over `current`, the camera of `state`, on
 /// `state` within its limits. In particular, center and zoom jointly
 /// determine the geographic bounds, which constrain `camera`.
 ///
 /// The angles no command changed stay as they are, so that converting
 /// them to degrees and back doesn't move them.
-fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut CameraOptions) {
+/// An elastic gesture may carry the pitch past its resting ceiling, up to
+/// [`physical_max_pitch`], when `allow_pitch_overshoot` is set.
+fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut CameraOptions, allow_pitch_overshoot: bool) {
     let padding = camera.padding.unwrap_or_default();
     let fov = camera.fov.filter(|_| camera.fov != current.fov).map(mln_style::math::deg2rad);
     let angle =
@@ -280,7 +305,12 @@ fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut Camer
         Some(pitch) => mln_style::math::deg2rad(pitch),
         None => state.view().pitch(),
     };
-    let pitch = f64::min(state.limits().max_pitch, pitch);
+    let hard_ceiling = if allow_pitch_overshoot {
+        physical_max_pitch(state.limits().max_pitch.max())
+    } else {
+        state.limits().max_pitch.max()
+    };
+    let pitch = f64::min(hard_ceiling, pitch);
     let center_altitude = camera.center_altitude.unwrap_or_default();
     let mut zoom = camera.zoom.unwrap_or_default();
     state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
@@ -294,6 +324,9 @@ fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut Camer
         center_altitude: Some(center_altitude),
         lat_lng_zoom: Some((center, zoom)),
     });
+    if !allow_pitch_overshoot {
+        apply_pitch_limit(state);
+    }
 }
 
 /// Where an anchored command leaves the center over `ground`, in `camera`,
@@ -318,7 +351,7 @@ fn anchored_end(
     let mut state = state.clone();
     let current = state.camera_options(None);
     let altitude = current.center_altitude;
-    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera });
+    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera }, false);
     if state.view().is_globe() || !sees_plane(state.view(), anchor, height) {
         return state.view().center(WrapMode::Wrapped);
     }
@@ -347,10 +380,18 @@ impl Transform {
     /// Resolves `camera`'s anchor into a y-up screen point, its world location,
     /// and the plane/sphere height it holds on, ignoring anchors overridden by
     /// an explicit center or with no valid location.
-    fn resolve_anchor(&self, camera: &CameraOptions) -> Option<(ScreenCoordinate, LatLng, f64)> {
+    ///
+    /// With `pivot`, for a command that turns or tilts without zooming, a
+    /// globe's anchor slides toward the view's center near the rim or a pole,
+    /// where turning around it would shake the view.
+    fn resolve_anchor(&self, camera: &CameraOptions, pivot: bool) -> Option<(ScreenCoordinate, LatLng, f64)> {
         let mut anchor = if camera.center.is_some() { None } else { camera.anchor }?;
         let anchor_height = self.anchor_height(&anchor, &anchor);
         anchor.y = f64::from(self.state.view().size().height) - anchor.y;
+        if pivot && self.state.view().is_globe() {
+            anchor =
+                VerticalPerspectiveProjection::conditioned_pivot_anchor(self.state.view(), &anchor, anchor_height)?;
+        }
         // An anchor past a registered projection's edge holds nothing, and
         // the command turns around the center instead.
         if !self.state.view().has_lat_lng_at(&anchor, anchor_height) {
@@ -404,18 +445,38 @@ impl Transform {
         match globe_zoom_around {
             Some((location, zoom_before)) if self.state.view().zoom() != zoom_before => {
                 let zoom_delta = self.state.view().zoom() - zoom_before;
-                let free_bearing = self.state.view().globe_free_bearing();
+                let pan_mode = self.gesture.globe_pan_mode;
                 VerticalPerspectiveProjection::zoom_around_point(
                     &mut self.state,
                     &anchor,
                     &location,
                     height,
                     zoom_delta,
-                    free_bearing,
+                    pan_mode,
                 );
             }
             _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, before_center, index),
         }
+    }
+
+    /// Whether an elastic tilt gesture or its spring-back may carry the pitch
+    /// past its resting ceiling.
+    fn allows_pitch_overshoot(&self) -> bool {
+        self.gesture.pitch_rubberband.is_some() || self.has_active_pitch_spring()
+    }
+
+    /// Whether to turn the bearing to north at once: only for instant
+    /// commands at or past `CameraLimits::bearing`'s distance, as gestures,
+    /// glides and animations ease back to north elastically. `immediate`
+    /// tells that the command being placed went straight to
+    /// [`apply_immediate`](Self::apply_immediate) and isn't among the
+    /// running transitions.
+    fn enforces_north_up(&self, immediate: bool) -> bool {
+        self.state.is_north_up_now()
+            && !self.gesture.active
+            && self.gesture.bearing_rubberband.is_none()
+            && (!immediate || self.source == CameraChangeSource::Command)
+            && self.transitions.iter().all(|t| t.source == CameraChangeSource::Command && t.duration.is_zero())
     }
 
     /// Applies an immediate (zero-duration) camera command without allocating
@@ -430,7 +491,8 @@ impl Transform {
         if self.clamped() {
             fields &= !ALTITUDE;
         }
-        let own_anchor = self.resolve_anchor(camera);
+        let changes_zoom = fields & ZOOM != 0 && target.zoom != self.state.view().zoom();
+        let own_anchor = self.resolve_anchor(camera, !changes_zoom);
         if own_anchor.is_some() {
             fields |= CENTER;
         }
@@ -459,10 +521,13 @@ impl Transform {
         let fov = (fields & FOV != 0).then_some(target.fov);
         let angle = (fields & BEARING != 0).then_some(target.angle);
         let roll = (fields & ROLL != 0).then_some(target.roll);
-        let pitch = f64::min(
-            self.state.limits().max_pitch,
-            if fields & PITCH != 0 { target.pitch } else { self.state.view().pitch() },
-        );
+        let allow_pitch_overshoot = self.allows_pitch_overshoot();
+        let hard_ceiling = if allow_pitch_overshoot {
+            physical_max_pitch(self.state.limits().max_pitch.max())
+        } else {
+            self.state.limits().max_pitch.max()
+        };
+        let pitch = f64::min(hard_ceiling, if fields & PITCH != 0 { target.pitch } else { self.state.view().pitch() });
         let mut center_altitude = (fields & ALTITUDE != 0).then_some(target.center_altitude);
 
         let mut lands = false;
@@ -511,9 +576,15 @@ impl Transform {
             center_altitude,
             lat_lng_zoom: Some((center, zoom)),
         });
+        if !allow_pitch_overshoot {
+            apply_pitch_limit(&mut self.state);
+        }
 
         if let Some(anchored) = anchored {
             self.apply_anchor(anchored, globe_zoom_around, before_center);
+        }
+        if self.enforces_north_up(true) {
+            self.state.set_angle(0.0);
         }
         if lands {
             self.stand_on_ground();
@@ -554,7 +625,9 @@ impl Transform {
         let mut coupled_fields = if flight { CENTER | ZOOM } else { 0 };
         fields |= coupled_fields;
 
-        let (anchor, anchor_lat_lng, anchor_height) = match self.resolve_anchor(camera) {
+        let target = frame(&self.state, 1.0);
+        let changes_zoom = flight || target.zoom != Some(self.state.view().zoom());
+        let (anchor, anchor_lat_lng, anchor_height) = match self.resolve_anchor(camera, !changes_zoom) {
             Some((anchor, lat_lng, height)) => {
                 fields |= CENTER;
                 coupled_fields = fields;
@@ -563,9 +636,8 @@ impl Transform {
             None => (None, LatLng::default(), 0.0),
         };
 
-        let target = frame(&self.state, 1.0);
         let panning = flight || anchor.is_some() || camera.center != Some(self.view().center(WrapMode::Unwrapped));
-        let scaling = flight || target.zoom != Some(self.view().zoom());
+        let scaling = changes_zoom;
         let rotating = target.bearing != Some(-mln_style::math::rad2deg(self.view().angle()));
         let moving_fields = (if panning { CENTER } else { 0 })
             | (if scaling { ZOOM } else { 0 })
@@ -631,9 +703,13 @@ impl Transform {
 
         // The altitude is set before the anchor holds its location, so that it
         // holds at the frame's altitude (see `place`).
-        place(&mut self.state, &current, &mut camera);
+        let allow_pitch_overshoot = self.allows_pitch_overshoot();
+        place(&mut self.state, &current, &mut camera, allow_pitch_overshoot);
         if let Some(anchored) = anchored {
             self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default());
+        }
+        if self.enforces_north_up(false) {
+            self.state.set_angle(0.0);
         }
         if lands {
             self.stand_on_ground();
@@ -660,7 +736,7 @@ impl Transform {
         before_center: LatLng,
         index: Option<usize>,
     ) {
-        if !self.view().is_globe() && !sees_plane(self.view(), anchor, height) {
+        if !sees_plane(self.view(), anchor, height) {
             let zoom = self.view().zoom();
             self.state.set_lat_lng_zoom(&before_center, zoom);
             if let Some(index) = index {

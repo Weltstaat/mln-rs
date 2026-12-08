@@ -463,7 +463,7 @@ static void a_view_projection_ignores_the_maps_constraints(void) {
   mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
   bounds.fields = MLN_BOUND_OPTION_MAX_ZOOM | MLN_BOUND_OPTION_MAX_PITCH;
   bounds.max_zoom = 4.0;
-  bounds.max_pitch = 10.0;
+  bounds.max_pitch = (mln_max_pitch){.max_degrees = 10.0};
   MLN_TEST_AWAIT_OK(
     mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
   );

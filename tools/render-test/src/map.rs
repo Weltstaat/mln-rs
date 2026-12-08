@@ -356,7 +356,11 @@ impl RuntimeMap {
         driven.wait(Ok(attached)).map_err(|e| format!("a render session: {}", e.message))?;
         if config.max_pitch.is_some() || config.max_zoom.is_some() {
             watchdog::doing(Some("while setting the map's bounds"));
-            let bounds = BoundOptions { max_pitch: config.max_pitch, max_zoom: config.max_zoom, ..Default::default() };
+            let bounds = BoundOptions {
+                max_pitch: config.max_pitch.map(mln_engine::camera::MaxPitch::Fixed),
+                max_zoom: config.max_zoom,
+                ..Default::default()
+            };
             driven.wait(map.set_bounds(bounds)).map_err(|e| e.message)?;
         }
         watchdog::doing(None);

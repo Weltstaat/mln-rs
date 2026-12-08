@@ -33,7 +33,6 @@ impl Default for LiveCamera {
 /// user gestures and host toggles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HostState {
-    pub free_bearing: bool,
     pub camera: LiveCamera,
 }
 

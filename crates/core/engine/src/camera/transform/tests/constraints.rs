@@ -71,7 +71,7 @@ fn pitch_lands_within_its_limits() {
         let mut transform = sized(1, 1);
         limit(&mut transform, |limits| {
             limits.min_pitch = deg2rad(min);
-            limits.max_pitch = deg2rad(max);
+            limits.max_pitch = MaxPitch::Fixed(deg2rad(max));
         })
         .unwrap();
         transform.jump_to(&CameraOptions { pitch: Some(requested), ..Default::default() });
@@ -80,11 +80,11 @@ fn pitch_lands_within_its_limits() {
 
     let mut transform = sized(1, 1);
     limit(&mut transform, |limits| limits.min_pitch = deg2rad(45.0)).unwrap();
-    assert!(limit(&mut transform, |limits| limits.max_pitch = deg2rad(10.0)).is_err());
-    limit(&mut transform, |limits| limits.max_pitch = deg2rad(45.0)).unwrap();
+    assert!(limit(&mut transform, |limits| limits.max_pitch = MaxPitch::Fixed(deg2rad(10.0))).is_err());
+    limit(&mut transform, |limits| limits.max_pitch = MaxPitch::Fixed(deg2rad(45.0))).unwrap();
     assert!(limit(&mut transform, |limits| limits.min_pitch = deg2rad(60.0)).is_err());
     assert_ulps_eq!(deg2rad(45.0), transform.state().limits().min_pitch);
-    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().max_pitch);
+    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().max_pitch.max());
 }
 
 /// Padding and a resize leave the pitch at its minimum: padding that moves

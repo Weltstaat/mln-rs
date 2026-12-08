@@ -177,6 +177,58 @@ typedef enum mln_gesture_anchor : uint32_t {
   MLN_GESTURE_ANCHOR_CAMERA_CENTER = 1,
 } mln_gesture_anchor;
 
+/** The fields that mln_axis_elasticity sets. */
+typedef enum MLN_BINDING("kind=bitmask") mln_axis_elasticity_field : uint32_t {
+  MLN_AXIS_ELASTICITY_OVERSHOOT = 1U << 0U,
+  MLN_AXIS_ELASTICITY_RESISTANCE = 1U << 1U,
+  MLN_AXIS_ELASTICITY_DURATION_MS = 1U << 2U,
+  MLN_AXIS_ELASTICITY_EASING = 1U << 3U,
+} mln_axis_elasticity_field;
+
+/** A set of mln_axis_elasticity_field bits. */
+typedef uint32_t mln_axis_elasticity_fields;
+
+/**
+ * How an interactive gesture yields elastically past a camera limit and
+ * springs back on release (or when zooming across a distance-gated limit).
+ *
+ * A setting whose bit isn't set keeps its current value.
+ */
+typedef struct mln_axis_elasticity {
+  mln_axis_elasticity_fields fields;
+  /** Asymptotic overshoot past the limit, in the axis's unit (degrees). */
+  double overshoot MLN_BINDING("mask=fields;bit=MLN_AXIS_ELASTICITY_OVERSHOOT");
+  /**
+   * Overscroll resistance in `[0, 1)` (higher is stiffer; initial yield slope
+   * is `1 - resistance`).
+   */
+  double resistance
+    MLN_BINDING("mask=fields;bit=MLN_AXIS_ELASTICITY_RESISTANCE");
+  /** Spring-back ease duration in milliseconds. Zero snaps immediately. */
+  double duration_ms
+    MLN_BINDING("mask=fields;bit=MLN_AXIS_ELASTICITY_DURATION_MS");
+  /** Cubic Bézier easing curve for the spring-back. */
+  mln_unit_bezier easing
+    MLN_BINDING("mask=fields;bit=MLN_AXIS_ELASTICITY_EASING");
+} mln_axis_elasticity;
+
+/** How pan, fling, and anchored zoom gestures move the camera on a globe. */
+typedef enum mln_globe_pan_mode : uint32_t {
+  /**
+   * Holds the camera's bearing fixed while panning: horizontal motion turns
+   * the planet about its polar axis (in the camera's bearing frame) and
+   * vertical motion travels along the meridian, blending into exact pointer
+   * hold as you zoom in.
+   */
+  MLN_GLOBE_PAN_MODE_TURNTABLE = 0,
+  /**
+   * Turns the planet freely in 3D like a physical trackball: the grabbed point
+   * stays under the pointer everywhere, including over the poles, and the
+   * bearing turns with the planet.
+   */
+  MLN_GLOBE_PAN_MODE_TRACKBALL = 1,
+} mln_globe_pan_mode;
+
 /** The fields that mln_gesture_pan_options sets. */
 typedef enum MLN_BINDING(
   "kind=bitmask"
@@ -184,6 +236,7 @@ typedef enum MLN_BINDING(
   MLN_GESTURE_PAN_OPTION_ENABLED = 1U << 0U,
   MLN_GESTURE_PAN_OPTION_GLIDES = 1U << 1U,
   MLN_GESTURE_PAN_OPTION_MOMENTUM = 1U << 2U,
+  MLN_GESTURE_PAN_OPTION_GLOBE_MODE = 1U << 3U,
 } mln_gesture_pan_option_field;
 
 /** A set of mln_gesture_pan_option_field bits. */
@@ -198,6 +251,9 @@ typedef struct mln_gesture_pan_options {
   bool glides MLN_BINDING("mask=fields;bit=MLN_GESTURE_PAN_OPTION_GLIDES");
   mln_momentum_decay momentum
     MLN_BINDING("mask=fields;bit=MLN_GESTURE_PAN_OPTION_MOMENTUM");
+  /** How pan, fling, and anchored zoom gestures move the camera on a globe. */
+  mln_globe_pan_mode globe_mode
+    MLN_BINDING("mask=fields;bit=MLN_GESTURE_PAN_OPTION_GLOBE_MODE");
 } mln_gesture_pan_options;
 
 /** The fields that mln_gesture_axis_options sets. */
@@ -210,6 +266,8 @@ typedef enum MLN_BINDING(
   MLN_GESTURE_AXIS_OPTION_SNAPS = 1U << 3U,
   MLN_GESTURE_AXIS_OPTION_SNAP = 1U << 4U,
   MLN_GESTURE_AXIS_OPTION_NOTCHES = 1U << 5U,
+  MLN_GESTURE_AXIS_OPTION_ELASTIC = 1U << 6U,
+  MLN_GESTURE_AXIS_OPTION_ELASTICITY = 1U << 7U,
 } mln_gesture_axis_option_field;
 
 /** A set of mln_gesture_axis_option_field bits. */
@@ -237,6 +295,10 @@ typedef struct mln_gesture_axis_options {
     "length=notch_count;mask=fields;bit=MLN_GESTURE_AXIS_OPTION_NOTCHES"
   );
   size_t notch_count;
+  /** Whether gestures yield elastically past limits on this axis. */
+  bool elastic MLN_BINDING("mask=fields;bit=MLN_GESTURE_AXIS_OPTION_ELASTIC");
+  mln_axis_elasticity elasticity
+    MLN_BINDING("mask=fields;bit=MLN_GESTURE_AXIS_OPTION_ELASTICITY");
 } mln_gesture_axis_options;
 
 /** Camera-level rules for each part of the camera. */

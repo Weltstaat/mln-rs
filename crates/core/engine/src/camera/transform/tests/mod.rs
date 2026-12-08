@@ -20,8 +20,9 @@ use mln_style::unitbezier::UnitBezier;
 
 use super::{Transform, TransformEvent};
 use crate::camera::{
-    AnimationOptions, CameraLimits, CameraMomentum, CameraOptions, ConstrainMode, MomentumDecay, MomentumDecayModel,
-    MomentumEasing, MomentumGlide, TransformState, TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
+    AnimationOptions, CameraLimits, CameraMomentum, CameraOptions, ConstrainMode, MaxPitch, MomentumDecay,
+    MomentumDecayModel, MomentumEasing, MomentumGlide, TransformState, TransitionEnd, TransitionOutcome,
+    VerticalPerspectiveProjection,
 };
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};

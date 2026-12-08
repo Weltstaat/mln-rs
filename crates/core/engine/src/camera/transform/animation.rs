@@ -122,7 +122,12 @@ impl Transform {
             self.state.min_zoom_at_latitude_with(lat_lng_end.latitude(), target_globe),
             self.state.limits().max_zoom,
         );
-        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, self.state.limits().max_pitch);
+        let max_pitch = if self.gesture.pitch_rubberband.is_some() {
+            super::transition::physical_max_pitch(self.state.limits().max_pitch.max())
+        } else {
+            self.state.limits().max_pitch.max()
+        };
+        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, max_pitch);
         fov = mln_style::math::clamp_f64(fov, crate::camera::MIN_FIELD_OF_VIEW, crate::camera::MAX_FIELD_OF_VIEW);
 
         let moves_around_anchor = camera.anchor.is_some() && camera.center.is_none();
@@ -393,7 +398,12 @@ impl Transform {
             self.state.min_zoom_at_latitude_with(lat_lng_end.latitude(), target_globe),
             self.state.limits().max_zoom,
         );
-        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, self.state.limits().max_pitch);
+        let max_pitch = if self.gesture.pitch_rubberband.is_some() {
+            super::transition::physical_max_pitch(self.state.limits().max_pitch.max())
+        } else {
+            self.state.limits().max_pitch.max()
+        };
+        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, max_pitch);
         fov = mln_style::math::clamp_f64(fov, crate::camera::MIN_FIELD_OF_VIEW, crate::camera::MAX_FIELD_OF_VIEW);
 
         // Minimize rotation by taking the shorter path around the circle.

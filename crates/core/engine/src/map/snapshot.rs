@@ -57,8 +57,10 @@ pub struct CameraBounds {
     pub max_zoom: f64,
     /// The lowest pitch, in degrees.
     pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    /// The highest pitch ceiling, in degrees (fixed or distance-tapered).
+    pub max_pitch: crate::camera::MaxPitch,
+    /// Bearing constraint.
+    pub bearing: crate::camera::BearingLimit,
 }
 
 impl From<CameraBounds> for BoundOptions {
@@ -70,6 +72,7 @@ impl From<CameraBounds> for BoundOptions {
             max_zoom: Some(bounds.max_zoom),
             min_pitch: Some(bounds.min_pitch),
             max_pitch: Some(bounds.max_pitch),
+            bearing: Some(bounds.bearing),
         }
     }
 }

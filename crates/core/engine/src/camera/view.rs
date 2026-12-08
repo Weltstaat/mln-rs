@@ -88,9 +88,6 @@ pub(crate) struct ViewParams {
     /// Whether the center of the map the view comes from stands on its
     /// terrain, which [`View::map_view`] reports.
     pub(crate) center_clamped_to_ground: bool,
-    /// Whether drags and zooms on the globe of the map the view comes from
-    /// turn the bearing, which [`View::map_view`] reports.
-    pub(crate) globe_free_bearing: bool,
     /// What the view draws in: the style's built-in projection as it was
     /// last set, or a registered projection.
     pub(crate) projection: ViewProjection,
@@ -127,7 +124,6 @@ impl ViewParams {
             north_orientation: NorthOrientation::Upwards,
             constrain_mode,
             center_clamped_to_ground: true,
-            globe_free_bearing: false,
             projection: ViewProjection::BuiltIn(ProjectionDefinition::default()),
             padding: EdgeInsets::default(),
             x: 0.0,
@@ -283,11 +279,20 @@ impl View {
         self.params.center_clamped_to_ground
     }
 
-    /// Whether drags and zooms on the globe turn the bearing
-    /// ([`Viewport::globe_free_bearing`]).
+    /// Physical camera-to-center distance in meters, invariant across latitude
+    /// and unbounded into negative zooms, on both flat and globe projections.
     #[must_use]
-    pub(crate) fn globe_free_bearing(&self) -> bool {
-        self.params.globe_free_bearing
+    pub(crate) fn camera_distance_meters(&self) -> f64 {
+        let scale = self.params.scale;
+        if !scale.is_finite() || scale <= 0.0 || self.params.size.is_empty() {
+            return f64::INFINITY;
+        }
+        let latitude = self.center(WrapMode::Unwrapped).latitude();
+        let radius_px = VerticalPerspectiveProjection::globe_radius_pixels(Projection::world_size(scale), latitude);
+        if !radius_px.is_finite() || radius_px <= 0.0 {
+            return f64::INFINITY;
+        }
+        self.camera_to_center_distance() * (VerticalPerspectiveProjection::GLOBE_RADIUS_METERS / radius_px)
     }
 
     /// The center's offset from the middle of the view that the padding
@@ -561,7 +566,6 @@ impl View {
                 north_orientation: self.params.north_orientation,
                 constrain_mode: self.params.constrain_mode,
                 center_clamped_to_ground: self.params.center_clamped_to_ground,
-                globe_free_bearing: self.params.globe_free_bearing,
                 frustum_offset: self.params.frustum_offset,
             },
             projection: self.params.projection.clone(),
