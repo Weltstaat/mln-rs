@@ -40,7 +40,7 @@ use crate::descriptor_set::{
     build_pipeline_layout,
 };
 use crate::device::Device;
-use crate::{shaders, vk_state};
+use crate::{log_target, shaders, vk_state};
 
 /// The sets each descriptor pool starts with room for.
 const DESCRIPTOR_POOL_SIZE: u32 = 256;
@@ -1025,6 +1025,7 @@ impl VulkanGpu {
                         ShaderBinding::merge(&mut reads, shader_binding);
                     }
                     let create_info = vk::ShaderModuleCreateInfo::default().code(&compiled.spirv);
+                    let _span = tracing::trace_span!(target: log_target::RENDER, "vk_shader_module").entered();
                     // SAFETY: the code is the SPIR-V module naga wrote.
                     unsafe { self.vk().create_shader_module(&create_info, None) }.map_err(vk_error(name))
                 });
@@ -1293,8 +1294,10 @@ impl VulkanGpu {
             .render_pass(render_pass);
         // SAFETY: the create info points at live state, and the modules,
         // the layout and the render pass are this backend's.
+        let span = tracing::trace_span!(target: log_target::RENDER, "vk_graphics_pipeline").entered();
         let pipeline = unsafe { self.vk().create_graphics_pipelines(self.pipeline_cache, &[create_info], None) }
             .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
+        drop(span);
         self.device.shared.mark_pipeline_cache_dirty();
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
         Ok(pipeline)

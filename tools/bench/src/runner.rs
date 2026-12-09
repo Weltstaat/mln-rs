@@ -68,6 +68,9 @@ pub(crate) fn exec(scenario: &Scenario, out: &Path, image: Option<PathBuf>) -> R
     let gpu = bench.gpu.take();
     let fixtures = bench.fixtures.take();
     let metrics = bench.finish();
+    if crate::spans::enabled() {
+        eprint!("{}", crate::spans::report(scenario.name));
+    }
     let run = Run {
         scenario: scenario.name.to_owned(),
         kind: scenario.kind,
