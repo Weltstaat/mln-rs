@@ -1124,198 +1124,197 @@ mod tests {
         }
     }
 
-    static A: Program = program("A");
-    static B: Program = program("B");
-
-    static PROPERTIES: [Property; 3] = [Property::new("color"), Property::new("opacity"), Property::new("arc")];
-    static C: Program = Program {
-        clip_layer_depth: true,
-        properties: &PROPERTIES,
-        defines: &["ELEVATION_COLOR", "TILE_CLIP"],
-        ..program("C")
-    };
-    const TILE_CLIP: Define = C.define("TILE_CLIP");
-    const ELEVATION_COLOR: Define = C.define("ELEVATION_COLOR");
+    fn defines(key: &ShaderKey) -> Vec<String> {
+        let text = |(name, value): &(Cow<'_, str>, Cow<'_, str>)| {
+            if value.is_empty() { name.to_string() } else { format!("{name}={value}") }
+        };
+        key.define_values().iter().map(text).collect()
+    }
 
     #[test]
-    fn shader_keys_define_their_variants_in_text_order() {
-        let variant = |ratio, projection, uniforms: &[&str]| {
-            let uniforms = PropertySet::of(&C, |property| uniforms.contains(&property.name));
-            ShaderKey::variant(&C, ProgramParameters::new(ratio), projection, uniforms)
-        };
-        let all = ["color", "opacity", "arc"];
-        let both = variant(2.0, ProjectionVariant::GlobeTerrain, &["arc", "opacity"]);
-        let named = both.clone().with_named_define("ZZZ", "").and_then(|key| key.with_named_define("FOO", "1"));
-        let named = named.and_then(|key| key.with_named_define("AAA", "")).expect("valid defines");
-        let cases: [(ShaderKey, &[(&str, &str)]); 12] = [
-            (ShaderKey::new(&A), &[]),
-            (ShaderKey::new(&C), &[("CLIP_LAYER_DEPTH", "")]),
-            (
-                variant(1.0, ProjectionVariant::Mercator, &[]),
-                &[("CLIP_LAYER_DEPTH", ""), ("DEVICE_PIXEL_RATIO", "1.0")],
-            ),
-            (
-                variant(1.0, ProjectionVariant::Mercator, &all),
-                &[
-                    ("CLIP_LAYER_DEPTH", ""),
-                    ("DEVICE_PIXEL_RATIO", "1.0"),
-                    ("HAS_UNIFORM_u_arc", ""),
-                    ("HAS_UNIFORM_u_color", ""),
-                    ("HAS_UNIFORM_u_opacity", ""),
-                ],
-            ),
-            (
-                variant(2.5, ProjectionVariant::Globe, &[]),
-                &[("CLIP_LAYER_DEPTH", ""), ("DEVICE_PIXEL_RATIO", "2.5"), ("PROJECTION_GLOBE", "")],
-            ),
-            (
-                variant(2.5, ProjectionVariant::Globe, &all),
-                &[
-                    ("CLIP_LAYER_DEPTH", ""),
-                    ("DEVICE_PIXEL_RATIO", "2.5"),
-                    ("HAS_UNIFORM_u_arc", ""),
-                    ("HAS_UNIFORM_u_color", ""),
-                    ("HAS_UNIFORM_u_opacity", ""),
-                    ("PROJECTION_GLOBE", ""),
-                ],
-            ),
-            (
-                variant(3.0, ProjectionVariant::Terrain, &[]),
-                &[("CLIP_LAYER_DEPTH", ""), ("DEVICE_PIXEL_RATIO", "3.0"), ("TERRAIN", "")],
-            ),
-            (
-                variant(3.0, ProjectionVariant::Terrain, &all),
-                &[
-                    ("CLIP_LAYER_DEPTH", ""),
-                    ("DEVICE_PIXEL_RATIO", "3.0"),
-                    ("HAS_UNIFORM_u_arc", ""),
-                    ("HAS_UNIFORM_u_color", ""),
-                    ("HAS_UNIFORM_u_opacity", ""),
-                    ("TERRAIN", ""),
-                ],
-            ),
-            (
-                variant(2.0, ProjectionVariant::GlobeTerrain, &[]),
-                &[("CLIP_LAYER_DEPTH", ""), ("DEVICE_PIXEL_RATIO", "2.0"), ("PROJECTION_GLOBE", ""), ("TERRAIN", "")],
-            ),
-            (
-                variant(2.0, ProjectionVariant::GlobeTerrain, &all),
-                &[
-                    ("CLIP_LAYER_DEPTH", ""),
-                    ("DEVICE_PIXEL_RATIO", "2.0"),
-                    ("HAS_UNIFORM_u_arc", ""),
-                    ("HAS_UNIFORM_u_color", ""),
-                    ("HAS_UNIFORM_u_opacity", ""),
-                    ("PROJECTION_GLOBE", ""),
-                    ("TERRAIN", ""),
-                ],
-            ),
-            (
-                both.with_define(TILE_CLIP).with_define(ELEVATION_COLOR),
-                &[
-                    ("CLIP_LAYER_DEPTH", ""),
-                    ("DEVICE_PIXEL_RATIO", "2.0"),
-                    ("ELEVATION_COLOR", ""),
-                    ("HAS_UNIFORM_u_arc", ""),
-                    ("HAS_UNIFORM_u_opacity", ""),
-                    ("PROJECTION_GLOBE", ""),
-                    ("TERRAIN", ""),
-                    ("TILE_CLIP", ""),
-                ],
-            ),
-            (
-                named,
-                &[
-                    ("AAA", ""),
-                    ("CLIP_LAYER_DEPTH", ""),
-                    ("DEVICE_PIXEL_RATIO", "2.0"),
-                    ("FOO", "1"),
-                    ("HAS_UNIFORM_u_arc", ""),
-                    ("HAS_UNIFORM_u_opacity", ""),
-                    ("PROJECTION_GLOBE", ""),
-                    ("TERRAIN", ""),
-                    ("ZZZ", ""),
-                ],
-            ),
-        ];
-        for (key, expected) in cases {
-            let defines = key.define_values();
-            let defines: Vec<(&str, &str)> = defines.iter().map(|(name, value)| (&**name, &**value)).collect();
-            assert_eq!(defines, expected, "{key:?}");
-        }
+    fn named_defines_ignore_order_and_repeats() {
+        static P: Program = program("P");
+        let key = ShaderKey::new(&P).with_named_define("B", "").unwrap();
+        let key = key.with_named_define("A", "").unwrap().with_named_define("B", "").unwrap();
+        assert_eq!(key, ShaderKey::new(&P).with_named_define("A", "").unwrap().with_named_define("B", "").unwrap());
+        assert_eq!(defines(&key), ["A", "B"]);
+    }
+
+    #[test]
+    fn shader_keys_of_two_programs_differ() {
+        static P: Program = program("P");
+        static Q: Program = program("Q");
+        assert_ne!(ShaderKey::new(&P), ShaderKey::new(&Q));
+    }
+
+    #[test]
+    fn a_program_that_clips_to_its_layers_depth_always_defines_it() {
+        static P: Program = program("P");
+        static CLIPPED: Program = Program { clip_layer_depth: true, ..program("CLIPPED") };
+        assert_eq!(defines(&ShaderKey::new(&P)), Vec::<String>::new());
+        assert_eq!(defines(&ShaderKey::new(&CLIPPED)), ["CLIP_LAYER_DEPTH"]);
+    }
+
+    #[test]
+    fn a_variant_defines_its_pixel_ratio_and_projection() {
+        static P: Program = program("P");
+        let variant =
+            |projection| ShaderKey::variant(&P, ProgramParameters::new(2.5), projection, PropertySet::default());
+        assert_eq!(defines(&variant(ProjectionVariant::Mercator)), ["DEVICE_PIXEL_RATIO=2.5"]);
+        assert_eq!(defines(&variant(ProjectionVariant::Globe)), ["DEVICE_PIXEL_RATIO=2.5", "PROJECTION_GLOBE"]);
+        assert_eq!(defines(&variant(ProjectionVariant::Terrain)), ["DEVICE_PIXEL_RATIO=2.5", "TERRAIN"]);
+        assert_eq!(
+            defines(&variant(ProjectionVariant::GlobeTerrain)),
+            ["DEVICE_PIXEL_RATIO=2.5", "PROJECTION_GLOBE", "TERRAIN"]
+        );
+    }
+
+    #[test]
+    fn a_variant_defines_the_uniforms_it_reads_in_text_order() {
+        static PROPERTIES: [Property; 3] = [Property::new("color"), Property::new("opacity"), Property::new("arc")];
+        static P: Program = Program { properties: &PROPERTIES, ..program("P") };
+        let variant =
+            |uniforms| ShaderKey::variant(&P, ProgramParameters::new(1.0), ProjectionVariant::Mercator, uniforms);
+        assert_eq!(defines(&variant(PropertySet::default())), ["DEVICE_PIXEL_RATIO=1.0"]);
+        assert_eq!(
+            defines(&variant(PropertySet::of(&P, |property| property.name != "color"))),
+            ["DEVICE_PIXEL_RATIO=1.0", "HAS_UNIFORM_u_arc", "HAS_UNIFORM_u_opacity"]
+        );
+        assert_eq!(
+            defines(&variant(PropertySet::of(&P, |_| true))),
+            ["DEVICE_PIXEL_RATIO=1.0", "HAS_UNIFORM_u_arc", "HAS_UNIFORM_u_color", "HAS_UNIFORM_u_opacity"]
+        );
+    }
+
+    #[test]
+    fn declared_defines_join_a_variants_in_text_order() {
+        static P: Program =
+            Program { clip_layer_depth: true, defines: &["ELEVATION_COLOR", "TILE_CLIP"], ..program("P") };
+        let key = ShaderKey::variant(
+            &P,
+            ProgramParameters::new(2.0),
+            ProjectionVariant::GlobeTerrain,
+            PropertySet::default(),
+        );
+        let key = key.with_define(P.define("TILE_CLIP")).with_define(P.define("ELEVATION_COLOR"));
+        assert_eq!(
+            defines(&key),
+            [
+                "CLIP_LAYER_DEPTH",
+                "DEVICE_PIXEL_RATIO=2.0",
+                "ELEVATION_COLOR",
+                "PROJECTION_GLOBE",
+                "TERRAIN",
+                "TILE_CLIP"
+            ]
+        );
+    }
+
+    #[test]
+    fn declared_defines_ignore_order_and_repeats() {
+        static P: Program = Program { defines: &["ELEVATION_COLOR", "TILE_CLIP"], ..program("P") };
+        let (tile_clip, elevation_color) = (P.define("TILE_CLIP"), P.define("ELEVATION_COLOR"));
+        assert_eq!(
+            ShaderKey::new(&P).with_define(tile_clip).with_define(elevation_color),
+            ShaderKey::new(&P).with_define(elevation_color).with_define(tile_clip).with_define(tile_clip)
+        );
+    }
+
+    #[test]
+    fn a_declared_define_may_be_added_by_its_name() {
+        static P: Program = Program { defines: &["TILE_CLIP"], ..program("P") };
+        assert_eq!(
+            ShaderKey::new(&P).with_named_define("TILE_CLIP", "").unwrap(),
+            ShaderKey::new(&P).with_define(P.define("TILE_CLIP"))
+        );
+    }
+
+    #[test]
+    fn setting_a_define_says_whether_the_key_changed() {
+        static P: Program = Program { defines: &["TILE_CLIP"], ..program("P") };
+        let tile_clip = P.define("TILE_CLIP");
+        let mut toggled = ShaderKey::new(&P);
+        assert!(toggled.set_define(tile_clip, true));
+        assert!(!toggled.set_define(tile_clip, true));
+        assert!(toggled.set_define(tile_clip, false));
+        assert_eq!(toggled, ShaderKey::new(&P));
+    }
+
+    #[test]
+    fn another_programs_define_leaves_a_key_alone() {
+        static P: Program = Program { defines: &["TILE_CLIP"], ..program("P") };
+        static Q: Program = program("Q");
+        let mut key = ShaderKey::new(&Q);
+        assert!(!key.set_define(P.define("TILE_CLIP"), true));
+        assert_eq!(key, ShaderKey::new(&Q));
+    }
+
+    #[test]
+    fn a_named_define_joins_the_keys_defines_with_its_value() {
+        static P: Program = program("P");
+        let key =
+            ShaderKey::variant(&P, ProgramParameters::new(1.0), ProjectionVariant::Terrain, PropertySet::default());
+        let key = key.with_named_define("ZZZ", "").unwrap().with_named_define("FOO", "1").unwrap();
+        assert_eq!(defines(&key), ["DEVICE_PIXEL_RATIO=1.0", "FOO=1", "TERRAIN", "ZZZ"]);
+    }
+
+    #[test]
+    fn a_named_define_must_not_be_one_the_engine_sets() {
+        static P: Program = program("P");
+        let refused = |name, value| ShaderKey::new(&P).with_named_define(name, value).unwrap_err().to_string();
+        assert_eq!(refused("TERRAIN", ""), r#"invalid define "TERRAIN": the engine sets it"#);
+        assert_eq!(refused("PROJECTION_GLOBE", ""), r#"invalid define "PROJECTION_GLOBE": the engine sets it"#);
+        assert_eq!(refused("CLIP_LAYER_DEPTH", ""), r#"invalid define "CLIP_LAYER_DEPTH": the engine sets it"#);
+        assert_eq!(refused("DEVICE_PIXEL_RATIO", "3.0"), r#"invalid define "DEVICE_PIXEL_RATIO": the engine sets it"#);
+        assert_eq!(refused("HAS_UNIFORM_u_color", ""), r#"invalid define "HAS_UNIFORM_u_color": the engine sets it"#);
+    }
+
+    #[test]
+    fn a_named_define_must_be_an_identifier() {
+        static P: Program = program("P");
+        let refused = |name| ShaderKey::new(&P).with_named_define(name, "").unwrap_err().to_string();
+        assert_eq!(refused(""), r#"invalid define "": not an identifier"#);
+        assert_eq!(refused("FOO BAR"), r#"invalid define "FOO BAR": not an identifier"#);
+        assert_eq!(refused("FOO=1"), r#"invalid define "FOO=1": not an identifier"#);
+        assert_eq!(refused("1FOO"), r#"invalid define "1FOO": not an identifier"#);
+    }
+
+    #[test]
+    fn a_named_defines_value_must_not_span_lines() {
+        static P: Program = program("P");
+        let refused = ShaderKey::new(&P).with_named_define("FOO", "1\n#define TERRAIN").unwrap_err();
+        assert_eq!(refused.to_string(), r#"invalid define "FOO": its value spans lines"#);
+    }
+
+    #[test]
+    fn a_declared_define_takes_no_value() {
+        static P: Program = Program { defines: &["TILE_CLIP"], ..program("P") };
+        let refused = ShaderKey::new(&P).with_named_define("TILE_CLIP", "1").unwrap_err();
+        assert_eq!(refused.to_string(), r#"invalid define "TILE_CLIP": the program declares it without a value"#);
     }
 
     #[test]
     fn a_variant_includes_the_items_of_each_define_it_compiles_with() {
-        let color = PropertySet::of(&C, |property| property.name == "color");
-        let key = ShaderKey::variant(&C, ProgramParameters::new(1.0), ProjectionVariant::Globe, color);
-        let key = key.with_define(TILE_CLIP).with_named_define("FOO", "1").expect("a valid define");
-        let cases = [
-            ("PROJECTION_GLOBE", true),
-            ("TERRAIN", false),
-            ("CLIP_LAYER_DEPTH", true),
-            ("DEVICE_PIXEL_RATIO", true),
-            ("HAS_UNIFORM_u_color", true),
-            ("HAS_UNIFORM_u_arc", false),
-            ("TILE_CLIP", true),
-            ("ELEVATION_COLOR", false),
-            ("FOO", true),
-            ("BAR", false),
-        ];
-        for (name, included) in cases {
-            assert_eq!(key.includes(Variants::Defined(name)), included, "{name}");
-        }
-    }
-
-    #[test]
-    fn shader_keys_of_the_same_variant_are_equal() {
-        let key = ShaderKey::new(&C);
-        assert_eq!(
-            key.clone().with_define(TILE_CLIP).with_define(ELEVATION_COLOR),
-            key.clone().with_define(ELEVATION_COLOR).with_define(TILE_CLIP).with_define(TILE_CLIP)
-        );
-        assert_eq!(key.clone().with_named_define("TILE_CLIP", "").ok(), Some(key.clone().with_define(TILE_CLIP)));
-        let named = |names: [&str; 2]| {
-            names.into_iter().try_fold(ShaderKey::new(&A), |key, name| key.with_named_define(name, "")).ok()
+        static PROPERTIES: [Property; 2] = [Property::new("color"), Property::new("arc")];
+        static P: Program = Program {
+            clip_layer_depth: true,
+            properties: &PROPERTIES,
+            defines: &["ELEVATION_COLOR", "TILE_CLIP"],
+            ..program("P")
         };
-        assert_eq!(named(["X", "Y"]), named(["Y", "X"]));
-        assert_ne!(ShaderKey::new(&A), ShaderKey::new(&B));
-
-        let mut toggled = key.clone();
-        assert!(toggled.set_define(TILE_CLIP, true));
-        assert!(!toggled.set_define(TILE_CLIP, true));
-        assert!(toggled.set_define(TILE_CLIP, false));
-        assert_eq!(toggled, key);
-        assert!(!ShaderKey::new(&A).set_define(TILE_CLIP, true));
-    }
-
-    #[test]
-    fn a_named_define_is_added_with_its_value() {
-        let key = ShaderKey::new(&A).with_named_define("FOO", "1").and_then(|key| key.with_named_define("BAR", ""));
-        let key = key.expect("valid defines");
-        let defines = key.define_values();
-        let defines: Vec<(&str, &str)> = defines.iter().map(|(name, value)| (&**name, &**value)).collect();
-        assert_eq!(defines, [("BAR", ""), ("FOO", "1")]);
-    }
-
-    #[test]
-    fn a_named_define_must_not_alias_the_keys_own() {
-        let cases = [
-            ("TERRAIN", ""),
-            ("PROJECTION_GLOBE", ""),
-            ("CLIP_LAYER_DEPTH", ""),
-            ("DEVICE_PIXEL_RATIO", "3.0"),
-            ("HAS_UNIFORM_u_color", ""),
-            ("", ""),
-            ("FOO BAR", ""),
-            ("FOO=1", ""),
-            ("1FOO", ""),
-            ("FOO", "1\n#define TERRAIN"),
-            ("TILE_CLIP", "1"),
-        ];
-        for (name, value) in cases {
-            assert!(ShaderKey::new(&C).with_named_define(name, value).is_err(), "{name:?} = {value:?}");
-        }
+        let color = PropertySet::of(&P, |property| property.name == "color");
+        let key = ShaderKey::variant(&P, ProgramParameters::new(1.0), ProjectionVariant::Globe, color);
+        let key = key.with_define(P.define("TILE_CLIP")).with_named_define("FOO", "1").unwrap();
+        assert!(key.includes(Variants::Defined("PROJECTION_GLOBE")));
+        assert!(!key.includes(Variants::Defined("TERRAIN")));
+        assert!(key.includes(Variants::Defined("CLIP_LAYER_DEPTH")));
+        assert!(key.includes(Variants::Defined("DEVICE_PIXEL_RATIO")));
+        assert!(key.includes(Variants::Defined("HAS_UNIFORM_u_color")));
+        assert!(!key.includes(Variants::Defined("HAS_UNIFORM_u_arc")));
+        assert!(key.includes(Variants::Defined("TILE_CLIP")));
+        assert!(!key.includes(Variants::Defined("ELEVATION_COLOR")));
+        assert!(key.includes(Variants::Defined("FOO")));
+        assert!(!key.includes(Variants::Defined("BAR")));
     }
 
     #[test]
