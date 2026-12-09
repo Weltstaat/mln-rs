@@ -113,7 +113,11 @@ pub(crate) fn check() -> Result<(), String> {
             stale.push(program.name);
         }
     }
-    if stale.is_empty() { Ok(()) } else { Err(format!("stale SPIR-V and DXIL of {stale:?}: run `mise run generate:hlsl`")) }
+    if stale.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("stale SPIR-V and DXIL of {stale:?}: run `mise run generate:hlsl`"))
+    }
 }
 
 /// Compiles every variant of each program as D3D12 compiles it on the
