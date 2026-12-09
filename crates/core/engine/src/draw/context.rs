@@ -13,8 +13,8 @@ use std::rc::Rc;
 use mln_gfx::Size;
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{
-    BufferId, BufferUsage, Caps, Gpu, GpuError, PipelineId, PipelineKey, ResourceId, SamplerId, ShaderId, ShaderKey,
-    TextureFormat, TextureId,
+    BufferId, BufferUsage, Caps, Gpu, GpuError, PipelineId, PipelineKey, ResourceId, SamplerId, ShaderId, ShaderJob,
+    ShaderKey, TextureFormat, TextureId,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
@@ -23,7 +23,7 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::TextureChannelDataType;
-use mln_style::hash::HashMap;
+use mln_style::hash::{HashMap, HashSet};
 
 use crate::draw::after_gpu::AfterGpuQueue;
 use crate::draw::buffer::{self, Buffer};
@@ -56,6 +56,9 @@ pub struct Context {
     shader_keys: HashMap<(&'static Program, u16, ProjectionVariant), ShaderKey>,
     /// The shader of each key a draw used.
     shaders: HashMap<ShaderKey, ShaderId>,
+    /// The keys whose compiles [`prepare_shaders`](Self::prepare_shaders)
+    /// started, until [`release_shaders`](Self::release_shaders).
+    prepared: HashSet<ShaderKey>,
     /// The pipeline of each key a draw used.
     pipelines: HashMap<PipelineKey, PipelineId>,
     /// The buffers of default attribute values, one per format, with the
@@ -103,6 +106,7 @@ impl Context {
             program_parameters: ProgramParameters::new(pixel_ratio),
             shader_keys: HashMap::default(),
             shaders: HashMap::default(),
+            prepared: HashSet::default(),
             pipelines: HashMap::default(),
             default_vertex_buffers: HashMap::default(),
             textures: Store::default(),
@@ -522,10 +526,39 @@ impl Context {
         self.shader_keys.clear();
     }
 
+    /// Starts compiling the shaders of `keys` that no draw made yet and no
+    /// earlier call started, through `gpu`, which hands `spawn` the work it
+    /// does off this thread ([`Gpu::prepare_shader`]): the draws that make
+    /// them ([`shader`](Self::shader)) take what the work made.
+    pub(crate) fn prepare_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        keys: impl IntoIterator<Item = ShaderKey>,
+        spawn: &mut dyn FnMut(ShaderJob),
+    ) {
+        for key in keys {
+            if self.shaders.contains_key(&key) || self.prepared.contains(&key) {
+                continue;
+            }
+            if let Some(job) = gpu.prepare_shader(&key) {
+                spawn(job);
+            }
+            self.prepared.insert(key);
+        }
+    }
+
     /// The shader of `key`, made through `gpu` on first use.
     pub(crate) fn shader(&mut self, gpu: &mut dyn Gpu, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         if let Some(&shader) = self.shaders.get(key) {
             return Ok(shader);
+        }
+        if !self.prepared.contains(key) {
+            tracing::debug!(
+                target: log_target::RENDER,
+                program = key.program().name,
+                defines = ?key.defines(),
+                "A draw compiles a shader that no layer prepared"
+            );
         }
         let shader = gpu.create_shader(key)?;
         self.shaders.insert(key.clone(), shader);
@@ -639,6 +672,7 @@ impl Context {
     /// bindings and geometry released before it: for a new pixel ratio,
     /// once the draws made with them went. Draws made later make new ones.
     pub(crate) fn release_shaders(&mut self) {
+        self.prepared.clear();
         let queue = &self.device.queue;
         for (_, pipeline) in self.pipelines.drain() {
             queue.push(Release::Resource(pipeline.into()));

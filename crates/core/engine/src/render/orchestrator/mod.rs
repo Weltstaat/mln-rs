@@ -8,6 +8,7 @@ mod style;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use mln_gfx::gpu::{Gpu, ShaderKey};
 use mln_style::collections::VecSet;
 use mln_style::diff::{StyleDiff, sources_by_id};
 use mln_style::expression::GlobalStateMap;
@@ -19,8 +20,10 @@ use mln_style::{Source, Style};
 
 pub(crate) use self::draws::step_opaque_cutoff;
 use crate::camera::View;
+use crate::draw::context::Context;
 use crate::draw::draws::SingleDraw;
 use crate::draw::projection::TileProjections;
+use crate::draw::resources::Resources;
 use crate::draw::store::TextureKey;
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::image::image_store::ImageStore;
@@ -476,6 +479,23 @@ impl RenderOrchestrator {
         self.sky_pass = crate::render::sky_pass::SkyPass::default();
         self.globe_depth_pass = GlobeDepthPass::default();
         self.terrain.release_shaders();
+    }
+
+    /// Adds to `keys` the keys of the shaders the render layers are likely
+    /// to draw with in frames on the globe if `globe`, over terrain if
+    /// `terrain`, of those that haven't added them
+    /// ([`RenderLayer::add_shaders`]).
+    pub(crate) fn add_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        globe: bool,
+        terrain: bool,
+        keys: &mut Vec<ShaderKey>,
+    ) {
+        for layer in &mut self.layers {
+            layer.add_shaders(Resources::new(&mut *gpu, &mut *context), globe, terrain, keys);
+        }
     }
 
     /// Drops every render layer, and the shared targets.

@@ -42,7 +42,9 @@ use crate::layer::bucket_geometry::{GeometryVec, bucket_indexes, bucket_vertices
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::layout::{BuildCx, Layout, LayoutCx};
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders};
-use crate::layer::render_layer::{EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, UpdateCx};
+use crate::layer::render_layer::{
+    EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, ShadersCx, TileCx, UpdateCx,
+};
 use crate::layer::tile_input::{Features, NoTiles, TileData};
 use crate::render::static_data::RenderStaticData;
 use crate::render::terrain::SurfaceLight;
@@ -609,6 +611,11 @@ impl Layer for TestBackground {
             None,
         );
         cx.pick_tiles(tiles);
+    }
+
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let key = cx.res.shader_key(&TEST, Uniforms::default(), cx.projection);
+        cx.add(key);
     }
 
     fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], out: &mut Draws) {

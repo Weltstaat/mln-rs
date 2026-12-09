@@ -1,0 +1,158 @@
+//! The result of work that a backend hands its caller to run on another
+//! thread ahead of the call that needs it ([`Gpu::prepare_shader`]), such as
+//! a shader's compile: [`Prepared`] is the backend's half, which the call
+//! takes the result from, and [`ShaderJob`] the caller's, which runs the
+//! work.
+//!
+//! The call never waits for a job that hasn't started: it claims the work,
+//! which the job then skips, and does it on its own thread. It waits only
+//! for a job that is running, which ends. A job that the caller drops
+//! unrun, or one whose work panics, leaves the work to the call.
+//!
+//! [`Gpu::prepare_shader`]: crate::gpu::Gpu::prepare_shader
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+use parking_lot::{Condvar, Mutex};
+
+use crate::gpu::ShaderJob;
+use crate::log_target;
+
+/// Where a [`Prepared`]'s work stands.
+enum State<T> {
+    /// Its job hasn't started.
+    Queued,
+    Running,
+    Done(T),
+    /// Its result was taken, its work claimed before its job started, or
+    /// its job's work panicked: the job does nothing, and a take finds no
+    /// result.
+    Gone,
+}
+
+struct Slot<T> {
+    state: Mutex<State<T>>,
+    done: Condvar,
+}
+
+/// The result of work that a [`ShaderJob`] does on another thread, which
+/// [`take`](Self::take) waits for while the job runs. Dropping it skips the
+/// job if it hasn't started.
+pub struct Prepared<T> {
+    slot: Arc<Slot<T>>,
+}
+
+impl<T: Send + 'static> Prepared<T> {
+    /// The result of `work`, and the job that does it.
+    pub fn new(work: impl FnOnce() -> T + Send + 'static) -> (Prepared<T>, ShaderJob) {
+        let slot = Arc::new(Slot { state: Mutex::new(State::Queued), done: Condvar::new() });
+        let job_slot = Arc::clone(&slot);
+        let job: ShaderJob = Box::new(move || {
+            let slot = job_slot;
+            {
+                let mut state = slot.state.lock();
+                if !matches!(*state, State::Queued) {
+                    return;
+                }
+                *state = State::Running;
+            }
+            let result = catch_unwind(AssertUnwindSafe(work));
+            if result.is_err() {
+                tracing::error!(target: log_target::RENDER, "Work prepared for a GPU call panicked; the call does it");
+            }
+            *slot.state.lock() = result.map_or(State::Gone, State::Done);
+            slot.done.notify_all();
+        });
+        (Prepared { slot }, job)
+    }
+}
+
+impl<T> Prepared<T> {
+    /// The result of the work: once the job is done, waiting for it while
+    /// it runs. `None` where the job hasn't started, which it then skips,
+    /// or its work panicked: the caller does the work itself.
+    pub fn take(self) -> Option<T> {
+        let mut state = self.slot.state.lock();
+        while matches!(*state, State::Running) {
+            self.slot.done.wait(&mut state);
+        }
+        match std::mem::replace(&mut *state, State::Gone) {
+            State::Done(result) => Some(result),
+            State::Queued | State::Running | State::Gone => None,
+        }
+    }
+
+    /// Whether the job finished its work, so that [`take`](Self::take)
+    /// returns at once with the result.
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        matches!(*self.slot.state.lock(), State::Done(_))
+    }
+}
+
+impl<T> Drop for Prepared<T> {
+    fn drop(&mut self) {
+        let mut state = self.slot.state.lock();
+        if matches!(*state, State::Queued) {
+            *state = State::Gone;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn a_take_after_the_job_returns_its_result() {
+        let (prepared, job) = Prepared::new(|| 7);
+        job();
+        assert!(prepared.is_done());
+        assert_eq!(prepared.take(), Some(7));
+    }
+
+    #[test]
+    fn a_take_before_the_job_starts_claims_the_work() {
+        let (ran_tx, ran_rx) = mpsc::channel();
+        let (prepared, job) = Prepared::new(move || ran_tx.send(()).is_ok());
+        assert_eq!(prepared.take(), None);
+        job();
+        assert!(ran_rx.try_recv().is_err(), "the job ran claimed work");
+    }
+
+    #[test]
+    fn a_take_waits_for_a_running_job() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+        let (prepared, job) = Prepared::new(move || {
+            let _ = started_tx.send(());
+            let _ = finish_rx.recv();
+            3
+        });
+        let worker = std::thread::spawn(job);
+        started_rx.recv().unwrap();
+        let taker = std::thread::spawn(move || prepared.take());
+        finish_tx.send(()).unwrap();
+        assert_eq!(taker.join().unwrap(), Some(3));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn work_that_panics_leaves_the_work_to_the_take() {
+        let (prepared, job) = Prepared::<u32>::new(|| panic!("the work failed"));
+        job();
+        assert_eq!(prepared.take(), None);
+    }
+
+    #[test]
+    fn a_dropped_result_skips_its_job() {
+        let (ran_tx, ran_rx) = mpsc::channel();
+        let (prepared, job) = Prepared::new(move || ran_tx.send(()).is_ok());
+        drop(prepared);
+        job();
+        assert!(ran_rx.try_recv().is_err(), "the job ran work no one takes");
+    }
+}

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, StoreOp, TargetFormats};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, ShaderKey, StoreOp, TargetFormats};
+use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::{RenderingStats, TerrainStats};
 use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
 use mln_gfx::{FrameImage, Handoff, Rgba};
@@ -11,8 +12,10 @@ use mln_style::time::Instant;
 use crate::camera::FrameProjection;
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawGroups, DrawOrder};
+use crate::draw::vertex_attribute::Uniforms;
 use crate::exec::event_queue::Waker;
 use crate::exec::pool::Pool;
+use crate::map_mode::MapMode;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::events::{RenderMode, RendererEvent, RendererEvents};
 use crate::render::frame::Frame;
@@ -21,7 +24,9 @@ use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
+use crate::render::shader_compiles::ShaderCompiles;
 use crate::render::update_parameters::UpdateParameters;
+use crate::shaders::programs;
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
 use crate::worker::worker_codec::RemoteWorkers;
@@ -133,6 +138,10 @@ struct Encoder {
     /// ratio, which the next update's render layers no
     /// longer draw with.
     shaders_replaced: bool,
+    /// Where the shaders the layers are likely to draw with compile ahead.
+    compiles: ShaderCompiles,
+    /// The keys of those shaders, kept for their storage.
+    likely_shaders: Vec<ShaderKey>,
     render_state: RenderState,
     /// Where the last frame drew the map.
     frame_projection: Option<FrameProjection>,
@@ -226,6 +235,8 @@ impl Renderer {
                 clip_masks: ClipMasks::default(),
                 layer_composite: LayerComposite::default(),
                 shaders_replaced: false,
+                compiles: ShaderCompiles::new(pool),
+                likely_shaders: Vec::new(),
                 render_state: RenderState::Never,
                 frame_projection: None,
                 timings: RenderTimings::default(),
@@ -321,6 +332,7 @@ impl Renderer {
         if std::mem::take(&mut encoder.shaders_replaced) {
             encoder.context.release_shaders();
         }
+        encoder.prepare_shaders(gpu, orchestrator, update_parameters);
         let frame = frame?;
         Some(UpdatedFrame { frame, parameters: Arc::clone(update_parameters), updated: Instant::now() })
     }
@@ -568,6 +580,30 @@ impl Renderer {
 }
 
 impl Encoder {
+    /// Starts compiling the shaders that the layers' draws are likely to
+    /// draw with in frames of `parameters`, which the orchestrator's layers
+    /// add once they have values ([`RenderLayer::add_shaders`]), before
+    /// their tiles arrive, with the masks that clip their tiles.
+    ///
+    /// [`RenderLayer::add_shaders`]: crate::layer::render_layer::RenderLayer::add_shaders
+    fn prepare_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        orchestrator: &mut RenderOrchestrator,
+        parameters: &UpdateParameters,
+    ) {
+        let globe = parameters.view.is_globe();
+        let terrain = parameters.style.terrain().is_some() && parameters.mode != MapMode::Tile;
+        let Encoder { context, compiles, likely_shaders: keys, .. } = self;
+        orchestrator.add_shaders(gpu, context, globe, terrain, keys);
+        if keys.is_empty() {
+            return;
+        }
+        let variant = if globe { ProjectionVariant::Globe } else { ProjectionVariant::Mercator };
+        keys.push(context.shader_key(&programs::CLIPPING_MASK, Uniforms::default(), variant));
+        context.prepare_shaders(gpu, keys.drain(..), &mut |job| compiles.spawn(job));
+    }
+
     /// The second phase of a frame: builds and refreshes the GPU objects of
     /// the layers' draws of `frame` on `gpu`, draws them into `image` and
     /// submits them. It reads the style, the sources, the tiles each layer

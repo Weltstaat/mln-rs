@@ -10,15 +10,20 @@
 //! or stencil that the last pass into its texture discarded, whose draws
 //! would test undefined values. A readback reads zeros. Buffers keep what
 //! is written to them, for the tests to read ([`FakeGpu::buffer_bytes`]).
+//! It records the shaders it prepares and makes ([`FakeGpu::shader_calls`]),
+//! and hands out a compile job for each it prepares, which reports where it
+//! ran, where a test asks for them ([`FakeGpu::send_jobs_to`]).
 
 use std::any::Any;
+use std::sync::mpsc::Sender;
+use std::thread::ThreadId;
 
 use mln_gfx::gpu::validation::{self, BufferInfo, Dependents, TextureInfo};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, DepthStencilAttachment, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId, ResourceId,
-    SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId,
-    TextureRegion,
+    SamplerId, ShaderId, ShaderJob, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc, TextureFormat,
+    TextureId, TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::HashMap;
@@ -38,8 +43,19 @@ const CAPS: Caps = Caps {
     shader_tile_clip: false,
 };
 
+/// A shader call of a [`FakeGpu`], with the key it named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ShaderCall {
+    Prepare(ShaderKey),
+    Create(ShaderKey),
+}
+
 #[derive(Default)]
 pub(crate) struct FakeGpu {
+    /// The shader calls, in order.
+    shader_calls: Vec<ShaderCall>,
+    /// Where each prepared shader's job reports the thread it ran on.
+    jobs: Option<Sender<(ShaderKey, ThreadId)>>,
     buffers: SlotMap<BufferId, BufferInfo>,
     /// The bytes written to each buffer, zeros where nothing was.
     buffer_bytes: HashMap<BufferId, Vec<u8>>,
@@ -73,6 +89,17 @@ impl FakeGpu {
             + self.bindings.len()
             + self.geometry.len()
             + self.readbacks.len()
+    }
+
+    /// The shader calls made so far, in order.
+    pub(crate) fn shader_calls(&self) -> &[ShaderCall] {
+        &self.shader_calls
+    }
+
+    /// Hands out a job for each shader prepared from now on, which sends
+    /// its key and the thread it runs on to `jobs`.
+    pub(crate) fn send_jobs_to(&mut self, jobs: Sender<(ShaderKey, ThreadId)>) {
+        self.jobs = Some(jobs);
     }
 
     /// The bytes of `buffer`, as its writes left them.
@@ -162,8 +189,18 @@ impl Gpu for FakeGpu {
         Ok(self.samplers.insert(()))
     }
 
-    fn create_shader(&mut self, _key: &ShaderKey) -> Result<ShaderId, GpuError> {
+    fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
+        self.shader_calls.push(ShaderCall::Create(key.clone()));
         Ok(self.shaders.insert(()))
+    }
+
+    fn prepare_shader(&mut self, key: &ShaderKey) -> Option<ShaderJob> {
+        self.shader_calls.push(ShaderCall::Prepare(key.clone()));
+        let jobs = self.jobs.clone()?;
+        let key = key.clone();
+        Some(Box::new(move || {
+            let _ = jobs.send((key, std::thread::current().id()));
+        }))
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
