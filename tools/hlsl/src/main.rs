@@ -3,7 +3,8 @@
 //! backend reads its variant into from root constants, and writes them
 //! beside the program's source with a stamp of what they were compiled from.
 //!
-//! `mln-hlsl` compiles (DXC from `$DXC`, or `dxc` on the path); `mln-hlsl
+//! `mln-hlsl` compiles (DXC from `$DXC`, or `dxc` on the path, and
+//! SPIR-V's optimizer from `$SPIRV_OPT`, or `spirv-opt` on the path); `mln-hlsl
 //! --check` checks, without DXC, that each stamp matches what the sources
 //! compose to now, as the crate's test does; `mln-hlsl --variants` compiles
 //! every variant as D3D12 compiles it on the device, with its constants as

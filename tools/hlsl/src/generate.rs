@@ -62,6 +62,11 @@ fn programs() -> impl Iterator<Item = (&'static Program, &'static HlslSource)> {
     every_program().filter_map(|program| Some((program, program.sources.hlsl?)))
 }
 
+/// spirv-opt, from `$SPIRV_OPT`, or `spirv-opt` on the path.
+fn spirv_opt() -> PathBuf {
+    std::env::var_os("SPIRV_OPT").map_or_else(|| PathBuf::from("spirv-opt"), PathBuf::from)
+}
+
 pub(crate) fn dxc() -> PathBuf {
     std::env::var_os("DXC").map_or_else(|| PathBuf::from("dxc"), PathBuf::from)
 }
@@ -71,6 +76,11 @@ pub(crate) fn generate() -> Result<(), String> {
     let version =
         Command::new(&dxc).arg("--version").output().map_err(|error| format!("{}: {error}", dxc.display()))?;
     let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
+    let optimizer =
+        Command::new(spirv_opt()).arg("--version").output().map_err(|error| format!("spirv-opt: {error}"))?;
+    let optimizer =
+        String::from_utf8_lossy(if optimizer.stdout.is_empty() { &optimizer.stderr } else { &optimizer.stdout });
+    let version = format!("{version}; {}", optimizer.lines().next().unwrap_or_default());
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
     for (program, source) in programs() {
         let directory = workspace().join(directory(program)?);
@@ -88,6 +98,22 @@ pub(crate) fn generate() -> Result<(), String> {
                 .map_err(|error| error.to_string())?;
             if !result.status.success() {
                 return Err(format!("{file}:\n{}\n{text}", String::from_utf8_lossy(&result.stderr)));
+            }
+            // spirv-opt's optimizations after DXC's: the Maleoon 910's Vulkan
+            // driver (B236) draws nothing from DXC's SPIR-V where it reuses an
+            // access chain to a storage buffer's element across blocks, which
+            // these combine.
+            if *target == Target::Spirv {
+                let result = Command::new(spirv_opt())
+                    .args(["-O", "--target-env=vulkan1.0"])
+                    .arg(&output)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .map_err(|error| format!("spirv-opt: {error}"))?;
+                if !result.status.success() {
+                    return Err(format!("{file}: spirv-opt:\n{}", String::from_utf8_lossy(&result.stderr)));
+                }
             }
             eprintln!("{}", output.display());
         }
