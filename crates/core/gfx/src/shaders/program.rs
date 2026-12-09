@@ -59,6 +59,7 @@ pub struct Program {
     pub textures: &'static [ProgramTexture],
     /// The paint properties it reads: those whose `HAS_UNIFORM_u_<name>`
     /// its source tests, and no others, since a variant defines only these.
+    /// At most [`PropertySet::CAPACITY`].
     pub properties: &'static [Property],
     /// The text its shaders compile from, in each language it has.
     pub sources: Sources,
@@ -425,6 +426,34 @@ impl Property {
     #[must_use]
     pub const fn new(name: &'static str) -> Property {
         Property { name }
+    }
+}
+
+/// The properties of a program that a variant reads from their uniforms,
+/// by their index in [`properties`](Program::properties).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PropertySet(u16);
+
+impl PropertySet {
+    /// The most properties a program has.
+    pub const CAPACITY: usize = u16::BITS as usize;
+
+    /// The properties of `program` that `read` picks.
+    #[must_use]
+    pub fn of(program: &Program, mut read: impl FnMut(&Property) -> bool) -> PropertySet {
+        let mut bits = 0;
+        for (index, property) in program.properties.iter().enumerate().take(PropertySet::CAPACITY) {
+            if read(property) {
+                bits |= 1 << index;
+            }
+        }
+        PropertySet(bits)
+    }
+
+    /// Whether it has the property at `index`.
+    #[must_use]
+    pub fn contains(self, index: usize) -> bool {
+        index < PropertySet::CAPACITY && self.0 & (1 << index) != 0
     }
 }
 
