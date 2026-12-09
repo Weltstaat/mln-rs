@@ -50,7 +50,7 @@ pub use render::events::{
     FontStack, GlyphRange, RenderMode, RendererEvent, RendererEvents, RenderingStats, Repaint, TileOperation,
 };
 pub use render::renderer::{DrawnFrame, RenderTimings, Renderer, UpdatedFrame};
-pub use render::update_parameters::UpdateParameters;
+pub use render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 pub use render::update_slot::{Update, UpdateReader, UpdateSlot};
 pub use target::{AcquiredFrame, DiscardFrameError, ReleaseFrameError, RingPlan};
 
