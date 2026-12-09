@@ -10,6 +10,7 @@ mod expression_invalidation;
 mod layer_repaint;
 mod orchestrator;
 mod pipelines_before_bindings;
+mod shader_prewarm;
 #[cfg(feature = "webgpu")]
 mod stencil_clear;
 mod terrain;
