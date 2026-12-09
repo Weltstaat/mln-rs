@@ -1,5 +1,7 @@
-//! Where the renderer runs the shader compiles its backend starts ahead of
-//! the draws (`Gpu::prepare_shader`).
+//! Where the renderer runs the compiles its backend starts ahead of the
+//! draws: a style's shaders on the renderer's pool (`Gpu::prepare_shader`),
+//! and a frame's new pipelines at once, before its passes
+//! (`Gpu::prepare_pipeline`, [`run_now`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,5 +38,46 @@ impl ShaderCompiles {
 impl Drop for ShaderCompiles {
     fn drop(&mut self) {
         self.live.store(false, Ordering::Release);
+    }
+}
+
+/// The most threads, besides the calling one, that [`run_now`] runs compiles
+/// on.
+#[cfg(not(target_family = "wasm"))]
+const MAX_HELPERS: usize = 7;
+
+/// Runs `jobs` and returns once they're done: compiles that a frame needs
+/// before its passes, such as its new pipelines'. Rather than queue them
+/// behind the pool's tile work, they run at once on threads of their own,
+/// one fewer than the machine runs at once, up to [`MAX_HELPERS`], and on
+/// the calling thread, which the threads end with. Where a thread doesn't
+/// start, the others run its share. Without threads, as in the browser,
+/// they run on the calling thread.
+pub(crate) fn run_now(jobs: Vec<CompileJob>) {
+    #[cfg(not(target_family = "wasm"))]
+    if jobs.len() > 1 {
+        let count = jobs.len();
+        let queue = parking_lot::Mutex::new(jobs);
+        let run = || {
+            loop {
+                let next = queue.lock().pop();
+                let Some(job) = next else { break };
+                // A job that panics leaves its compile to the draw that
+                // needs it.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        };
+        let parallel = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let helpers = parallel.saturating_sub(1).min(MAX_HELPERS).min(count - 1);
+        std::thread::scope(|scope| {
+            for _ in 0..helpers {
+                let _ = crate::exec::thread::builder("mln-compile").spawn_scoped(scope, run);
+            }
+            run();
+        });
+        return;
+    }
+    for job in jobs {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
     }
 }

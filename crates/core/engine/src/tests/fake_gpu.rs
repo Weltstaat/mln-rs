@@ -22,8 +22,8 @@ use mln_gfx::gpu::validation::{self, BufferInfo, Dependents, TextureInfo};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, CompileJob,
     DepthStencilAttachment, Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc,
-    TextureFormat, TextureId, TextureRegion,
+    PipelineKey, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp,
+    TextureDesc, TextureFormat, TextureId, TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
@@ -48,6 +48,8 @@ const CAPS: Caps = Caps {
 pub(crate) enum ShaderCall {
     Prepare(ShaderKey),
     Create(ShaderKey),
+    PreparePipeline(PipelineKey),
+    CreatePipeline(PipelineKey),
 }
 
 #[derive(Default)]
@@ -144,6 +146,16 @@ impl FakeGpu {
     }
 }
 
+/// The key of the pipeline of `desc`.
+fn pipeline_key(desc: &PipelineDesc<'_>) -> PipelineKey {
+    PipelineKey {
+        shader: desc.shader,
+        vertex_buffers: desc.vertex_buffers.to_vec(),
+        state: desc.state,
+        targets: desc.targets,
+    }
+}
+
 impl Gpu for FakeGpu {
     fn caps(&self) -> &Caps {
         &CAPS
@@ -205,6 +217,11 @@ impl Gpu for FakeGpu {
         Ok(self.shaders.insert(()))
     }
 
+    fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        self.shader_calls.push(ShaderCall::PreparePipeline(pipeline_key(desc)));
+        None
+    }
+
     fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
         self.shader_calls.push(ShaderCall::Prepare(key.clone()));
         let jobs = self.jobs.clone()?;
@@ -216,6 +233,7 @@ impl Gpu for FakeGpu {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         self.shader(desc.shader)?;
+        self.shader_calls.push(ShaderCall::CreatePipeline(pipeline_key(desc)));
         self.piped_shaders.insert(desc.shader);
         Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, ()))
     }

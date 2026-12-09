@@ -19,7 +19,7 @@ use crate::render::events::{RenderMode, RendererEvent, RendererEvents};
 use crate::render::frame::Frame;
 use crate::render::frame_projection;
 use crate::render::layer_composite::LayerComposite;
-use crate::render::orchestrator::RenderOrchestrator;
+use crate::render::orchestrator::{MapPasses, RenderOrchestrator};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
 use crate::render::shader_compiles::ShaderCompiles;
@@ -693,6 +693,19 @@ impl Encoder {
                 crate::draw::projection::TileTransform::NONE,
             )
         });
+        // The pipelines of the draws, whose vertex layouts the uploads made,
+        // compile together before the passes need them.
+        let layers_test_depth = !frame.transform.view.is_globe() && !frame.terrain;
+        let mut jobs = Vec::new();
+        let passes = MapPasses {
+            targets: image.targets,
+            draw_groups_count: draw_groups.count,
+            depth_test_cutoff: cutoffs.depth_test,
+            layers_test_depth,
+        };
+        orchestrator.prepare_pipelines(gpu, parameters.context, passes, &mut |job| jobs.push(job));
+        parameters.clip_masks.prepare_pipeline(gpu, parameters.context, image.targets, &mut |job| jobs.push(job));
+        crate::render::shader_compiles::run_now(jobs);
         orchestrator.terrain().upload_drapes(gpu, &mut parameters);
         parameters.layer_composite.update(
             gpu,

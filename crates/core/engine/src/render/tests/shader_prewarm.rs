@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, mpsc};
 
-use mln_gfx::gpu::ShaderKey;
+use mln_gfx::gpu::{PipelineKey, ShaderKey};
 use mln_style::size::Size;
 use mln_style::types::ProjectionDefinition;
 
@@ -130,4 +130,30 @@ fn compile_jobs_left_by_a_renderer_dont_run() {
     }
     pool.run_all();
     assert!(ran.try_recv().is_err(), "a job of a renderer that went ran");
+}
+
+/// The pipelines a frame's draws make were prepared before the frame's
+/// passes, as the draws draw: on Mercator, where 2D layers test depth, and
+/// on the globe, where they don't.
+#[test]
+fn draws_make_the_pipelines_prepared_before_the_passes() {
+    let style = Arc::new(style_of(STYLE));
+    let mut renderer = TestRenderer::new(SIZE, &crate::tests::pool());
+    for globe in [false, true] {
+        let view = transform(globe).view().clone();
+        renderer.frame(&Arc::new(update_parameters(Arc::clone(&style), view, MapMode::Continuous)));
+        let calls = renderer.gpu.shader_calls();
+        let made: Vec<&PipelineKey> = calls
+            .iter()
+            .enumerate()
+            .filter_map(|(at, call)| match call {
+                ShaderCall::CreatePipeline(key) if !calls[..at].contains(&ShaderCall::PreparePipeline(key.clone())) => {
+                    Some(key)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(calls.iter().any(|call| matches!(call, ShaderCall::CreatePipeline(_))), "globe {globe}: no draw");
+        assert_eq!(made, Vec::<&PipelineKey>::new(), "globe {globe}: pipelines made unprepared");
+    }
 }

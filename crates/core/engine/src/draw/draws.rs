@@ -24,13 +24,13 @@ use std::rc::Rc;
 
 use mln_gfx::Size;
 use mln_gfx::depth_mode::DepthMode;
-use mln_gfx::gpu::Gpu;
+use mln_gfx::gpu::{CompileJob, DepthState, Gpu, StencilState, TargetFormats};
 use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID, PerBlock};
 use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
 use mln_gfx::stencil_mode::StencilMode;
-use mln_gfx::types::DepthMaskType;
+use mln_gfx::types::{CompareFunction, DepthMaskType};
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
@@ -838,6 +838,51 @@ impl Group {
                 draw.mesh.upload(gpu, context);
             }
             self.meshes_dirty = false;
+        }
+    }
+
+    /// Starts compiling, through `gpu`, the pipelines that the group's draws
+    /// draw with in the map's passes into `targets`, as
+    /// [`render`](Self::render) decides their depth and stencil, those of
+    /// 2D draws testing depth if `layer_depth_test`: the draws take what the
+    /// compiles made ([`DrawObjects::prepare_pipeline`]). Not those of a
+    /// group that composites, whose draws draw into the composite's texture.
+    /// Makes the draws' shaders.
+    ///
+    /// [`DrawObjects::prepare_pipeline`]: crate::draw::objects::DrawObjects::prepare_pipeline
+    pub(crate) fn prepare_pipelines(
+        &self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        targets: TargetFormats,
+        layer_depth_test: bool,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        if self.composite.is_some() {
+            return;
+        }
+        let tests = |mask| DepthState::from(&DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, 1.0) });
+        let disabled = StencilState::from(&StencilMode::disabled());
+        for draw in &self.draws {
+            let tile_stencil = if draw.clip && draw.tile.is_some() {
+                StencilState::from(&PaintParameters::clipping_stencil(0))
+            } else {
+                disabled
+            };
+            let (depth, stencil) = match draw.depth {
+                Depth::Layer { mask, .. } if layer_depth_test => (tests(mask), tile_stencil),
+                Depth::Off | Depth::Layer { .. } => (DepthState::from(&DepthMode::disabled()), tile_stencil),
+                Depth::Volume { mask } => {
+                    let stencil =
+                        if draw.clip { StencilState::from(&PaintParameters::volume_stencil(0)) } else { disabled };
+                    (tests(mask), stencil)
+                }
+            };
+            let Some(mut objects) = context.take_mesh(&draw.mesh) else { continue };
+            // A compile that fails here fails again in the draw, which fails
+            // the frame.
+            let _ = objects.prepare_pipeline(gpu, context, depth, stencil, targets, spawn);
+            context.put_mesh(&draw.mesh, objects);
         }
     }
 

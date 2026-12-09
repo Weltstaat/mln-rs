@@ -1,6 +1,6 @@
 // GPU uploads, draw-list construction, shared targets, and render passes.
 
-use mln_gfx::gpu::{Gpu, Scissor};
+use mln_gfx::gpu::{CompileJob, Gpu, Scissor, TargetFormats};
 use mln_style::time::Instant;
 
 use super::{RenderOrchestrator, SourceContents, layer_source};
@@ -16,6 +16,21 @@ use crate::render::shared_targets::Run;
 use crate::render::terrain::{DrapeStacks, Draped};
 use crate::render::update_parameters::UpdateParameters;
 
+/// How the map's passes draw a frame's draw groups, as far as their
+/// pipelines tell.
+#[derive(Clone, Copy)]
+pub(crate) struct MapPasses {
+    /// The formats of the passes' attachments.
+    pub(crate) targets: TargetFormats,
+    pub(crate) draw_groups_count: usize,
+    /// The 2D draws of the groups at or above this test depth
+    /// (`PassCutoffs::depth_test`)...
+    pub(crate) depth_test_cutoff: u32,
+    /// ...where 2D layers test depth at all: not on the globe nor over
+    /// terrain.
+    pub(crate) layers_test_depth: bool,
+}
+
 impl RenderOrchestrator {
     /// Makes the GPU textures of the tiles' atlas, and uploads what it
     /// queued.
@@ -27,6 +42,29 @@ impl RenderOrchestrator {
     pub(crate) fn visit_draw_groups<'a>(&'a self, mut visit: impl FnMut(&'a Group)) {
         for layer in &self.layers {
             layer.visit_draw_groups(&mut visit);
+        }
+    }
+
+    /// Starts compiling the pipelines that the draws of the frame's groups
+    /// draw with in the map's passes ([`Group::prepare_pipelines`]), of the
+    /// layers that draw there, as `passes` says the passes draw.
+    pub(crate) fn prepare_pipelines(
+        &self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        passes: MapPasses,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        let mut current_layer = (passes.draw_groups_count as u32).wrapping_sub(1);
+        for layer in &self.layers {
+            let routed = layer.is_routed();
+            layer.visit_draw_groups(&mut |group| {
+                if !routed {
+                    let layer_depth_test = passes.layers_test_depth && current_layer >= passes.depth_test_cutoff;
+                    group.prepare_pipelines(gpu, context, passes.targets, layer_depth_test, spawn);
+                }
+                current_layer = current_layer.wrapping_sub(1);
+            });
         }
     }
 

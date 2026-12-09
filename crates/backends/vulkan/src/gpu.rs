@@ -18,9 +18,9 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    CompileJob, Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp,
-    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
+    CompileJob, Draw, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc,
+    PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod,
+    StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
@@ -1161,8 +1161,22 @@ impl VulkanGpu {
     }
 
     fn create_vk_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<vk::Pipeline, GpuError> {
+        let inputs = self.pipeline_inputs(desc)?;
+        let pipeline = build_pipeline(self.vk(), self.pipeline_cache, self.pipeline_layout, &inputs)?;
+        self.device.shared.mark_pipeline_cache_dirty();
+        self.device.set_debug_name(pipeline, &format!("{}_pipeline", inputs.name));
+        Ok(pipeline)
+    }
+
+    /// What the pipeline of `desc` is built of, which a job can take to
+    /// another thread: its vertex input, its state, its shader's modules
+    /// and the render pass its targets are compatible with.
+    fn pipeline_inputs(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineInputs, GpuError> {
+        // Vulkan has no line loops; a strip would leave the loop open.
+        if desc.state.primitive == DrawModeType::LineLoop {
+            return Err(GpuError::Unsupported(format!("{:?} primitives", desc.state.primitive)));
+        }
         let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
-        let state = &desc.state;
         let mut input_bindings = Vec::with_capacity(desc.vertex_buffers.len());
         let mut input_attributes = Vec::new();
         for (slot, layout) in desc.vertex_buffers.iter().enumerate() {
@@ -1184,120 +1198,20 @@ impl VulkanGpu {
                 );
             }
         }
-        let vertex_input_state = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&input_bindings)
-            .vertex_attribute_descriptions(&input_attributes);
-        // Vulkan has no line loops; a strip would leave the loop open.
-        if state.primitive == DrawModeType::LineLoop {
-            return Err(GpuError::Unsupported(format!("{:?} primitives", state.primitive)));
-        }
-        let input_assembly_state =
-            vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk_state::primitive_topology(state.primitive));
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
-
-        let raster_state = vk::PipelineRasterizationStateCreateInfo::default()
-            .cull_mode(if state.cull.enabled { vk_state::cull_mode(state.cull.side) } else { vk::CullModeFlags::NONE })
-            .front_face(vk_state::front_face(state.cull.winding))
-            .polygon_mode(vk::PolygonMode::FILL)
-            .line_width(1.0);
-        let multisample_state =
-            vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
-
-        let has_depth_stencil = desc.targets.depth_stencil.is_some();
-        let stencil = &state.stencil;
-        let stencil_op = vk::StencilOpState::default()
-            .compare_op(vk_state::compare_op(stencil.test.func()))
-            .compare_mask(stencil.test.masked().unwrap_or(0xFF))
-            .write_mask(stencil.write_mask)
-            .pass_op(vk_state::stencil_op(stencil.pass))
-            .fail_op(vk_state::stencil_op(stencil.fail))
-            .depth_fail_op(vk_state::stencil_op(stencil.depth_fail));
-        let depth = &state.depth;
-        // Vulkan writes depth only where it tests it.
-        let depth_test = has_depth_stencil && (depth.write || depth.compare != CompareFunction::Always);
-        let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(depth_test)
-            .depth_write_enable(has_depth_stencil && depth.write)
-            .depth_compare_op(vk_state::compare_op(depth.compare))
-            .stencil_test_enable(has_depth_stencil && !stencil.is_disabled())
-            .front(stencil_op)
-            .back(stencil_op)
-            .min_depth_bounds(0.0)
-            .max_depth_bounds(1.0);
-
-        let blend = state.blend;
-        let mask = state.color_mask;
-        let mut color_mask = vk::ColorComponentFlags::empty();
-        for (enabled, bit) in [
-            (mask.r, vk::ColorComponentFlags::R),
-            (mask.g, vk::ColorComponentFlags::G),
-            (mask.b, vk::ColorComponentFlags::B),
-            (mask.a, vk::ColorComponentFlags::A),
-        ] {
-            if enabled {
-                color_mask |= bit;
-            }
-        }
-        let blend_op = vk_state::blend_op(blend.equation());
-        let src_factor = vk_state::blend_factor(blend.src_factor());
-        let dst_factor = vk_state::blend_factor(blend.dst_factor());
-        let color_blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-            .blend_enable(!matches!(blend, BlendFunction::Replace))
-            .color_blend_op(blend_op)
-            .src_color_blend_factor(src_factor)
-            .dst_color_blend_factor(dst_factor)
-            .alpha_blend_op(blend_op)
-            .src_alpha_blend_factor(src_factor)
-            .dst_alpha_blend_factor(dst_factor)
-            .color_write_mask(color_mask)];
-        // A pipeline without a color target blends into no attachment.
-        let color_blend_attachments = if desc.targets.color.is_some() { &color_blend_attachments[..] } else { &[] };
-        let color_blend_state = vk::PipelineColorBlendStateCreateInfo::default().attachments(color_blend_attachments);
-
-        // The state that commands set is dynamic in every pipeline, so
-        // binding one keeps what was set.
-        let mut dynamic_states = vec![
-            vk::DynamicState::VIEWPORT,
-            vk::DynamicState::SCISSOR,
-            vk::DynamicState::STENCIL_REFERENCE,
-            vk::DynamicState::BLEND_CONSTANTS,
-        ];
-        if self.line_widths.is_some() {
-            dynamic_states.push(vk::DynamicState::LINE_WIDTH);
-        }
-        let dynamic_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-
         let (name, vertex, fragment) = (shader.program.name, shader.vertex, shader.fragment);
-        let shader_stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(vertex)
-                .name(c"main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(fragment)
-                .name(c"main"),
-        ];
         let render_pass = self.compatible_render_pass(desc.targets)?;
-        let create_info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&shader_stages)
-            .vertex_input_state(&vertex_input_state)
-            .input_assembly_state(&input_assembly_state)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&raster_state)
-            .multisample_state(&multisample_state)
-            .depth_stencil_state(&depth_stencil_state)
-            .color_blend_state(&color_blend_state)
-            .dynamic_state(&dynamic_state)
-            .layout(self.pipeline_layout)
-            .render_pass(render_pass);
-        // SAFETY: the create info points at live state, and the modules,
-        // the layout and the render pass are this backend's.
-        let pipeline = unsafe { self.vk().create_graphics_pipelines(self.pipeline_cache, &[create_info], None) }
-            .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
-        self.device.shared.mark_pipeline_cache_dirty();
-        self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
-        Ok(pipeline)
+        Ok(PipelineInputs {
+            name,
+            input_bindings,
+            input_attributes,
+            state: desc.state,
+            has_color: desc.targets.color.is_some(),
+            has_depth_stencil: desc.targets.depth_stencil.is_some(),
+            dynamic_line_width: self.line_widths.is_some(),
+            vertex,
+            fragment,
+            render_pass,
+        })
     }
 
     /// Takes a share of the descriptor set of `key`, which live bindings
@@ -1859,6 +1773,139 @@ fn memory_barrier(
     }
 }
 
+/// What a pipeline is built of ([`VulkanGpu::pipeline_inputs`]).
+struct PipelineInputs {
+    name: &'static str,
+    input_bindings: Vec<vk::VertexInputBindingDescription>,
+    input_attributes: Vec<vk::VertexInputAttributeDescription>,
+    state: FixedState,
+    has_color: bool,
+    has_depth_stencil: bool,
+    /// Whether draws set the line width.
+    dynamic_line_width: bool,
+    vertex: vk::ShaderModule,
+    fragment: vk::ShaderModule,
+    render_pass: vk::RenderPass,
+}
+
+/// Builds the pipeline of `inputs` on `device` with `layout`, through
+/// `cache`, which any thread may do.
+fn build_pipeline(
+    device: &ash::Device,
+    cache: vk::PipelineCache,
+    layout: vk::PipelineLayout,
+    inputs: &PipelineInputs,
+) -> Result<vk::Pipeline, GpuError> {
+    let state = &inputs.state;
+    let name = inputs.name;
+    let vertex_input_state = vk::PipelineVertexInputStateCreateInfo::default()
+        .vertex_binding_descriptions(&inputs.input_bindings)
+        .vertex_attribute_descriptions(&inputs.input_attributes);
+    let input_assembly_state =
+        vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk_state::primitive_topology(state.primitive));
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+
+    let raster_state = vk::PipelineRasterizationStateCreateInfo::default()
+        .cull_mode(if state.cull.enabled { vk_state::cull_mode(state.cull.side) } else { vk::CullModeFlags::NONE })
+        .front_face(vk_state::front_face(state.cull.winding))
+        .polygon_mode(vk::PolygonMode::FILL)
+        .line_width(1.0);
+    let multisample_state =
+        vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
+
+    let has_depth_stencil = inputs.has_depth_stencil;
+    let stencil = &state.stencil;
+    let stencil_op = vk::StencilOpState::default()
+        .compare_op(vk_state::compare_op(stencil.test.func()))
+        .compare_mask(stencil.test.masked().unwrap_or(0xFF))
+        .write_mask(stencil.write_mask)
+        .pass_op(vk_state::stencil_op(stencil.pass))
+        .fail_op(vk_state::stencil_op(stencil.fail))
+        .depth_fail_op(vk_state::stencil_op(stencil.depth_fail));
+    let depth = &state.depth;
+    // Vulkan writes depth only where it tests it.
+    let depth_test = has_depth_stencil && (depth.write || depth.compare != CompareFunction::Always);
+    let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(depth_test)
+        .depth_write_enable(has_depth_stencil && depth.write)
+        .depth_compare_op(vk_state::compare_op(depth.compare))
+        .stencil_test_enable(has_depth_stencil && !stencil.is_disabled())
+        .front(stencil_op)
+        .back(stencil_op)
+        .min_depth_bounds(0.0)
+        .max_depth_bounds(1.0);
+
+    let blend = state.blend;
+    let mask = state.color_mask;
+    let mut color_mask = vk::ColorComponentFlags::empty();
+    for (enabled, bit) in [
+        (mask.r, vk::ColorComponentFlags::R),
+        (mask.g, vk::ColorComponentFlags::G),
+        (mask.b, vk::ColorComponentFlags::B),
+        (mask.a, vk::ColorComponentFlags::A),
+    ] {
+        if enabled {
+            color_mask |= bit;
+        }
+    }
+    let blend_op = vk_state::blend_op(blend.equation());
+    let src_factor = vk_state::blend_factor(blend.src_factor());
+    let dst_factor = vk_state::blend_factor(blend.dst_factor());
+    let color_blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+        .blend_enable(!matches!(blend, BlendFunction::Replace))
+        .color_blend_op(blend_op)
+        .src_color_blend_factor(src_factor)
+        .dst_color_blend_factor(dst_factor)
+        .alpha_blend_op(blend_op)
+        .src_alpha_blend_factor(src_factor)
+        .dst_alpha_blend_factor(dst_factor)
+        .color_write_mask(color_mask)];
+    // A pipeline without a color target blends into no attachment.
+    let color_blend_attachments = if inputs.has_color { &color_blend_attachments[..] } else { &[] };
+    let color_blend_state = vk::PipelineColorBlendStateCreateInfo::default().attachments(color_blend_attachments);
+
+    // The state that commands set is dynamic in every pipeline, so
+    // binding one keeps what was set.
+    let mut dynamic_states = vec![
+        vk::DynamicState::VIEWPORT,
+        vk::DynamicState::SCISSOR,
+        vk::DynamicState::STENCIL_REFERENCE,
+        vk::DynamicState::BLEND_CONSTANTS,
+    ];
+    if inputs.dynamic_line_width {
+        dynamic_states.push(vk::DynamicState::LINE_WIDTH);
+    }
+    let dynamic_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+
+    let shader_stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(inputs.vertex)
+            .name(c"main"),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(inputs.fragment)
+            .name(c"main"),
+    ];
+    let create_info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&shader_stages)
+        .vertex_input_state(&vertex_input_state)
+        .input_assembly_state(&input_assembly_state)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&raster_state)
+        .multisample_state(&multisample_state)
+        .depth_stencil_state(&depth_stencil_state)
+        .color_blend_state(&color_blend_state)
+        .dynamic_state(&dynamic_state)
+        .layout(layout)
+        .render_pass(inputs.render_pass);
+    // SAFETY: the create info points at live state, and the modules, the
+    // layout and the render pass are the backend's, which outlive the call.
+    let pipeline = unsafe { device.create_graphics_pipelines(cache, &[create_info], None) }
+        .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
+    Ok(pipeline)
+}
+
 /// The `#define` lines of `key`'s defines.
 fn defines(key: &ShaderKey) -> String {
     let mut defines = String::new();
@@ -2313,6 +2360,21 @@ impl Gpu for VulkanGpu {
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
         Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, Pipeline { pipeline, tags }))
+    }
+
+    /// Builds the pipeline on the job's thread into the device's pipeline
+    /// cache and destroys it, so that the `create_pipeline` of an equal
+    /// `desc` finds what the driver compiled there.
+    fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        let inputs = self.pipeline_inputs(desc).ok()?;
+        let (device, cache, layout) = (self.vk().clone(), self.pipeline_cache, self.pipeline_layout);
+        Some(Box::new(move || {
+            // A build that fails here fails again in `create_pipeline`.
+            if let Ok(pipeline) = build_pipeline(&device, cache, layout, &inputs) {
+                // SAFETY: nothing recorded the pipeline.
+                unsafe { device.destroy_pipeline(pipeline, None) };
+            }
+        }))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
