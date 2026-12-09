@@ -51,18 +51,18 @@ const MARK_BATCH_SIZE: usize = 200;
 
 // Generic functions
 
+/// The zoom levels of a source that cover the region, as an inclusive range;
+/// `None` if it covers none of them.
 fn covering_zoom_range(
     definition: &OfflineRegionDefinition,
     round_zoom: bool,
     tile_size: u16,
     zoom_range: Range<u8>,
-) -> Range<u8> {
+) -> Option<Range<u8>> {
+    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).max(0).min(i32::from(zoom_range.max));
     let min_z = covering_zoom_level(definition.min_zoom(), round_zoom, tile_size).max(i32::from(zoom_range.min));
-    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).min(i32::from(zoom_range.max));
-
-    debug_assert!((0..i32::from(u8::MAX)).contains(&min_z));
-    debug_assert!((0..i32::from(u8::MAX)).contains(&max_z));
-    Range::new(min_z as u8, max_z as u8)
+    let (min_z, max_z) = (u8::try_from(min_z).ok()?, u8::try_from(max_z).ok()?);
+    (min_z <= max_z).then(|| Range::new(min_z, max_z))
 }
 
 /// Where a region lies in the world square of a registered projection.
@@ -131,7 +131,9 @@ fn tile_cover(
     zoom_range: Range<u8>,
     mut f: impl FnMut(CanonicalTileID),
 ) {
-    let clamped_zoom_range = covering_zoom_range(definition, round_zoom, tile_size, zoom_range);
+    let Some(clamped_zoom_range) = covering_zoom_range(definition, round_zoom, tile_size, zoom_range) else {
+        return;
+    };
     let in_world = InWorld::new(definition, world);
 
     for z in clamped_zoom_range.min..=clamped_zoom_range.max {
@@ -162,7 +164,9 @@ fn tile_count(
     tile_size: u16,
     zoom_range: Range<u8>,
 ) -> u64 {
-    let clamped_zoom_range = covering_zoom_range(definition, round_zoom, tile_size, zoom_range);
+    let Some(clamped_zoom_range) = covering_zoom_range(definition, round_zoom, tile_size, zoom_range) else {
+        return 0;
+    };
     let in_world = InWorld::new(definition, world);
 
     let mut result: u64 = 0;
@@ -1026,5 +1030,29 @@ mod in_world_tests {
         let identity = WorldMapping::new(Arc::new(Crs::identity()));
         let full = box_def(-90.0, -90.0, 90.0, 90.0, 31, 32);
         assert_eq!(tile_count(&full, &identity, false, 512, Range::new(31, 32)), u64::MAX);
+    }
+
+    #[test]
+    fn offline_covering_zooms_stay_in_the_source_range() {
+        let world = |min_zoom: f64, max_zoom: f64| {
+            OfflineRegionDefinition::TilePyramid(OfflineTilePyramidRegionDefinition {
+                style_url: String::new(),
+                bounds: LatLngBounds::hull(LatLng::new(-90.0, -90.0).unwrap(), LatLng::new(90.0, 90.0).unwrap()),
+                min_zoom,
+                max_zoom,
+                pixel_ratio: 1.0,
+                include_ideographs: false,
+            })
+        };
+        let cases = [
+            ("1024 px raster tiles at max zoom 0.5 read z0", world(0.0, 0.5), true, 1024, Some((0, 0))),
+            ("1024 px vector tiles at max zoom 0.9 read z0", world(0.0, 0.9), false, 1024, Some((0, 0))),
+            ("a min zoom past u8 covers nothing", world(768.0, f64::INFINITY), true, 512, None),
+            ("an ordinary range", world(2.0, 5.5), true, 512, Some((2, 6))),
+        ];
+        for (label, def, round_zoom, tile_size, expected) in cases {
+            let levels = covering_zoom_range(&def, round_zoom, tile_size, Range::new(0, 22)).map(|r| (r.min, r.max));
+            assert_eq!(levels, expected, "{label}");
+        }
     }
 }
