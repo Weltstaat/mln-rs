@@ -5,11 +5,12 @@
 mod dxc;
 pub(crate) mod hlsl;
 
+use std::cell::Cell;
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mln_gfx::disk_cache::DiskCache;
-use mln_gfx::gpu::{GpuError, ShaderKey};
+use mln_gfx::gpu::{CompileJob, GpuError, ShaderKey};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
 use mln_gfx::util_hash::HashMap;
@@ -41,6 +42,17 @@ pub struct CompiledProgram {
     pub reads_draw_offsets: bool,
 }
 
+/// The program of `key`, which `compile` compiles once a process.
+fn compile_once(
+    key: &ShaderKey,
+    compile: impl FnOnce() -> Result<CompiledProgram, String>,
+) -> Result<Arc<CompiledProgram>, GpuError> {
+    type Slot = Arc<OnceLock<Result<Arc<CompiledProgram>, String>>>;
+    static PROGRAMS: Mutex<Option<HashMap<ShaderKey, Slot>>> = Mutex::new(None);
+    let slot = Arc::clone(PROGRAMS.lock().get_or_insert_default().entry(key.clone()).or_default());
+    slot.get_or_init(|| compile().map(Arc::new)).clone().map_err(GpuError::Invalid)
+}
+
 impl ShaderCompiler {
     /// Loads DXC. Without `dxcompiler.dll` beside the executable or DLL that
     /// holds this crate or on the DLL search path, it fails with
@@ -52,25 +64,44 @@ impl ShaderCompiler {
 
     /// The program of `key` with its defines, compiled from `source` once a
     /// process: it doesn't depend on the device, and every renderer compiles
-    /// the same.
+    /// the same. A call for a program that another thread is compiling waits
+    /// for that compile.
     pub fn compile(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<Arc<CompiledProgram>, GpuError> {
-        static PROGRAMS: Mutex<Option<HashMap<ShaderKey, Arc<CompiledProgram>>>> = Mutex::new(None);
-        if let Some(program) = PROGRAMS.lock().get_or_insert_default().get(key) {
-            return Ok(Arc::clone(program));
-        }
-        let program = Arc::new(self.compile_uncached(key, source)?);
-        PROGRAMS.lock().get_or_insert_default().insert(key.clone(), Arc::clone(&program));
-        Ok(program)
+        compile_once(key, || self.compile_uncached(key, source))
     }
 
-    fn compile_uncached(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<CompiledProgram, GpuError> {
+    /// The work of [`compile`](Self::compile) for `key`, for another thread
+    /// to run: it compiles with that thread's DXC compiler, which its first
+    /// job loads, since a DXC compiler stays on its thread.
+    pub(crate) fn prepare(&self, key: &ShaderKey, source: &'static GlslSource) -> CompileJob {
+        thread_local! {
+            static COMPILER: Cell<Option<ShaderCompiler>> = const { Cell::new(None) };
+        }
+        let key = key.clone();
+        let cache = self.cache.clone();
+        Box::new(move || {
+            let Some(compiler) = COMPILER.take().or_else(|| Some(ShaderCompiler { dxc: Dxc::load().ok()?, cache }))
+            else {
+                return;
+            };
+            // A compile that fails or panics here fails as the shader's
+            // compile again, on the thread that makes it.
+            let compiled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = compile_once(&key, || compiler.compile_uncached(&key, source));
+            }));
+            if compiled.is_ok() {
+                COMPILER.set(Some(compiler));
+            }
+        })
+    }
+
+    fn compile_uncached(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<CompiledProgram, String> {
         let program = key.program();
         let mut defines = String::new();
         for (name, value) in key.define_values() {
             let _ = writeln!(defines, "#define {name} {value}");
         }
-        self.compile_source(program, source, &defines)
-            .map_err(|error| GpuError::Invalid(format!("{}: {error}", program.name)))
+        self.compile_source(program, source, &defines).map_err(|error| format!("{}: {error}", program.name))
     }
 
     /// Compiles the HLSL `source` of a `stage`, whose entry point is

@@ -1,7 +1,7 @@
 //! The Vulkan shaders: `mln_glsl`'s GLSL, which naga writes as SPIR-V when a
 //! program is first used.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
@@ -40,20 +40,21 @@ pub(crate) struct Compiled {
 
 /// Compiles a `ShaderSource::compose`d stage, whose clip space is y-up, and
 /// finds the resources it uses, once a process: SPIR-V doesn't depend on
-/// the device, and every renderer compiles the same stages.
+/// the device, and every renderer compiles the same stages. A call for a
+/// stage that another thread is compiling waits for that compile.
 pub(crate) fn compile_program(stage: Stage, source: &str) -> Result<Arc<Compiled>, String> {
     /// A stage's source, and whether the stage is the vertex stage.
     type Key = (bool, String);
-    static COMPILED: Mutex<Option<HashMap<Key, Arc<Compiled>>>> = Mutex::new(None);
+    type Slot = Arc<OnceLock<Result<Arc<Compiled>, String>>>;
+    static COMPILED: Mutex<Option<HashMap<Key, Slot>>> = Mutex::new(None);
     let key = (stage == Stage::Vertex, source.to_owned());
-    if let Some(compiled) = COMPILED.lock().get_or_insert_default().get(&key) {
-        return Ok(Arc::clone(compiled));
-    }
-    let module = Module::parse(stage, source)?;
-    let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
-    let compiled = Arc::new(Compiled { spirv, resources: module.resources()? });
-    COMPILED.lock().get_or_insert_default().insert(key, Arc::clone(&compiled));
-    Ok(compiled)
+    let slot = Arc::clone(COMPILED.lock().get_or_insert_default().entry(key).or_default());
+    slot.get_or_init(|| {
+        let module = Module::parse(stage, source)?;
+        let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
+        Ok(Arc::new(Compiled { spirv, resources: module.resources()? }))
+    })
+    .clone()
 }
 
 fn write(stage: Stage, module: &Module, flags: spv::WriterFlags) -> Result<Vec<u32>, String> {
