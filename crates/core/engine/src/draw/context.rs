@@ -19,7 +19,7 @@ use mln_gfx::gpu::{
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_gfx::shaders::bindings::BlockBinding;
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Program, PropertySet};
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::TextureChannelDataType;
@@ -52,8 +52,8 @@ pub struct Context {
     /// What the programs are compiled with: the pixel ratio's defines.
     program_parameters: ProgramParameters,
     /// The key of each variant a draw used, by program, the properties of
-    /// the program it reads from uniforms, a bit by index, and projection.
-    shader_keys: HashMap<(&'static Program, u16, ProjectionVariant), ShaderKey>,
+    /// the program it reads from uniforms, and projection.
+    shader_keys: HashMap<(&'static Program, PropertySet, ProjectionVariant), ShaderKey>,
     /// The shader of each key a draw used.
     shaders: HashMap<ShaderKey, ShaderId>,
     /// The pipeline of each key a draw used.
@@ -496,19 +496,13 @@ impl Context {
         uniforms: Uniforms,
         projection: ProjectionVariant,
     ) -> ShaderKey {
-        // Only the program's own properties tell its variants apart.
-        let mut read = 0u16;
-        for (index, property) in program.properties.iter().enumerate() {
-            if uniforms.contains(property.name) {
-                read |= 1 << index;
-            }
-        }
+        let read = PropertySet::of(program, |property| uniforms.contains(property.name));
         let parameters = &self.program_parameters;
         self.shader_keys
             .entry((program, read, projection))
             .or_insert_with(|| {
                 let properties = program.properties.iter().enumerate();
-                let uniforms = properties.filter(|&(index, _)| read & (1 << index) != 0).map(|(_, property)| property);
+                let uniforms = properties.filter(|&(index, _)| read.contains(index)).map(|(_, property)| property);
                 program.variant_key(parameters, uniforms, projection)
             })
             .clone()
