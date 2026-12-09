@@ -62,13 +62,14 @@ fn programs() -> impl Iterator<Item = (&'static Program, &'static HlslSource)> {
     every_program().filter_map(|program| Some((program, program.sources.hlsl?)))
 }
 
-fn dxc() -> PathBuf {
+pub(crate) fn dxc() -> PathBuf {
     std::env::var_os("DXC").map_or_else(|| PathBuf::from("dxc"), PathBuf::from)
 }
 
 pub(crate) fn generate() -> Result<(), String> {
     let dxc = dxc();
-    let version = Command::new(&dxc).arg("--version").output().map_err(|error| format!("{}: {error}", dxc.display()))?;
+    let version =
+        Command::new(&dxc).arg("--version").output().map_err(|error| format!("{}: {error}", dxc.display()))?;
     let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
     for (program, source) in programs() {
@@ -112,7 +113,45 @@ pub(crate) fn check() -> Result<(), String> {
             stale.push(program.name);
         }
     }
-    if stale.is_empty() { Ok(()) } else { Err(format!("stale SPIR-V and DXIL of {stale:?}: run `mise run hlsl`")) }
+    if stale.is_empty() { Ok(()) } else { Err(format!("stale SPIR-V and DXIL of {stale:?}: run `mise run generate:hlsl`")) }
+}
+
+/// Compiles every variant of each program as D3D12 compiles it on the
+/// device, with the variant's constants as literals: each property per
+/// vertex, all as uniforms and each alone as a uniform, in each projection.
+pub(crate) fn compile_static_variants(dxc: &Path) -> Result<usize, String> {
+    use mln_builtins::shaders::projection_variants;
+    use mln_gfx::shaders::program_parameters::ProgramParameters;
+
+    let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let parameters = ProgramParameters::new(2.0);
+    let mut compiled = 0;
+    for (program, source) in programs() {
+        let mut uniform_sets: Vec<Vec<_>> = vec![Vec::new(), program.properties.iter().collect()];
+        uniform_sets.extend(program.properties.iter().map(|property| vec![property]));
+        for &projection in projection_variants(program) {
+            for uniforms in &uniform_sets {
+                let key = program.variant_key(&parameters, uniforms.iter().copied(), projection);
+                for stage in [Stage::Vertex, Stage::Fragment] {
+                    let text = compose(source, program, stage, Target::Dxil, Variant::Static(&key))?;
+                    let input = scratch.path().join("stage.hlsl");
+                    std::fs::write(&input, &text).map_err(|error| error.to_string())?;
+                    let result = Command::new(dxc)
+                        .args(dxc_arguments(stage, Target::Dxil))
+                        .arg("-Fo")
+                        .arg(scratch.path().join("stage.dxil"))
+                        .arg(&input)
+                        .output()
+                        .map_err(|error| error.to_string())?;
+                    if !result.status.success() {
+                        return Err(format!("{key:?} {stage:?}:\n{}", String::from_utf8_lossy(&result.stderr)));
+                    }
+                    compiled += 1;
+                }
+            }
+        }
+    }
+    Ok(compiled)
 }
 
 #[cfg(test)]
@@ -121,6 +160,17 @@ mod tests {
     fn the_checked_in_spirv_and_dxil_are_compiled_from_the_current_hlsl() {
         if let Err(error) = super::check() {
             panic!("{error}");
+        }
+    }
+
+    // Where `DXC` names a compiler, every variant compiles as D3D12
+    // compiles it on the device.
+    #[test]
+    fn every_variant_compiles_with_its_constants_as_literals() {
+        let Some(dxc) = std::env::var_os("DXC") else { return };
+        match super::compile_static_variants(std::path::Path::new(&dxc)) {
+            Ok(count) => assert!(count > 0),
+            Err(error) => panic!("{error}"),
         }
     }
 }

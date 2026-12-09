@@ -7,7 +7,7 @@ description.workspace = true
 license.workspace = true
 repository.workspace = true
 # Spike: compiles the programs' HLSL to SPIR-V and DXIL ahead of time
-# (`mise run hlsl`), and checks that what is checked in is fresh.
+# (`mise run generate:hlsl`), and checks that what is checked in is fresh.
 publish = false
 
 [[bin]]

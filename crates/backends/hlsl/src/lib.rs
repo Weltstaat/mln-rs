@@ -123,9 +123,10 @@ pub fn specialization(key: &ShaderKey) -> Result<Vec<u32>, String> {
             .ok_or_else(|| format!("{}: no constant for the define {name}", key.program().name))?;
         values[constant.id as usize] = match constant.kind {
             ConstantKind::Bool => 1,
-            ConstantKind::Float => {
-                value.parse::<f32>().map_err(|error| format!("{}: {name}={value}: {error}", key.program().name))?.to_bits()
-            }
+            ConstantKind::Float => value
+                .parse::<f32>()
+                .map_err(|error| format!("{}: {name}={value}: {error}", key.program().name))?
+                .to_bits(),
         };
     }
     Ok(values)

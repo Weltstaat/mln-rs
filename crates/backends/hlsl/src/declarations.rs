@@ -173,11 +173,8 @@ pub(crate) fn write(out: &mut String, program: &Program, stage: Stage, target: T
                         );
                         samplers = true;
                     }
-                    let _ = writeln!(
-                        out,
-                        "#define {name}_sampler mln_sampler_heap[mln_sampler_indices[{}]]",
-                        slot.index()
-                    );
+                    let _ =
+                        writeln!(out, "#define {name}_sampler mln_sampler_heap[mln_sampler_indices[{}]]", slot.index());
                 }
             }
         }

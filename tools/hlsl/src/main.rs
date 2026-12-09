@@ -5,15 +5,23 @@
 //!
 //! `mln-hlsl` compiles (DXC from `$DXC`, or `dxc` on the path); `mln-hlsl
 //! --check` checks, without DXC, that each stamp matches what the sources
-//! compose to now, as the crate's test does.
+//! compose to now, as the crate's test does; `mln-hlsl --variants` compiles
+//! every variant as D3D12 compiles it on the device, with its constants as
+//! literals.
 
 #[cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))]
 mod generate;
 
 #[cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))]
 fn main() -> std::process::ExitCode {
-    let check = std::env::args().any(|argument| argument == "--check");
-    let result = if check { generate::check() } else { generate::generate() };
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let result = match arguments.first().map(String::as_str) {
+        Some("--check") => generate::check(),
+        Some("--variants") => generate::compile_static_variants(&generate::dxc()).map(|count| {
+            println!("{count} stages compiled");
+        }),
+        _ => generate::generate(),
+    };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

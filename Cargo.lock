@@ -2808,6 +2808,7 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
+ "mln-rs-hlsl",
  "naga",
  "parking_lot",
  "tempfile",

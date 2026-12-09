@@ -136,8 +136,14 @@ float4 main(VertexOutput input) : SV_Target0 {
     return color * (alpha * opacity);
 }
 ",
-    spirv: CompiledStages::spirv(include_bytes!("hlsl/LineShader.vert.spv"), include_bytes!("hlsl/LineShader.frag.spv")),
-    dxil: CompiledStages::dxil(include_bytes!("hlsl/LineShader.vert.dxil"), include_bytes!("hlsl/LineShader.frag.dxil")),
+    spirv: CompiledStages::spirv(
+        include_bytes!("hlsl/LineShader.vert.spv"),
+        include_bytes!("hlsl/LineShader.frag.spv"),
+    ),
+    dxil: CompiledStages::dxil(
+        include_bytes!("hlsl/LineShader.vert.dxil"),
+        include_bytes!("hlsl/LineShader.frag.dxil"),
+    ),
 };
 
 pub(crate) const LINE_SDF: HlslSource = HlslSource {

@@ -11,7 +11,7 @@ use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::Allocator;
 use mln_gfx::Size;
 use mln_gfx::color_mode::BlendFunction;
-use mln_gfx::gfx_types::DrawModeType;
+use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::validation::{
     self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo as Info,
     no_pass, open_pass,
@@ -23,7 +23,6 @@ use mln_gfx::gpu::{
     TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::TextureSlot;
-use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::CompiledStages;
 use mln_gfx::texture2d::SamplerState;
