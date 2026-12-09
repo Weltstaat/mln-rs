@@ -33,7 +33,7 @@ fn the_reflected_pipelines_buffers_have_strides_of_a_multiple_of_4_bytes() {
 #[test]
 fn a_shaders_table_is_the_same_from_each_of_its_pipelines() {
     use mln_builtins::shaders::{every_program, projection_variants};
-    use mln_gfx::shaders::program::{GLOBE_DEFINE, TERRAIN_DEFINE};
+    use mln_gfx::shaders::program_parameters::ProgramParameters;
 
     let device = Device::new(None).expect("Metal device");
     let mut gpu = MetalGpu::new(&device);
@@ -61,18 +61,9 @@ fn a_shaders_table_is_the_same_from_each_of_its_pipelines() {
     ];
     for program in every_program().filter(|program| program.sources.msl.is_some()) {
         let layouts = reflection_layouts(program);
-        let uniforms: Vec<String> =
-            program.properties.iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name)).collect();
         for &projection in projection_variants(program) {
-            let mut defines = vec!["DEVICE_PIXEL_RATIO=1.0".to_owned()];
-            if projection.is_globe() {
-                defines.push(GLOBE_DEFINE.to_owned());
-            }
-            if projection.stands() {
-                defines.push(TERRAIN_DEFINE.to_owned());
-            }
-            for key in
-                [ShaderKey::new(program, defines.clone()), ShaderKey::new(program, [&defines[..], &uniforms].concat())]
+            for key in [&[][..], program.properties]
+                .map(|uniforms| program.variant_key(ProgramParameters::new(1.0), uniforms, projection))
             {
                 let shader = gpu.create_shader(&key).expect("the shader");
                 gpu.reflect(shader).expect("the reflection");
