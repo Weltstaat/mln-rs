@@ -346,11 +346,11 @@ impl TileBuilder<'_> {
         let default_tile_clip = res.caps().shader_tile_clip && !self.projection_variant.is_globe();
         let fill_shader = {
             let key = res.shader_key(self.fill_program, uniforms, self.projection_variant);
-            if default_tile_clip { key.with_define("TILE_CLIP") } else { key }
+            if default_tile_clip { key.with_define(programs::TILE_CLIP) } else { key }
         };
         let outline_shader = do_outline.then(|| {
             let key = res.shader_key(self.outline_program, uniforms, self.projection_variant);
-            if default_tile_clip && !hardware_line_outline { key.with_define("TILE_CLIP") } else { key }
+            if default_tile_clip && !hardware_line_outline { key.with_define(programs::TILE_CLIP) } else { key }
         });
 
         let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
@@ -783,7 +783,7 @@ impl Layer for RenderFillLayer {
                 let Some(draw) = draw else {
                     continue;
                 };
-                draw.mesh.set_shader_define(&mut cx.res, "TILE_CLIP", draw_tile_clip);
+                draw.mesh.set_shader_define(&mut cx.res, programs::TILE_CLIP, draw_tile_clip);
                 let Some((blocks, projection)) = uniforms.build(draw, outline, cx.frame, &cx.res) else {
                     continue;
                 };

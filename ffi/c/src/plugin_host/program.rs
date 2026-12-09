@@ -791,6 +791,7 @@ fn leak_program(validated: ValidatedProgram) -> &'static Program {
         instance_attributes: leak_slice(instance_attributes),
         textures: leak_slice(textures),
         properties: leak_slice(properties),
+        defines: &[],
         sources,
     }))
 }

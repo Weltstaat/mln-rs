@@ -86,6 +86,11 @@ fn opaque_2d(opaque: bool, order: i64) -> (ColorMode, Draw) {
     (color_mode, draw)
 }
 
+/// The defines of the fill and line programs: `TILE_CLIP` clips a draw to its
+/// tile in the fragment shader rather than against a stencil mask
+/// ([`Caps::shader_tile_clip`](mln_gfx::gpu::Caps::shader_tile_clip)).
+pub(crate) const TILE_CLIP_DEFINES: &[&str] = &["TILE_CLIP"];
+
 /// Whether `tiles` are pairwise disjoint in tile space (no duplicates and no
 /// ancestor/descendant pair within the same world copy). Flat 2D fill and line
 /// layers on backends with [`Caps::shader_tile_clip`](mln_gfx::gpu::Caps::shader_tile_clip)

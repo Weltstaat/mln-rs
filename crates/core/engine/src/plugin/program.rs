@@ -641,6 +641,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         instance_attributes: leak_slice(leaked_inst_attrs),
         textures: leak_slice(leaked_textures),
         properties: leak_slice(leaked_props),
+        defines: &[],
         sources,
     }));
 

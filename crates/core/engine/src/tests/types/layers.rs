@@ -105,6 +105,7 @@ static TEST: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE.wgsl(&TEST_WGSL),
 };
 
