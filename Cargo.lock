@@ -3044,6 +3044,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-hlsl"
+version = "0.0.25"
+dependencies = [
+ "mln-rs-gfx",
+ "mln-rs-glsl",
+]
+
+[[package]]
+name = "mln-rs-hlsl-tool"
+version = "0.0.25"
+dependencies = [
+ "mln-rs-builtins",
+ "mln-rs-gfx",
+ "mln-rs-hlsl",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "mln-rs-image-diff"
 version = "0.0.25"
 dependencies = [
@@ -3337,6 +3356,7 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
+ "mln-rs-hlsl",
  "naga",
  "parking_lot",
  "tempfile",
