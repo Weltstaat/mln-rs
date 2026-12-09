@@ -59,6 +59,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::core::{Interface, s};
 
 use crate::heaps::{CpuDescriptors, CpuSlot, SamplerHeap, TABLE_SIZE, TableHeap};
+use crate::log_target;
 use crate::memory::{BufferMemory, Memory, NO_RANGE, TextureMemory};
 use crate::mipmaps::Mipmapper;
 use crate::root_signature::{
@@ -1870,6 +1871,7 @@ fn create_pipeline_state(
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         ..Default::default()
     };
+    let _span = tracing::trace_span!(target: log_target::RENDER, "d3d12_pipeline_state").entered();
     // SAFETY: the description, its bytecode and its elements outlive
     // the call.
     unsafe { device.device().CreateGraphicsPipelineState(&raw const pso_desc) }

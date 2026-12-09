@@ -18,6 +18,7 @@ use mln_glsl::{Module, ResourceUse, Stage};
 use parking_lot::Mutex;
 
 use self::dxc::Dxc;
+use crate::log_target;
 
 /// Compiles programs to DXIL, which it keeps in the disk cache
 /// (`mln_gfx::disk_cache`) for the next process.
@@ -122,6 +123,7 @@ impl ShaderCompiler {
         let mut resources: Vec<ResourceUse> = Vec::new();
         let mut reads_draw_offsets = false;
         let mut compile = |stage| -> Result<Vec<u8>, String> {
+            let naga_span = tracing::trace_span!(target: log_target::RENDER, "naga_glsl_to_hlsl").entered();
             let module = Module::parse(stage, &mln_glsl::compose(source, program, stage, defines)?)?;
             reads_draw_offsets |= module.module.entry_points.iter().any(|entry_point| {
                 entry_point.function.arguments.iter().any(|argument| {
@@ -137,6 +139,7 @@ impl ShaderCompiler {
                 }
             }
             let hlsl = hlsl::write(stage, &module)?;
+            drop(naga_span);
             self.dxc.compile(stage, &hlsl, self.cache.as_ref()).map_err(|error| format!("{stage:?}: {error}"))
         };
         let vertex = compile(Stage::Vertex)?;

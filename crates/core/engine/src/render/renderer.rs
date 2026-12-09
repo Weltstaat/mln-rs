@@ -340,6 +340,7 @@ impl Renderer {
     /// ends on its target, whether or not it failed ([`DrawnFrame::error`]),
     /// and then [finishes](Self::finish_frame).
     pub fn render(&mut self, gpu: &mut dyn Gpu, image: &FrameImage, frame: UpdatedFrame) -> DrawnFrame {
+        let _span = tracing::trace_span!(target: log_target::RENDER, "frame").entered();
         self.encoder.encode(gpu, &mut self.orchestrator, self.events.as_ref(), &mut self.pending_events, image, frame)
     }
 

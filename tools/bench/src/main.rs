@@ -10,6 +10,7 @@ mod report;
 mod runner;
 mod scenario;
 mod scenarios;
+mod spans;
 mod stats;
 mod support;
 
@@ -58,6 +59,18 @@ base URL or from a directory laid out as it is.";
 /// Prints warnings and errors, of the libraries and of the crates they use,
 /// to stderr.
 fn log_to_stderr() {
+    if spans::enabled() {
+        use tracing_subscriber::Layer as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        let fmt = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .without_time()
+            .with_filter(tracing_subscriber::filter::LevelFilter::WARN);
+        let spans = spans::SpanLayer.with_filter(tracing_subscriber::filter::filter_fn(spans::SpanLayer::reads));
+        let _ = tracing_subscriber::registry().with(fmt).with(spans).try_init();
+        return;
+    }
     // Fails only if the process has a subscriber already.
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)

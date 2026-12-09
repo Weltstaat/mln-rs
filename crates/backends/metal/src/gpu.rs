@@ -53,7 +53,7 @@ use crate::custom_layer::{AttachmentFormats, CustomLayerEncoder, CustomLayerPass
 use crate::pages::{Pages, Slot as PageSlot};
 use crate::readback::{buffer_bytes, encode_region_copy};
 use crate::shaders::shader_source::{compose, first_vertex_buffer};
-use crate::{Device, Id};
+use crate::{Device, Id, log_target};
 
 /// The entries of a stage's buffer argument table.
 const MAX_BUFFERS: usize = 31;
@@ -641,7 +641,7 @@ impl MetalGpu {
             if let Some((_, completion)) = self.in_flight.pop_front()
                 && let Some(error) = completion.take_error()
             {
-                tracing::error!(target: crate::log_target::RENDER, error = %error, "Metal command buffer failed");
+                tracing::error!(target: log_target::RENDER, error = %error, "Metal command buffer failed");
                 self.pending_error.get_or_insert(error);
             }
         }
@@ -860,6 +860,7 @@ impl MetalGpu {
         if entry.table.is_some() {
             return Ok(());
         }
+        let _span = tracing::trace_span!(target: log_target::RENDER, "mtl_reflect").entered();
         let layouts = reflection_layouts(entry.program);
         let state = FixedState {
             primitive: DrawModeType::Triangles,
@@ -943,6 +944,7 @@ impl MetalGpu {
             }
         }
         let mut reflection = None;
+        let _span = tracing::trace_span!(target: log_target::RENDER, "mtl_new_pipeline_state").entered();
         let pipeline_state = device
             .newRenderPipelineStateWithDescriptor_options_reflection_error(
                 &descriptor,
@@ -1349,6 +1351,7 @@ pub(crate) fn compile<'a>(
     // way in every shader.
     options.setPreserveInvariance(true);
 
+    let _span = tracing::trace_span!(target: log_target::RENDER, "mtl_new_library").entered();
     let library = device
         .newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options))
         .map_err(|error| GpuError::Invalid(format!("{name}: {}", error.localizedDescription())))?;
