@@ -49,11 +49,8 @@ pub struct Context {
     global_uniform_buffers: UniformBufferArray,
     /// The sampler of each state a texture is sampled with.
     samplers: HashMap<SamplerState, SamplerId>,
-    /// What the programs are compiled with: the pixel ratio's defines.
+    /// What the programs are compiled with: the pixel ratio.
     program_parameters: ProgramParameters,
-    /// The key of each variant a draw used, by program, the properties of
-    /// the program it reads from uniforms, and projection.
-    shader_keys: HashMap<(&'static Program, PropertySet, ProjectionVariant), ShaderKey>,
     /// The shader of each key a draw used.
     shaders: HashMap<ShaderKey, ShaderId>,
     /// The pipeline of each key a draw used.
@@ -101,7 +98,6 @@ impl Context {
             global_uniform_buffers: UniformBufferArray::default(),
             samplers: HashMap::default(),
             program_parameters: ProgramParameters::new(pixel_ratio),
-            shader_keys: HashMap::default(),
             shaders: HashMap::default(),
             pipelines: HashMap::default(),
             default_vertex_buffers: HashMap::default(),
@@ -491,28 +487,19 @@ impl Context {
     /// `uniforms` from their uniforms, for `projection`, at the context's
     /// pixel ratio.
     pub(crate) fn shader_key(
-        &mut self,
+        &self,
         program: &'static Program,
         uniforms: Uniforms,
         projection: ProjectionVariant,
     ) -> ShaderKey {
-        let read = PropertySet::of(program, |property| uniforms.contains(property.name));
-        let parameters = &self.program_parameters;
-        self.shader_keys
-            .entry((program, read, projection))
-            .or_insert_with(|| {
-                let properties = program.properties.iter().enumerate();
-                let uniforms = properties.filter(|&(index, _)| read.contains(index)).map(|(_, property)| property);
-                program.variant_key(parameters, uniforms, projection)
-            })
-            .clone()
+        let uniforms = PropertySet::of(program, |property| uniforms.contains(property.name));
+        ShaderKey::variant(program, self.program_parameters, projection, uniforms)
     }
 
     /// Makes the keys of later variants at `pixel_ratio`. The shaders of
     /// the earlier keys stay until [`release_shaders`](Self::release_shaders).
     pub(crate) fn set_program_parameters(&mut self, pixel_ratio: f32) {
         self.program_parameters = ProgramParameters::new(pixel_ratio);
-        self.shader_keys.clear();
     }
 
     /// The shader of `key`, made through `gpu` on first use.

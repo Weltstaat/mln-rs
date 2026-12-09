@@ -9,6 +9,7 @@ use mln_gfx::color_mode::BlendFunction;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{FixedState, GpuError, ShaderKey, VertexBufferLayout, VertexStep};
 use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::shaders::source::WgslSource;
 use mln_gfx::types::{
     ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType, StencilOpType,
@@ -601,14 +602,11 @@ pub(crate) fn compile(
     let vertex = format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.unwrap_or(""));
     let fragment = format!("{PRELUDE}\n{declarations}{shader_prelude}{}", source.fragment.unwrap_or(""));
     // WGSL reads no define's value; the pixel ratio's is an override's.
-    let defines: HashMap<String, bool> = key.define_values().map(|(name, _)| (name.to_owned(), true)).collect();
+    let defines: HashMap<String, bool> =
+        key.define_values().into_iter().map(|(name, _)| (name.into_owned(), true)).collect();
     let vertex_source = preprocess_wgsl(&vertex, &defines);
     let fragment_source = preprocess_wgsl(&fragment, &defines);
-    let pixel_ratio = key
-        .define_values()
-        .find(|&(name, _)| name == PIXEL_RATIO_OVERRIDE)
-        .and_then(|(_, value)| value.parse().ok())
-        .unwrap_or(1.0);
+    let pixel_ratio = key.parameters().map_or(1.0, ProgramParameters::pixel_ratio);
 
     ShaderProgram::new(device, index_layout, &vertex_source, &fragment_source, key.program(), declaration, pixel_ratio)
 }

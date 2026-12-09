@@ -355,7 +355,7 @@ fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
     };
     let (quad, indices) = quad(gpu)?;
 
-    let mask_shader = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK, []))?;
+    let mask_shader = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK))?;
     let mask_layouts = [position_layout(&CLIPPING_MASK)];
     let mask_pipeline = gpu.create_pipeline(&PipelineDesc {
         shader: mask_shader,
@@ -383,7 +383,7 @@ fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
         index_buffer: indices,
     })?;
 
-    let background_shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, []))?;
+    let background_shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND))?;
     let background_layouts = [position_layout(&BACKGROUND)];
     let background_pipeline = gpu.create_pipeline(&PipelineDesc {
         shader: background_shader,

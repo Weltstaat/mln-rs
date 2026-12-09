@@ -25,6 +25,7 @@ pub mod validation;
 mod windows;
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 pub use self::ids::{
@@ -39,11 +40,13 @@ use crate::cull_face_mode::CullFaceMode;
 use crate::depth_mode::DepthMode;
 use crate::gfx_types::{AttributeDataType, DrawModeType};
 use crate::log_target;
+use crate::projection_variant::ProjectionVariant;
 use crate::shaders::bindings::{BufferBinding, TextureSlot};
 use crate::shaders::program::{
-    Attribute, CLIP_LAYER_DEPTH_DEFINE, Define, GLOBE_DEFINE, PIXEL_RATIO_DEFINE, Program, TERRAIN_DEFINE,
+    Attribute, CLIP_LAYER_DEPTH_DEFINE, Define, GLOBE_DEFINE, PIXEL_RATIO_DEFINE, Program, PropertySet, TERRAIN_DEFINE,
     UNIFORM_DEFINE_PREFIX, Variants,
 };
+use crate::shaders::program_parameters::ProgramParameters;
 use crate::size::Size;
 use crate::stencil_mode::{StencilMode, Test};
 use crate::texture2d::SamplerState;
@@ -332,12 +335,26 @@ pub struct VertexBufferLayout {
     pub attributes: Vec<VertexAttribute>,
 }
 
-/// A program and the defines it is compiled with, from the source the
-/// backend has registered for the program. Clones share the defines.
+/// A variant of a program: what its shaders are compiled with, from the
+/// source the backend has registered for the program. Two keys are equal
+/// where they compile the same shaders.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ShaderKey {
     program: &'static Program,
-    defines: Arc<[String]>,
+    parameters: Option<ProgramParameters>,
+    projection: ProjectionVariant,
+    uniforms: PropertySet,
+    /// The program's [`defines`](Program::defines) it has, a bit by index.
+    defines: u8,
+    /// The defines given by name ([`with_named_define`](Self::with_named_define)),
+    /// each once, in the order of their text.
+    named: Option<Arc<[NamedDefine]>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct NamedDefine {
+    name: Box<str>,
+    value: Box<str>,
 }
 
 /// Why [`ShaderKey::with_named_define`] refused a define.
@@ -349,21 +366,37 @@ pub struct InvalidDefine {
 }
 
 impl ShaderKey {
-    /// `program` with `defines`, in any order and with repeats: names such
-    /// as `PROJECTION_GLOBE` or `HAS_UNIFORM_u_color`, or `NAME=value` for
-    /// a define with a value, such as `DEVICE_PIXEL_RATIO=2.0`.
+    /// The variant of `program` compiled without [`ProgramParameters`], for
+    /// Mercator, that reads every property per vertex, with none of its
+    /// defines.
     #[must_use]
-    pub fn new(program: &'static Program, defines: impl IntoIterator<Item = String>) -> ShaderKey {
-        let mut defines: Vec<String> = defines
-            .into_iter()
-            .filter(|define| define.split(|c: char| c == '=' || c.is_whitespace()).next() != Some("CLIP_LAYER_DEPTH"))
-            .collect();
-        if program.clip_layer_depth {
-            defines.push("CLIP_LAYER_DEPTH".to_owned());
+    pub fn new(program: &'static Program) -> ShaderKey {
+        ShaderKey {
+            program,
+            parameters: None,
+            projection: ProjectionVariant::Mercator,
+            uniforms: PropertySet::default(),
+            defines: 0,
+            named: None,
         }
-        defines.sort_unstable();
-        defines.dedup();
-        ShaderKey { program, defines: defines.into() }
+    }
+
+    /// The variant of `program` compiled with `parameters` for
+    /// `projection`, that reads `uniforms` from their uniforms.
+    #[must_use]
+    pub fn variant(
+        program: &'static Program,
+        parameters: ProgramParameters,
+        projection: ProjectionVariant,
+        uniforms: PropertySet,
+    ) -> ShaderKey {
+        ShaderKey { parameters: Some(parameters), projection, uniforms, ..ShaderKey::new(program) }
+    }
+
+    /// The variant that reads `uniforms` from their uniforms instead.
+    #[must_use]
+    pub fn with_uniforms(self, uniforms: PropertySet) -> ShaderKey {
+        ShaderKey { uniforms, ..self }
     }
 
     /// The variant with `define` too, where the program declares it.
@@ -376,24 +409,19 @@ impl ShaderKey {
     /// Adds `define` if `enabled`, and removes it otherwise, where the
     /// program declares it. Whether the key changed.
     pub fn set_define(&mut self, define: Define, enabled: bool) -> bool {
-        let name = define.name();
-        if self.program.define_index(name).is_none() || self.defines.iter().any(|existing| existing == name) == enabled
-        {
+        let Some(index) = self.program.define_index(define.name()) else {
             return false;
-        }
-        let defines = self.defines.iter().cloned();
-        *self = if enabled {
-            ShaderKey::new(self.program, defines.chain([name.to_owned()]))
-        } else {
-            ShaderKey::new(self.program, defines.filter(|existing| existing != name))
         };
-        true
+        let defines = if enabled { self.defines | 1 << index } else { self.defines & !(1 << index) };
+        let changed = defines != self.defines;
+        self.defines = defines;
+        changed
     }
 
     /// The variant with the define `name` of `value` (`""` for none) too:
     /// one the program declares, which has no value, or another that none
     /// of the engine's defines name, for a program made at run time.
-    pub fn with_named_define(&self, name: &str, value: &str) -> Result<ShaderKey, InvalidDefine> {
+    pub fn with_named_define(mut self, name: &str, value: &str) -> Result<ShaderKey, InvalidDefine> {
         let invalid = |reason| InvalidDefine { name: name.to_owned(), reason };
         let identifier = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
             && name.bytes().next().is_some_and(|byte| !byte.is_ascii_digit());
@@ -408,11 +436,22 @@ impl ShaderKey {
         if value.contains(['\n', '\r']) {
             return Err(invalid("its value spans lines"));
         }
-        if self.program.define_index(name).is_some() && !value.is_empty() {
-            return Err(invalid("the program declares it without a value"));
+        if let Some(index) = self.program.define_index(name) {
+            if !value.is_empty() {
+                return Err(invalid("the program declares it without a value"));
+            }
+            self.defines |= 1 << index;
+            return Ok(self);
         }
-        let define = if value.is_empty() { name.to_owned() } else { format!("{name}={value}") };
-        Ok(ShaderKey::new(self.program, self.defines.iter().cloned().chain([define])))
+        let define = NamedDefine { name: name.into(), value: value.into() };
+        let mut named: Vec<NamedDefine> = self.named.as_deref().unwrap_or_default().to_vec();
+        if let Err(at) =
+            named.binary_search_by(|other| define_text(&other.name, &other.value).cmp(define_text(name, value)))
+        {
+            named.insert(at, define);
+        }
+        self.named = Some(named.into());
+        Ok(self)
     }
 
     #[must_use]
@@ -420,26 +459,58 @@ impl ShaderKey {
         self.program
     }
 
-    /// The defines, sorted.
+    /// The parameters it is compiled with, if any.
     #[must_use]
-    pub fn defines(&self) -> &[String] {
-        &self.defines
+    pub fn parameters(&self) -> Option<ProgramParameters> {
+        self.parameters
     }
 
-    /// Each define's name and value, `""` for one without a value.
-    pub fn define_values(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.defines.iter().map(|define| define.split_once('=').unwrap_or((define, "")))
+    #[must_use]
+    pub fn projection(&self) -> ProjectionVariant {
+        self.projection
     }
 
-    fn defines_name(&self, name: &str) -> bool {
-        self.define_values().any(|(define, _)| define == name)
+    /// Each define it compiles with, by name with its value (`""` for none),
+    /// in the order of their `NAME` or `NAME=value` text.
+    #[must_use]
+    pub fn define_values(&self) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
+        let bare = |name: &'static str| (Cow::Borrowed(name), Cow::Borrowed(""));
+        let program = self.program;
+        let mut defines = Vec::new();
+        if program.clip_layer_depth {
+            defines.push(bare(CLIP_LAYER_DEPTH_DEFINE));
+        }
+        if let Some(parameters) = self.parameters {
+            defines.push((Cow::Borrowed(PIXEL_RATIO_DEFINE), Cow::Owned(parameters.pixel_ratio_literal())));
+        }
+        for (index, property) in program.properties.iter().enumerate() {
+            if self.uniforms.contains(index) {
+                defines.push((Cow::Owned(format!("{UNIFORM_DEFINE_PREFIX}{}", property.name)), Cow::Borrowed("")));
+            }
+        }
+        if self.projection.is_globe() {
+            defines.push(bare(GLOBE_DEFINE));
+        }
+        if self.projection.stands() {
+            defines.push(bare(TERRAIN_DEFINE));
+        }
+        for (index, &name) in program.defines.iter().enumerate().take(Define::CAPACITY) {
+            if self.defines & 1 << index != 0 {
+                defines.push(bare(name));
+            }
+        }
+        for define in self.named.iter().flat_map(|named| named.iter()) {
+            defines.push((Cow::Borrowed(&*define.name), Cow::Borrowed(&*define.value)));
+        }
+        defines.sort_by(|(a, a_value), (b, b_value)| define_text(a, a_value).cmp(define_text(b, b_value)));
+        defines.dedup();
+        defines
     }
 
     /// Whether the variant reads the program's property `name` from its
-    /// uniform (`HAS_UNIFORM_u_<name>`).
-    #[must_use]
-    pub fn reads_uniform(&self, name: &str) -> bool {
-        self.define_values().any(|(define, _)| define.strip_prefix("HAS_UNIFORM_u_") == Some(name))
+    /// uniform.
+    fn reads_uniform(&self, name: &str) -> bool {
+        self.program.property_index(name).is_some_and(|index| self.uniforms.contains(index))
     }
 
     /// Whether the variant is one of `variants`.
@@ -447,13 +518,28 @@ impl ShaderKey {
     pub fn includes(&self, variants: Variants) -> bool {
         match variants {
             Variants::All => true,
-            Variants::Standing => self.defines_name(TERRAIN_DEFINE),
+            Variants::Standing => self.projection.stands(),
             Variants::PerVertex => {
-                self.program.properties.is_empty()
-                    || self.program.properties.iter().any(|property| !self.reads_uniform(property.name))
+                let properties = self.program.properties.len();
+                properties == 0 || (0..properties).any(|index| !self.uniforms.contains(index))
             }
             Variants::Defined(name) => self.defines_name(name),
         }
+    }
+
+    /// Whether the variant compiles with a define of `name`
+    /// ([`define_values`](Self::define_values)).
+    fn defines_name(&self, name: &str) -> bool {
+        let engine = match name {
+            GLOBE_DEFINE => self.projection.is_globe(),
+            TERRAIN_DEFINE => self.projection.stands(),
+            CLIP_LAYER_DEPTH_DEFINE => self.program.clip_layer_depth,
+            PIXEL_RATIO_DEFINE => self.parameters.is_some(),
+            _ => name.strip_prefix(UNIFORM_DEFINE_PREFIX).is_some_and(|property| self.reads_uniform(property)),
+        };
+        engine
+            || self.program.define_index(name).is_some_and(|index| self.defines & 1 << index != 0)
+            || self.named.iter().flat_map(|named| named.iter()).any(|define| &*define.name == name)
     }
 
     /// Whether the variant's shaders declare the program's `attribute`: not
@@ -461,9 +547,14 @@ impl ShaderKey {
     /// nor outside the attribute's variants.
     #[must_use]
     pub fn reads(&self, attribute: &Attribute) -> bool {
-        let property = self.program.properties.iter().any(|property| property.name == attribute.name);
-        self.includes(attribute.variants) && !(property && self.reads_uniform(attribute.name))
+        self.includes(attribute.variants) && !self.reads_uniform(attribute.name)
     }
+}
+
+/// The text of the define `name` of `value`: `NAME`, or `NAME=value`.
+fn define_text<'a>(name: &'a str, value: &'a str) -> impl Iterator<Item = u8> + 'a {
+    let equals = if value.is_empty() { "" } else { "=" };
+    name.bytes().chain(equals.bytes()).chain(value.bytes())
 }
 
 /// The depth test and write of a pipeline. Its depth range is each draw's
@@ -1007,9 +1098,7 @@ pub fn destroy_unused(gpu: &mut (impl Gpu + ?Sized), resources: impl IntoIterato
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projection_variant::ProjectionVariant;
     use crate::shaders::program::{Projection, Property};
-    use crate::shaders::program_parameters::ProgramParameters;
     use crate::shaders::source::Sources;
 
     const fn program(name: &'static str) -> Program {
@@ -1042,27 +1131,18 @@ mod tests {
     const ELEVATION_COLOR: Define = C.define("ELEVATION_COLOR");
 
     #[test]
-    fn shader_keys_ignore_define_order_and_repeats() {
-        let key = |defines: &[&str]| ShaderKey::new(&A, defines.iter().map(|&d| d.to_owned()));
-        assert_eq!(key(&["B", "A", "B"]), key(&["A", "B"]));
-        assert_eq!(key(&["B", "A"]).defines(), ["A", "B"]);
-        assert_ne!(key(&["A"]), ShaderKey::new(&B, ["A".to_owned()]));
-        assert_eq!(key(&["B=2.0", "A"]).define_values().collect::<Vec<_>>(), [("A", ""), ("B", "2.0")]);
-    }
-
-    #[test]
     fn shader_keys_define_their_variants_in_text_order() {
         let variant = |ratio, projection, uniforms: &[&str]| {
-            let uniforms = PROPERTIES.iter().filter(|property| uniforms.contains(&property.name));
-            C.variant_key(&ProgramParameters::new(ratio), uniforms, projection)
+            let uniforms = PropertySet::of(&C, |property| uniforms.contains(&property.name));
+            ShaderKey::variant(&C, ProgramParameters::new(ratio), projection, uniforms)
         };
         let all = ["color", "opacity", "arc"];
         let both = variant(2.0, ProjectionVariant::GlobeTerrain, &["arc", "opacity"]);
-        let named = both.with_named_define("ZZZ", "").and_then(|key| key.with_named_define("FOO", "1"));
+        let named = both.clone().with_named_define("ZZZ", "").and_then(|key| key.with_named_define("FOO", "1"));
         let named = named.and_then(|key| key.with_named_define("AAA", "")).expect("valid defines");
         let cases: [(ShaderKey, &[(&str, &str)]); 12] = [
-            (ShaderKey::new(&A, []), &[]),
-            (ShaderKey::new(&C, []), &[("CLIP_LAYER_DEPTH", "")]),
+            (ShaderKey::new(&A), &[]),
+            (ShaderKey::new(&C), &[("CLIP_LAYER_DEPTH", "")]),
             (
                 variant(1.0, ProjectionVariant::Mercator, &[]),
                 &[("CLIP_LAYER_DEPTH", ""), ("DEVICE_PIXEL_RATIO", "1.0")],
@@ -1152,14 +1232,16 @@ mod tests {
             ),
         ];
         for (key, expected) in cases {
-            let defines: Vec<(&str, &str)> = key.define_values().collect();
+            let defines = key.define_values();
+            let defines: Vec<(&str, &str)> = defines.iter().map(|(name, value)| (&**name, &**value)).collect();
             assert_eq!(defines, expected, "{key:?}");
         }
     }
 
     #[test]
     fn a_variant_includes_the_items_of_each_define_it_compiles_with() {
-        let key = C.variant_key(&ProgramParameters::new(1.0), &PROPERTIES[..1], ProjectionVariant::Globe);
+        let color = PropertySet::of(&C, |property| property.name == "color");
+        let key = ShaderKey::variant(&C, ProgramParameters::new(1.0), ProjectionVariant::Globe, color);
         let key = key.with_define(TILE_CLIP).with_named_define("FOO", "1").expect("a valid define");
         let cases = [
             ("PROJECTION_GLOBE", true),
@@ -1180,26 +1262,33 @@ mod tests {
 
     #[test]
     fn shader_keys_of_the_same_variant_are_equal() {
-        let key = ShaderKey::new(&C, []);
+        let key = ShaderKey::new(&C);
         assert_eq!(
             key.clone().with_define(TILE_CLIP).with_define(ELEVATION_COLOR),
             key.clone().with_define(ELEVATION_COLOR).with_define(TILE_CLIP).with_define(TILE_CLIP)
         );
-        assert_eq!(key.with_named_define("TILE_CLIP", "").ok(), Some(key.clone().with_define(TILE_CLIP)));
+        assert_eq!(key.clone().with_named_define("TILE_CLIP", "").ok(), Some(key.clone().with_define(TILE_CLIP)));
+        let named = |names: [&str; 2]| {
+            names.into_iter().try_fold(ShaderKey::new(&A), |key, name| key.with_named_define(name, "")).ok()
+        };
+        assert_eq!(named(["X", "Y"]), named(["Y", "X"]));
+        assert_ne!(ShaderKey::new(&A), ShaderKey::new(&B));
 
         let mut toggled = key.clone();
         assert!(toggled.set_define(TILE_CLIP, true));
         assert!(!toggled.set_define(TILE_CLIP, true));
         assert!(toggled.set_define(TILE_CLIP, false));
         assert_eq!(toggled, key);
-        assert!(!ShaderKey::new(&A, []).set_define(TILE_CLIP, true));
+        assert!(!ShaderKey::new(&A).set_define(TILE_CLIP, true));
     }
 
     #[test]
     fn a_named_define_is_added_with_its_value() {
-        let key = ShaderKey::new(&A, []).with_named_define("FOO", "1").and_then(|key| key.with_named_define("BAR", ""));
+        let key = ShaderKey::new(&A).with_named_define("FOO", "1").and_then(|key| key.with_named_define("BAR", ""));
         let key = key.expect("valid defines");
-        assert_eq!(key.define_values().collect::<Vec<_>>(), [("BAR", ""), ("FOO", "1")]);
+        let defines = key.define_values();
+        let defines: Vec<(&str, &str)> = defines.iter().map(|(name, value)| (&**name, &**value)).collect();
+        assert_eq!(defines, [("BAR", ""), ("FOO", "1")]);
     }
 
     #[test]
@@ -1218,7 +1307,7 @@ mod tests {
             ("TILE_CLIP", "1"),
         ];
         for (name, value) in cases {
-            assert!(ShaderKey::new(&C, []).with_named_define(name, value).is_err(), "{name:?} = {value:?}");
+            assert!(ShaderKey::new(&C).with_named_define(name, value).is_err(), "{name:?} = {value:?}");
         }
     }
 

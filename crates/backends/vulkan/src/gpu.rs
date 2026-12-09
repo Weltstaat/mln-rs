@@ -993,7 +993,7 @@ impl VulkanGpu {
         let name = key.program().name;
         let source = key.program().sources.glsl.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL")))?;
         let mut defines = String::new();
-        for (name, value) in key.define_values() {
+        for (name, value) in &key.define_values() {
             let _ = writeln!(defines, "#define {name} {value}");
         }
 

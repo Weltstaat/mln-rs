@@ -202,7 +202,7 @@ impl Scene {
         let gpu = backend.backend.gpu();
         let program = &BACKGROUND;
         let parameters = ProgramParameters::new(1.0);
-        let key = program.variant_key(&parameters, [], ProjectionVariant::Mercator);
+        let key = program.variant_key(parameters, [], ProjectionVariant::Mercator);
         let shader = gpu.create_shader(&key).expect("the shader");
         let location = program.location("pos") as u32;
         let layouts = [VertexBufferLayout {

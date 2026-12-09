@@ -102,7 +102,7 @@ fn variants(program: &'static Program) -> Vec<Variant> {
         for (i, &property_set) in property_sets.iter().enumerate() {
             variants.push(Variant {
                 what: format!("{} ({variant:?}, {})", program.name, ["attributes", "uniforms"][i]),
-                key: program.variant_key(&parameters, property_set, variant),
+                key: program.variant_key(parameters, property_set, variant),
                 uniforms: i == 1,
                 flat: !variant.stands() && stands(program),
             });
@@ -110,7 +110,7 @@ fn variants(program: &'static Program) -> Vec<Variant> {
         for define in program.variant_defines() {
             variants.push(Variant {
                 what: format!("{} ({variant:?}, {define})", program.name),
-                key: program.variant_key(&parameters, &[], variant).with_define(program.define(define)),
+                key: program.variant_key(parameters, &[], variant).with_define(program.define(define)),
                 uniforms: false,
                 flat: !variant.stands() && stands(program),
             });
@@ -126,7 +126,8 @@ const ALIGNMENT: usize = 256;
 /// The vertex and fragment stages of `source` for `key`'s program, as GL ES
 /// for a context that binds uniform blocks at multiples of `alignment`.
 fn stages(source: &GlslEsSource, key: &ShaderKey, alignment: usize, packed: bool) -> [String; 2] {
-    let defines: String = key.define_values().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
+    let defines: String =
+        key.define_values().iter().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
     let header = ["#version 300 es\n", &defines].concat();
     [Stage::Vertex, Stage::Fragment].map(|stage| {
         compose(source, key.program(), stage, &header, alignment, packed)
