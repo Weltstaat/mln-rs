@@ -527,7 +527,11 @@ impl Context {
         if let Some(&shader) = self.shaders.get(key) {
             return Ok(shader);
         }
-        let shader = gpu.create_shader(key)?;
+        let shader = {
+            let _span = tracing::trace_span!(target: log_target::RENDER, "create_shader", program = key.program().name)
+                .entered();
+            gpu.create_shader(key)?
+        };
         self.shaders.insert(key.clone(), shader);
         Ok(shader)
     }
@@ -560,7 +564,10 @@ impl Context {
         if let Some(&pipeline) = self.pipelines.get(key) {
             return Ok(pipeline);
         }
-        let pipeline = gpu.create_pipeline(&key.desc())?;
+        let pipeline = {
+            let _span = tracing::trace_span!(target: log_target::RENDER, "create_pipeline").entered();
+            gpu.create_pipeline(&key.desc())?
+        };
         self.pipelines.insert(key.clone(), pipeline);
         Ok(pipeline)
     }
