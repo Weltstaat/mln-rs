@@ -115,6 +115,7 @@ impl Dxc {
     /// Compiles a stage's HLSL to DXIL, for shader model 6.0, or loads what
     /// a compile of the same left in `cache`.
     pub(crate) fn compile(&self, stage: Stage, hlsl: &Hlsl, cache: Option<&DiskCache>) -> Result<Vec<u8>, String> {
+        let span = tracing::trace_span!(target: log_target::RENDER, "dxc", cached = tracing::field::Empty).entered();
         let entry_point: Vec<u16> = hlsl.entry_point.encode_utf16().chain([0]).collect();
         let profile = match stage {
             Stage::Vertex => w!("vs_6_0"),
@@ -143,6 +144,7 @@ impl Dxc {
         key.extend_from_slice(hlsl.source.as_bytes());
         let name = disk_cache::entry_name("dxil", &key);
         if let Some(dxil) = cache.load(&name, &key) {
+            span.record("cached", true);
             return Ok(dxil);
         }
         let dxil = self.compile_uncached(hlsl, &arguments)?;

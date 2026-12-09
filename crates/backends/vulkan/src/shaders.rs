@@ -10,6 +10,8 @@ use mln_glsl::{Module, ResourceUse, Stage};
 use naga::back::spv;
 use parking_lot::Mutex;
 
+use crate::log_target;
+
 /// Makes a fragment stage's `texture(sampler, uv)` sample with an explicit
 /// LOD bias of 0, which picks the same level as the implicit form: Adreno 6xx
 /// drivers can lose the device on implicit-LOD sampling. Other stages have no
@@ -49,6 +51,7 @@ pub(crate) fn compile_program(stage: Stage, source: &str) -> Result<Arc<Compiled
     if let Some(compiled) = COMPILED.lock().get_or_insert_default().get(&key) {
         return Ok(Arc::clone(compiled));
     }
+    let _span = tracing::trace_span!(target: log_target::RENDER, "naga_glsl_to_spirv").entered();
     let module = Module::parse(stage, source)?;
     let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
     let compiled = Arc::new(Compiled { spirv, resources: module.resources()? });
