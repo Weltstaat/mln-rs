@@ -56,15 +56,27 @@ void main() {
     float lat_t = v_pos.y;
 #endif
     float scaleFactor = cos(radians((latrange.x - latrange.y) * lat_t + latrange.y));
-    // The ground's scale along each axis, across the tile from its left
-    // edge and, as the latitude, from its bottom edge.
-    vec4 top = MLN_ELEM(tilePropsVector).ground_scale_top;
-    vec4 bottom = MLN_ELEM(tilePropsVector).ground_scale_bottom;
-    vec2 ground = mix(mix(bottom.xy, bottom.zw, v_pos.x), mix(top.xy, top.zw, v_pos.x), lat_t);
+    // The ground's frame, blended across the tile from its corners, turns
+    // and scales the slopes into the ground's, facing east and south.
+    // Blended as a + (b - a) t, which keeps a frame that is the same at every
+    // corner, as on Mercator, exactly. North turns around a pole, so only its
+    // direction is blended; the lengths blend apart.
+    vec4 frame0 = MLN_ELEM(tilePropsVector).ground_frames[0];
+    vec4 frame1 = MLN_ELEM(tilePropsVector).ground_frames[1];
+    vec4 frame2 = MLN_ELEM(tilePropsVector).ground_frames[2];
+    vec4 frame3 = MLN_ELEM(tilePropsVector).ground_frames[3];
+    vec4 top = frame0 + (frame1 - frame0) * v_pos.x;
+    vec4 bottom = frame2 + (frame3 - frame2) * v_pos.x;
+    vec4 frame = top + (bottom - top) * (1.0 - lat_t);
+    vec2 north = length(frame.xy) > 1e-6 ? normalize(frame.xy) : vec2(0.0, -1.0);
+    vec2 east = vec2(-north.y, north.x);
+    // South as -north, not the slope north negated: flat ground's slope
+    // stays +0, whose aspect is the same on every GPU.
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
-    vec2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
+    vec2 grid_slope = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
+    vec2 deriv = vec2(dot(grid_slope, east) * frame.z, dot(grid_slope, -north) * frame.w);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (v_cap > 0.0) {
         deriv = vec2(0.0);

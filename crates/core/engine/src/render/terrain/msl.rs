@@ -343,13 +343,20 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     if (light.num_lights == 0 || color.a == 0.0) {
         return half4(fogged(color, in.view_depth, terrain));
     }
-    // The tile's latitudes and ground scales run from its north edge, where
+    // The tile's latitudes and ground frames run from its north edge, where
     // the drape's rows start.
     const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_pos.y);
-    const float2 ground = mix(mix(light.ground_scale_top.xy, light.ground_scale_top.zw, in.tile_pos.x),
-                              mix(light.ground_scale_bottom.xy, light.ground_scale_bottom.zw, in.tile_pos.x),
-                              in.tile_pos.y);
-    const float2 slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / (cos(radians(latitude)) * ground);
+    // Blended as a + (b - a) t, which keeps a frame that is the same at every
+    // corner exactly.
+    const float4 top = light.ground_frames[0] + (light.ground_frames[1] - light.ground_frames[0]) * in.tile_pos.x;
+    const float4 bottom = light.ground_frames[2] + (light.ground_frames[3] - light.ground_frames[2]) * in.tile_pos.x;
+    const float4 frame = top + (bottom - top) * in.tile_pos.y;
+    const float2 north = length(frame.xy) > 1e-6 ? normalize(frame.xy) : float2(0.0, -1.0);
+    const float2 east = float2(-north.y, north.x);
+    // South as -north, not the slope north negated: flat ground's slope
+    // stays +0, whose aspect is the same on every GPU.
+    const float2 grid_slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    const float2 slope = float2(dot(grid_slope, east) * frame.z, dot(grid_slope, -north) * frame.w);
     const float2 deriv = in.cap > 0.0 ? float2(0.0) : slope;
     const float4 shaded = float4(hillshade_color(deriv, light, props)) * color.a;
     return half4(fogged(shaded, in.view_depth, terrain));

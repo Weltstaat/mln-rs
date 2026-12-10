@@ -13,6 +13,7 @@ use mln_style::tile_id::CanonicalTileID;
 
 use crate::geo::constants::EARTH_RADIUS_M;
 use crate::geo::projection::Projection;
+use crate::geo::{HILLSHADE_SQUARE_AXES, HillshadeGroundFrames, hillshade_ground_frames};
 use crate::tests::crs::{self, crs, identity, mapping};
 
 fn ll(lat: f64, lng: f64) -> LatLng {
@@ -612,54 +613,100 @@ fn a_tile_of_the_bottom_row_spans_to_the_worlds_south_edge() {
 }
 
 // Hillshade's slopes take every world unit to span the world's width in
-// meters over its width in units: Mercator's latitude is the latitude range's
-// to correct, and a planar projection's ground is its own units.
+// meters along both axes: Mercator's latitude is the latitude range's to
+// correct, and a planar projection's ground is its own units, so both frames
+// point north up the square and stretch nothing.
 #[test]
-fn a_hillshade_on_mercator_or_planar_ground_keeps_its_slopes() {
+fn a_hillshade_on_mercator_or_planar_ground_takes_the_squares_axes() {
     let tile = CanonicalTileID::new(3, 2, 1);
-    assert_eq!([[1.0; 4]; 2], crate::geo::hillshade_ground_scale(&tile, &WorldMapping::default()));
-    let [top, bottom] = crate::geo::hillshade_ground_scale(&tile, &identity());
-    assert_abs_diff_eq!(&top[..], &[1.0; 4][..], epsilon = 1e-6);
-    assert_abs_diff_eq!(&bottom[..], &[1.0; 4][..], epsilon = 1e-6);
+    let axes = HillshadeGroundFrames { map: HILLSHADE_SQUARE_AXES, viewport: HILLSHADE_SQUARE_AXES };
+    assert_eq!(axes, hillshade_ground_frames(&tile, &WorldMapping::default()));
+    for frame in hillshade_ground_frames(&tile, &identity()).map {
+        assert_abs_diff_eq!(&frame[..], &HILLSHADE_SQUARE_AXES[0][..], epsilon = 1e-6);
+    }
 }
 
 // The tile 3/2/1 of an equirectangular projection runs from 67.5° N down to
-// 45° N, where a step east spans the cosine of the latitude of what it spans
-// on the equator, and a step north as much.
+// 45° N, where a step east spans the cosine of the latitude of the ground it
+// spans on the equator, so a slope east is steeper by its inverse, and a
+// slope north as steep as there.
 #[test]
-fn a_hillshade_in_an_equirectangular_projection_steepens_slopes_east_with_the_latitude() {
-    let [top, bottom] = crate::geo::hillshade_ground_scale(&CanonicalTileID::new(3, 2, 1), &equirectangular());
-    let (north, south) = (67.5f64.to_radians().cos() as f32, 45f64.to_radians().cos() as f32);
-    assert_relative_eq!(&top[..], &[north, 1.0, north, 1.0][..], max_relative = 1e-4);
-    assert_relative_eq!(&bottom[..], &[south, 1.0, south, 1.0][..], max_relative = 1e-4);
+fn a_hillshade_in_an_equirectangular_projection_stretches_east_with_the_latitude() {
+    let [top_left, top_right, bottom_left, bottom_right] =
+        hillshade_ground_frames(&CanonicalTileID::new(3, 2, 1), &equirectangular()).map;
+    let east = |latitude: f64| (1.0 / latitude.to_radians().cos()) as f32;
+    for (frame, latitude) in [(top_left, 67.5), (top_right, 67.5), (bottom_left, 45.0), (bottom_right, 45.0)] {
+        assert_relative_eq!(&frame[..], &[0.0, -1.0, east(latitude), 1.0][..], max_relative = 1e-4, epsilon = 1e-6);
+    }
 }
 
 // The tile 1/0/0's top corners are on the pole, which has no ground frame on
 // a cylindrical projection: they take the tile's center's, at 45° N.
 #[test]
-fn a_hillshade_corner_on_a_cylindrical_pole_takes_the_tiles_center_scale() {
-    let [top, bottom] = crate::geo::hillshade_ground_scale(&CanonicalTileID::new(1, 0, 0), &equirectangular());
-    let center = 45f64.to_radians().cos() as f32;
-    assert_relative_eq!(&top[..], &[center, 1.0, center, 1.0][..], max_relative = 1e-4);
-    assert_relative_eq!(&bottom[..], &[1.0; 4][..], max_relative = 1e-4);
+fn a_hillshade_corner_on_a_cylindrical_pole_takes_the_tiles_center_frame() {
+    let [top_left, top_right, bottom_left, bottom_right] =
+        hillshade_ground_frames(&CanonicalTileID::new(1, 0, 0), &equirectangular()).map;
+    let center = [0.0, -1.0, (1.0 / 45f64.to_radians().cos()) as f32, 1.0];
+    assert_relative_eq!(&top_left[..], &center[..], max_relative = 1e-4, epsilon = 1e-6);
+    assert_relative_eq!(&top_right[..], &center[..], max_relative = 1e-4, epsilon = 1e-6);
+    assert_relative_eq!(&bottom_left[..], &HILLSHADE_SQUARE_AXES[0][..], max_relative = 1e-4, epsilon = 1e-6);
+    assert_relative_eq!(&bottom_right[..], &HILLSHADE_SQUARE_AXES[0][..], max_relative = 1e-4, epsilon = 1e-6);
 }
 
-// A polar stereographic projection is conformal: a step spans as much ground
-// along either axis, the more the closer it is to the pole, as 1 + sin of
-// the latitude, which changes from corner to corner along both of the tile's
-// axes.
+// A polar stereographic projection is conformal: at each corner north points
+// at the pole, a step east is as long as a step north, and a step spans more
+// ground the closer it is to the pole, as 1 + sin of the latitude.
 #[test]
-fn a_hillshade_in_a_polar_projection_scales_each_corner_by_its_distance_from_the_pole() {
+fn a_hillshade_in_a_polar_projection_points_each_corner_at_the_pole() {
     let world = mapping(crs::north_polar_stereographic("test:north-polar"));
-    let tile = CanonicalTileID::new(3, 2, 2);
-    let [top, bottom] = crate::geo::hillshade_ground_scale(&tile, &world);
-    let corners = [[top[0], top[1]], [top[2], top[3]], [bottom[0], bottom[1]], [bottom[2], bottom[3]]];
+    let frames = hillshade_ground_frames(&CanonicalTileID::new(3, 2, 2), &world).map;
     let places = [[0.25, 0.25], [0.375, 0.25], [0.25, 0.375], [0.375, 0.375]];
+    let pole = world.world_from_lat_lng(&ll(90.0, 0.0));
     let stretch = |[x, y]: [f64; 2]| 1.0 + lat_lng(&world, x, y).latitude().to_radians().sin();
-    for ([x, y], place) in corners.into_iter().zip(places) {
-        assert_relative_eq!(x, y, max_relative = 1e-4);
-        let expected = stretch(place) / stretch(places[0]);
-        assert_relative_eq!(f64::from(x / corners[0][0]), expected, max_relative = 1e-4);
+    for ([nx, ny, east, north], place) in frames.into_iter().zip(places) {
+        let toward = [pole.x - place[0], pole.y - place[1]];
+        let length = toward[0].hypot(toward[1]);
+        assert_relative_eq!(f64::from(nx), toward[0] / length, max_relative = 1e-4);
+        assert_relative_eq!(f64::from(ny), toward[1] / length, max_relative = 1e-4);
+        assert_relative_eq!(east, north, max_relative = 1e-4);
+        assert_relative_eq!(f64::from(north / frames[0][3]), stretch(places[0]) / stretch(place), max_relative = 1e-4);
+    }
+}
+
+// North has no direction on the pole, where a polar projection's frame
+// stands in with the square's axes: a tile's corner on the pole takes the
+// tile's center's frame, whose north points at the pole along the diagonal.
+#[test]
+fn a_hillshade_corner_on_a_polar_pole_takes_the_tiles_center_frame() {
+    let world = mapping(crs::north_polar_stereographic("test:north-polar"));
+    let [.., bottom_right] = hillshade_ground_frames(&CanonicalTileID::new(8, 127, 127), &world).map;
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    assert_relative_eq!(&bottom_right[..2], &[diagonal, diagonal][..], max_relative = 1e-4);
+}
+
+// A viewport-anchored light counts from up the tile, so its frames point
+// north up the square, with the lengths of a step along x and y: in a
+// conformal projection, the map's frame's.
+#[test]
+fn a_viewport_lit_hillshade_frames_run_along_the_squares_axes() {
+    let world = mapping(crs::north_polar_stereographic("test:north-polar"));
+    let frames = hillshade_ground_frames(&CanonicalTileID::new(3, 2, 2), &world);
+    for (viewport, [.., east, north]) in frames.viewport.into_iter().zip(frames.map) {
+        assert_relative_eq!(&viewport[..], &[0.0, -1.0, east, north][..], max_relative = 1e-4, epsilon = 1e-6);
+    }
+}
+
+// Where east and north aren't square to each other, as in a planar CRS whose
+// x is longitude plus latitude, a step along y spans the ground of a step
+// north and east both: 1 over the square root of 3 of the prepared length.
+#[test]
+fn a_viewport_lit_hillshade_measures_a_skewed_projections_steps_along_the_squares_axes() {
+    let mut skewed = crs("test:skewed", |[lng, lat]| [lng + lat, lat], |[x, y]| [x - y, y], [-180.0, 180.0], 360.0);
+    skewed.distance_metric = DistanceMetric::Planar;
+    let frames = hillshade_ground_frames(&CanonicalTileID::new(2, 1, 1), &mapping(skewed));
+    let third = 1.0 / 3f32.sqrt();
+    for viewport in frames.viewport {
+        assert_relative_eq!(&viewport[..], &[0.0, -1.0, 1.0, third][..], max_relative = 1e-4, epsilon = 1e-6);
     }
 }
 
