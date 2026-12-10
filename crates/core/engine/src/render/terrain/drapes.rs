@@ -1452,6 +1452,7 @@ mod tests {
             dem_tiles: Vec::new(),
             ranges: ElevationRanges::default(),
             world: mln_style::crs::WorldMapping::default(),
+            full_globe: view.projection_transition() >= 1.0,
         };
         let mut drapes = Drapes::default();
         drapes.begin(&view, &cover, 1, (u64::MAX, 4096));
@@ -1621,6 +1622,7 @@ mod tests {
                 dem_tiles: Vec::new(),
                 ranges: ElevationRanges::default(),
                 world: mln_style::crs::WorldMapping::default(),
+                full_globe: view.projection_transition() >= 1.0,
             };
             let mut drapes = Drapes::default();
             drapes.begin(&view, &cover, 1, (u64::MAX, 4096));
