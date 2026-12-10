@@ -2,7 +2,7 @@
 // their key in the caller's tile storage (the `OverscaledTileID` the tile
 // was stored under).
 
-use mln_style::hash::HashSet;
+use mln_style::hash::HashMap;
 use mln_style::range::Range;
 
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
@@ -24,6 +24,9 @@ pub(crate) trait RenderablesContext {
     fn is_renderable(&self, tile: &OverscaledTileID) -> bool;
     fn has_tried_cache(&self, tile: &OverscaledTileID) -> bool;
     fn is_loaded(&self, tile: &OverscaledTileID) -> bool;
+    /// The lowest zoom level of a parent that may stand in for the tile,
+    /// which its source said it doesn't have; `None` doesn't limit it.
+    fn lowest_stand_in(&self, tile: &OverscaledTileID) -> Option<u8>;
 }
 
 /// A `PrefetchedTileMap` entry: a tile's id, and its key in the storage.
@@ -35,7 +38,12 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
     zoom_range: Range<u8>,
     max_parent_overscale_factor: Option<u8>,
 ) {
-    let mut checked: HashSet<OverscaledTileID> = HashSet::default();
+    // The parents an ascent passed, each with the lowest zoom level that
+    // the ascent searched down to from it: `i32::MIN` once it found one to
+    // render. Another ascent stops at such a parent unless it may search
+    // lower, as a tile with a lower zoom level of its own or a lower
+    // stand-in may.
+    let mut checked: HashMap<OverscaledTileID, i32> = HashMap::default();
     let mut covered;
     let mut parent_or_child_tile_found;
     let mut overscaled_z: i32;
@@ -69,10 +77,15 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
             // The tile isn't loaded yet, but retain it anyway because it's an
             // ideal tile.
             ctx.retain_tile(&ideal_tile, TileNecessity::Required);
+            // A tile its source doesn't have, which only parents from a zoom
+            // level up may stand in for, takes no children in its place.
+            let lowest_stand_in = ctx.lowest_stand_in(&ideal_tile);
             covered = true;
             parent_or_child_tile_found = false;
             overscaled_z = i32::from(ideal_data_tile_id.overscaled_z) + 1;
-            if overscaled_z > i32::from(zoom_range.max) {
+            if lowest_stand_in.is_some() {
+                covered = false;
+            } else if overscaled_z > i32::from(zoom_range.max) {
                 // We're looking for an overzoomed child tile.
                 let child_data_tile_id = ideal_data_tile_id.scaled_to(overscaled_z as u8);
                 let tile = ctx.existing_tile(&child_data_tile_id);
@@ -109,24 +122,27 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
                 // We couldn't find child tiles that entirely cover the ideal
                 // tile.
                 overscaled_z = i32::from(ideal_data_tile_id.overscaled_z) - 1;
-                while overscaled_z >= i32::from(zoom_range.min) {
+                // Request / render parent tiles only down to the lowest
+                // stand-in and within the maximum overscale factor.
+                let mut lowest_z = i32::from(zoom_range.min).max(lowest_stand_in.map_or(0, i32::from));
+                if let Some(max_parent_overscale_factor) = max_parent_overscale_factor {
+                    lowest_z = lowest_z
+                        .max(i32::from(ideal_data_tile_id.overscaled_z) - i32::from(max_parent_overscale_factor));
+                }
+                let mut searched_z = lowest_z;
+                let mut ascent = Vec::new();
+                while overscaled_z >= lowest_z {
                     let parent_data_tile_id = ideal_data_tile_id.scaled_to(overscaled_z as u8);
 
-                    // Request / render parent tile only if it's overscale
-                    // factor is less than defined maximum.
-                    if let Some(max_parent_overscale_factor) = max_parent_overscale_factor
-                        && i32::from(ideal_data_tile_id.overscaled_z) - overscaled_z
-                            > i32::from(max_parent_overscale_factor)
+                    if let Some(&reached_z) = checked.get(&parent_data_tile_id)
+                        && reached_z <= lowest_z
                     {
-                        break;
-                    }
-
-                    if checked.contains(&parent_data_tile_id) {
                         // Break parent tile ascent, this route has been
-                        // checked by another child tile before.
+                        // checked as far by another child tile before.
+                        searched_z = reached_z;
                         break;
                     }
-                    checked.insert(parent_data_tile_id);
+                    ascent.push(parent_data_tile_id);
 
                     let mut tile = ctx.existing_tile(&parent_data_tile_id);
                     if tile.is_none() && (parent_has_tried_optional || parent_is_loaded) {
@@ -155,14 +171,18 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
                         if ctx.is_renderable(&tile) {
                             ctx.render_tile(&parent_data_tile_id.to_unwrapped(), &tile);
                             parent_or_child_tile_found = true;
+                            searched_z = i32::MIN;
                             // Break parent tile ascent, since we found one.
                             break;
                         }
                     }
                     overscaled_z -= 1;
                 }
+                for parent_data_tile_id in ascent {
+                    checked.insert(parent_data_tile_id, searched_z);
+                }
 
-                if !parent_or_child_tile_found {
+                if !parent_or_child_tile_found && lowest_stand_in.is_none() {
                     // Reuse prefetched tiles in order to avoid empty screen
                     for (prefetched_data_tile_id, prefetched_tile) in ctx.prefetched_tiles() {
                         let prefetched_render_tile_id = prefetched_data_tile_id.to_unwrapped();
