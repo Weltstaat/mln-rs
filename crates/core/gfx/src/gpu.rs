@@ -47,7 +47,7 @@ use crate::texture2d::SamplerState;
 use crate::types::{CompareFunction, DepthMaskType, StencilOpType};
 
 /// Why a [`Gpu`] call failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum GpuError {
     /// The call named a resource this backend doesn't have: one another
     /// backend made, or one already destroyed.
